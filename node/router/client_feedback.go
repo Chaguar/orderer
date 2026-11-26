@@ -22,6 +22,8 @@ const clientFeedbackBufferSize = 1000
 // goroutine. A send that blocked on one client would stall the others, so every
 // response goes through reply, which never blocks.
 type clientFeedback struct {
+	// responses is read only by the handler serving the client, the one place that sends to it; everyone else writes
+	// to it through reply. A stream handler relies on that when it takes len(responses) of them without blocking.
 	responses  chan Response
 	clientAddr string
 	// dropped counts the responses dropped while the client was connected.
@@ -32,8 +34,8 @@ type clientFeedback struct {
 	// clientDone is the done channel of the client stream's context, closed both
 	// when the client disconnects and when the stream handler returns.
 	clientDone <-chan struct{}
-	// routerDraining is the router's drain signal, after which the goroutine
-	// forwarding responses to this client stops reading them.
+	// routerDraining is the router's drain signal, after which the stream handler
+	// sending this client's responses ends the stream once they are sent.
 	routerDraining <-chan struct{}
 	metrics        *RouterMetrics
 	logger         *flogging.FabricLogger
