@@ -110,6 +110,8 @@ large, or not signed as the channel's `Writers` policy requires, or a configurat
 finds invalid; and `INTERNAL_SERVER_ERROR` for a failure on the server side, such as a router that cannot
 reach its batcher, or an error returned by the consenter for a configuration update. An invalid
 request does not end the stream, and the client may go on sending on it.
+A client that ends its side of the stream still receives the responses that arrive within the next
+5 seconds, and the router then ends the stream.
 
 Two properties of these responses differ from what a Fabric client may expect. They are not
 necessarily returned in the order the envelopes were sent: the envelopes of one stream are spread
