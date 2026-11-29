@@ -342,6 +342,89 @@ func TestConfigurationCheckIfAssemblerNodeExistsInSharedConfig(t *testing.T) {
 	require.ErrorContains(t, err, "partyID 1 is not present in the shared configuration's party list")
 }
 
+// TestConfigurationCheckIfNodeExistsInSharedConfigClientTLSCert checks that a node starts only if the client TLS
+// certificate of its local config is its client TLS certificate in the shared config, both in a network generated with
+// one TLS certificate per node and in a network generated with separate client and server TLS certificates.
+func TestConfigurationCheckIfNodeExistsInSharedConfigClientTLSCert(t *testing.T) {
+	batcherOfShard1 := func(party *ordererpb.PartyConfig) *ordererpb.NodeConfig {
+		for _, batcher := range party.GetBatchersConfig() {
+			if batcher.GetShardId() == 1 {
+				return batcher.GetNodeConfig()
+			}
+		}
+		return nil
+	}
+	nodes := []struct {
+		name       string
+		check      func(*config.Configuration, []byte) error
+		nodeConfig func(*ordererpb.PartyConfig) *ordererpb.NodeConfig
+	}{
+		{
+			name:  "router",
+			check: (*config.Configuration).CheckIfRouterNodeExistsInSharedConfig,
+			nodeConfig: func(party *ordererpb.PartyConfig) *ordererpb.NodeConfig {
+				return party.GetRouterConfig().GetNodeConfig()
+			},
+		},
+		{
+			name:       "batcher1",
+			check:      (*config.Configuration).CheckIfBatcherNodeExistsInSharedConfig,
+			nodeConfig: batcherOfShard1,
+		},
+		{
+			name:  "consenter",
+			check: (*config.Configuration).CheckIfConsenterNodeExistsInSharedConfig,
+			nodeConfig: func(party *ordererpb.PartyConfig) *ordererpb.NodeConfig {
+				return party.GetConsenterConfig().GetNodeConfig()
+			},
+		},
+		{
+			name:  "assembler",
+			check: (*config.Configuration).CheckIfAssemblerNodeExistsInSharedConfig,
+			nodeConfig: func(party *ordererpb.PartyConfig) *ordererpb.NodeConfig {
+				return party.GetAssemblerConfig().GetNodeConfig()
+			},
+		},
+	}
+
+	for _, generation := range []struct {
+		name  string
+		flags []string
+	}{
+		{name: "one TLS certificate per node"},
+		{name: "separate client TLS certificates", flags: []string{"--separateClientTLSCerts"}},
+	} {
+		t.Run(generation.name, func(t *testing.T) {
+			dir := t.TempDir()
+			configPath := filepath.Join(dir, "config.yaml")
+			netInfo := testutil.CreateNetwork(t, configPath, 4, 2, "mTLS", "mTLS")
+			defer netInfo.CleanUp()
+			armageddon.NewCLI().Run(append([]string{"generate", "--config", configPath, "--output", dir}, generation.flags...))
+			testLogger := testutil.CreateLoggerForModule(t, "ReadConfig", zap.DebugLevel)
+
+			for _, node := range nodes {
+				t.Run(node.name, func(t *testing.T) {
+					localConfigPath := filepath.Join(dir, "config", "party1", fmt.Sprintf("local_config_%s.yaml", node.name))
+					testutil.EditDirectoryInNodeConfigYAML(t, localConfigPath, filepath.Join(dir, "storage", node.name), "", 0)
+					fullConfig, _, err := config.ReadConfig(localConfigPath, testLogger)
+					require.NoError(t, err)
+					localSignCert, err := os.ReadFile(filepath.Join(fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.LocalMSPDir,
+						"signcerts", node.name+"-cert.pem"))
+					require.NoError(t, err)
+
+					require.NoError(t, node.check(fullConfig, localSignCert))
+
+					// The other nodes know the node by another client TLS certificate, here that of the same node of party 2.
+					otherClientTLSCert := node.nodeConfig(fullConfig.SharedConfig.PartiesConfig[1]).GetClientTlsCert()
+					node.nodeConfig(fullConfig.SharedConfig.PartiesConfig[0]).ClientTlsCert = otherClientTLSCert
+					err = node.check(fullConfig, localSignCert)
+					require.ErrorContains(t, err, "client certificate mismatch")
+				})
+			}
+		})
+	}
+}
+
 func TestConfigurationNewUpdatedConfigurationFromBlock(t *testing.T) {
 	dir := t.TempDir()
 	numOfParties := 4
