@@ -55,8 +55,8 @@ func CreateProfile(dir string, sharedConfigYaml *config.SharedConfigYaml, shared
 			Port:          party.ConsenterConfig.Port,
 			MSPID:         fmt.Sprintf("org%d", party.PartyID),
 			Identity:      party.ConsenterConfig.SignCert,
-			ClientTLSCert: party.ConsenterConfig.TLSCert,
-			ServerTLSCert: party.ConsenterConfig.TLSCert,
+			ClientTLSCert: party.ConsenterConfig.ClientTLSCert,
+			ServerTLSCert: party.ConsenterConfig.ServerTLSCert,
 		}
 		consenterMapping = append(consenterMapping, consenter)
 	}

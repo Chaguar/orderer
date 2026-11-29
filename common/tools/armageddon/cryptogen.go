@@ -196,12 +196,27 @@ func CopyFile(src, dst string) error {
 	return closeErr
 }
 
+// CreateNewCertificateFromCA issues a certificate of certType with a new private key, signed by the CA in caCertPath
+// and caPrivateKeyPath, and writes them to pathToNewCert and pathToNewPrivateKey. The certificate types are:
+//   - "tls": a TLS certificate that serves both as a client and as a server certificate;
+//   - "tls-server": a TLS certificate that serves only as a server certificate;
+//   - "tls-client": a TLS certificate that serves only as a client certificate;
+//   - "sign": a signing certificate of an orderer node.
+//
+// nodesIPs are the subject alternative names of the certificate.
 func CreateNewCertificateFromCA(caCertPath string, caPrivateKeyPath string, certType string, pathToNewCert string, pathToNewPrivateKey string, nodesIPs []string) ([]byte, error) {
 	var ku x509.KeyUsage
 	var orgUnits []string
+	extKeyUsages := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}
 	switch certType {
 	case "tls":
 		ku = x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature
+	case "tls-server":
+		ku = x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature
+		extKeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	case "tls-client":
+		ku = x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature
+		extKeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 	case "sign":
 		ku = x509.KeyUsageDigitalSignature
 		// A signing certificate is an orderer node identity; with node OUs enabled the org MSP only
@@ -254,10 +269,7 @@ func CreateNewCertificateFromCA(caCertPath string, caPrivateKeyPath string, cert
 	}
 
 	newCertDir := filepath.Dir(pathToNewCert)
-	_, err = ca.SignCertificate(newCertDir, certType, orgUnits, nodesIPs, GetPublicKey(privateKey), ku, []x509.ExtKeyUsage{
-		x509.ExtKeyUsageClientAuth,
-		x509.ExtKeyUsageServerAuth,
-	})
+	_, err = ca.SignCertificate(newCertDir, certType, orgUnits, nodesIPs, GetPublicKey(privateKey), ku, extKeyUsages)
 	if err != nil {
 		return nil, err
 	}

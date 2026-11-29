@@ -62,7 +62,7 @@ func parseSharedConfigYaml(sharedConfigYaml *SharedConfigYaml) (*ordererpb.Share
 			return nil, err
 		}
 
-		routerConfig, err := loadRouterConfig(partyConfig.RouterConfig.Host, partyConfig.RouterConfig.Port, partyConfig.RouterConfig.TLSCert, partyConfig.RouterConfig.SignCert)
+		routerConfig, err := loadRouterConfig(partyConfig.RouterConfig)
 		if err != nil {
 			return nil, err
 		}
@@ -72,12 +72,12 @@ func parseSharedConfigYaml(sharedConfigYaml *SharedConfigYaml) (*ordererpb.Share
 			return nil, err
 		}
 
-		consenterConfig, err := loadConsenterConfig(partyConfig.ConsenterConfig.Host, partyConfig.ConsenterConfig.Port, partyConfig.ConsenterConfig.TLSCert, partyConfig.ConsenterConfig.SignCert)
+		consenterConfig, err := loadConsenterConfig(partyConfig.ConsenterConfig)
 		if err != nil {
 			return nil, err
 		}
 
-		assemblerConfig, err := loadAssemblerConfig(partyConfig.AssemblerConfig.Host, partyConfig.AssemblerConfig.Port, partyConfig.AssemblerConfig.TLSCert, partyConfig.AssemblerConfig.SignCert)
+		assemblerConfig, err := loadAssemblerConfig(partyConfig.AssemblerConfig)
 		if err != nil {
 			return nil, err
 		}
@@ -161,93 +161,73 @@ func loadCACerts(caCertsPaths []string, tlsCACertsPaths []string) ([][]byte, [][
 	return caCerts, TLSCACerts, nil
 }
 
-func loadRouterConfig(host string, port uint32, tlsCertPath string, signCertPath string) (*ordererpb.RouterNodeConfig, error) {
-	TLSCert, err := utils.ReadPem(tlsCertPath)
+func loadRouterConfig(routerConfig RouterNodeConfig) (*ordererpb.RouterNodeConfig, error) {
+	nodeConfig, err := loadNodeConfig("router", routerConfig.Host, routerConfig.Port,
+		routerConfig.ServerTLSCert, routerConfig.ClientTLSCert, routerConfig.SignCert)
 	if err != nil {
-		return nil, fmt.Errorf("load shared config failed, read router tls cert failed, err: %w", err)
+		return nil, err
 	}
-
-	signCert, err := utils.ReadPem(signCertPath)
-	if err != nil {
-		return nil, fmt.Errorf("load shared config failed, read router sign cert failed, err: %w", err)
-	}
-	return &ordererpb.RouterNodeConfig{
-		NodeConfig: &ordererpb.NodeConfig{
-			Host:          host,
-			Port:          port,
-			ClientTlsCert: TLSCert,
-			ServerTlsCert: TLSCert,
-			SignCert:      signCert,
-		},
-	}, nil
+	return &ordererpb.RouterNodeConfig{NodeConfig: nodeConfig}, nil
 }
 
 func loadBatchersConfig(batchersConfigYaml []BatcherNodeConfig) ([]*ordererpb.BatcherNodeConfig, error) {
 	var batchersConfig []*ordererpb.BatcherNodeConfig
 
 	for _, batcher := range batchersConfigYaml {
-		TLSCert, err := utils.ReadPem(batcher.TLSCert)
+		nodeConfig, err := loadNodeConfig("batcher", batcher.Host, batcher.Port,
+			batcher.ServerTLSCert, batcher.ClientTLSCert, batcher.SignCert)
 		if err != nil {
-			return nil, fmt.Errorf("load shared config failed, read batcher tls cert failed, err: %w", err)
-		}
-
-		signCert, err := utils.ReadPem(batcher.SignCert)
-		if err != nil {
-			return nil, fmt.Errorf("load shared config failed, read batcher sign cert failed, err: %w", err)
+			return nil, err
 		}
 		batcherConfig := &ordererpb.BatcherNodeConfig{
-			NodeConfig: &ordererpb.NodeConfig{
-				Host:          batcher.Host,
-				Port:          batcher.Port,
-				ClientTlsCert: TLSCert,
-				ServerTlsCert: TLSCert,
-				SignCert:      signCert,
-			},
-			ShardId: uint32(batcher.ShardID),
+			NodeConfig: nodeConfig,
+			ShardId:    uint32(batcher.ShardID),
 		}
 		batchersConfig = append(batchersConfig, batcherConfig)
 	}
 	return batchersConfig, nil
 }
 
-func loadConsenterConfig(host string, port uint32, tlsCertPath string, signCertPath string) (*ordererpb.ConsenterNodeConfig, error) {
-	TLSCert, err := utils.ReadPem(tlsCertPath)
+func loadConsenterConfig(consenterConfig ConsenterNodeConfig) (*ordererpb.ConsenterNodeConfig, error) {
+	nodeConfig, err := loadNodeConfig("consenter", consenterConfig.Host, consenterConfig.Port,
+		consenterConfig.ServerTLSCert, consenterConfig.ClientTLSCert, consenterConfig.SignCert)
 	if err != nil {
-		return nil, fmt.Errorf("load shared config failed, read consenter tls cert failed, err: %w", err)
+		return nil, err
 	}
-
-	signCert, err := utils.ReadPem(signCertPath)
-	if err != nil {
-		return nil, fmt.Errorf("load shared config failed, read consenter sign cert failed, err: %w", err)
-	}
-	return &ordererpb.ConsenterNodeConfig{
-		NodeConfig: &ordererpb.NodeConfig{
-			Host:          host,
-			Port:          port,
-			ClientTlsCert: TLSCert,
-			ServerTlsCert: TLSCert,
-			SignCert:      signCert,
-		},
-	}, nil
+	return &ordererpb.ConsenterNodeConfig{NodeConfig: nodeConfig}, nil
 }
 
-func loadAssemblerConfig(host string, port uint32, tlsCertPath string, signCertPath string) (*ordererpb.AssemblerNodeConfig, error) {
-	TLSCert, err := utils.ReadPem(tlsCertPath)
+func loadAssemblerConfig(assemblerConfig AssemblerNodeConfig) (*ordererpb.AssemblerNodeConfig, error) {
+	nodeConfig, err := loadNodeConfig("assembler", assemblerConfig.Host, assemblerConfig.Port,
+		assemblerConfig.ServerTLSCert, assemblerConfig.ClientTLSCert, assemblerConfig.SignCert)
 	if err != nil {
-		return nil, fmt.Errorf("load shared config failed, read assembler tls cert failed, err: %w", err)
+		return nil, err
+	}
+	return &ordererpb.AssemblerNodeConfig{NodeConfig: nodeConfig}, nil
+}
+
+// loadNodeConfig loads the shared config of a node of the given role, reading its certificates from their paths.
+func loadNodeConfig(role string, host string, port uint32, serverTLSCertPath, clientTLSCertPath, signCertPath string,
+) (*ordererpb.NodeConfig, error) {
+	serverTLSCert, err := utils.ReadPem(serverTLSCertPath)
+	if err != nil {
+		return nil, fmt.Errorf("load shared config failed, read %s server tls cert failed, err: %w", role, err)
+	}
+
+	clientTLSCert, err := utils.ReadPem(clientTLSCertPath)
+	if err != nil {
+		return nil, fmt.Errorf("load shared config failed, read %s client tls cert failed, err: %w", role, err)
 	}
 
 	signCert, err := utils.ReadPem(signCertPath)
 	if err != nil {
-		return nil, fmt.Errorf("load shared config failed, read assembler sign cert failed, err: %w", err)
+		return nil, fmt.Errorf("load shared config failed, read %s sign cert failed, err: %w", role, err)
 	}
-	return &ordererpb.AssemblerNodeConfig{
-		NodeConfig: &ordererpb.NodeConfig{
-			Host:          host,
-			Port:          port,
-			ClientTlsCert: TLSCert,
-			ServerTlsCert: TLSCert,
-			SignCert:      signCert,
-		},
+	return &ordererpb.NodeConfig{
+		Host:          host,
+		Port:          port,
+		ClientTlsCert: clientTLSCert,
+		ServerTlsCert: serverTLSCert,
+		SignCert:      signCert,
 	}, nil
 }

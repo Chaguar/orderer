@@ -28,28 +28,33 @@ Parties:
       Host: consenter1.example.org
       Port: 7050
       SignCert: path/to/consenter-signcert1
-      TLSCert: path/to/consenter-tlscert1
+      ServerTLSCert: path/to/consenter-tlscert1
+      ClientTLSCert: path/to/consenter-tlscert1
     Router:
       Host: router1.example.org
       Port: 8050
       SignCert: path/to/router-signcert1
-      TLSCert: path/to/router-tlscert1
+      ServerTLSCert: path/to/router-tlscert1
+      ClientTLSCert: path/to/router-tlscert1
     Assembler:
       Host: assembler1.example.com
       Port: 9050
       SignCert: path/to/assembler-signcert1
-      TLSCert: path/to/assembler-tlscert1
+      ServerTLSCert: path/to/assembler-tlscert1
+      ClientTLSCert: path/to/assembler-tlscert1
     Batchers:
       - ShardID: 1
         Host: batcher1s1.example.com
         Port: 6050
         SignCert: path/to/batcher-signcert11
-        TLSCert: path/to/batcher-tlscert11
+        ServerTLSCert: path/to/batcher-tlscert11
+        ClientTLSCert: path/to/batcher-tlscert11
       - ShardID: 2
         Host: batcher1s2.example.com
         Port: 6050
         SignCert: path/to/batcher-signcert12
-        TLSCert: path/to/batcher-tlscert12
+        ServerTLSCert: path/to/batcher-tlscert12
+        ClientTLSCert: path/to/batcher-tlscert12
 
   - PartyID: 2
     CACerts:
@@ -60,28 +65,33 @@ Parties:
       Host: consenter2.example.org
       Port: 7050
       SignCert: path/to/consenter-signcert2
-      TLSCert: path/to/consenter-tlscert2
+      ServerTLSCert: path/to/consenter-tlscert2
+      ClientTLSCert: path/to/consenter-tlscert2
     Router:
       Host: router2.example.org
       Port: 8050
       SignCert: path/to/router-signcert2
-      TLSCert: path/to/router-tlscert2
+      ServerTLSCert: path/to/router-tlscert2
+      ClientTLSCert: path/to/router-tlscert2
     Assembler:
       Host: assembler2.example.com
       Port: 9050
       SignCert: path/to/assembler-signcert2
-      TLSCert: path/to/assembler-tlscert2
+      ServerTLSCert: path/to/assembler-tlscert2
+      ClientTLSCert: path/to/assembler-tlscert2
     Batchers:
       - ShardID: 1
         Host: batcher2s1.example.com
         Port: 6050
         SignCert: path/to/batcher-signcert21
-        TLSCert: path/to/batcher-tlscert21
+        ServerTLSCert: path/to/batcher-tlscert21
+        ClientTLSCert: path/to/batcher-tlscert21
       - ShardID: 2
         Host: batcher2s2.example.com
         Port: 6050
         SignCert: path/to/batcher-signcert22
-        TLSCert: path/to/batcher-tlscert22
+        ServerTLSCert: path/to/batcher-tlscert22
+        ClientTLSCert: path/to/batcher-tlscert22
 
   - PartyID: 3
     CACerts:
@@ -92,28 +102,33 @@ Parties:
       Host: consenter3.example.org
       Port: 7050
       SignCert: path/to/consenter-signcert3
-      TLSCert: path/to/consenter-tlscert3
+      ServerTLSCert: path/to/consenter-tlscert3
+      ClientTLSCert: path/to/consenter-tlscert3
     Router:
       Host: router3.example.org
       Port: 8050
       SignCert: path/to/router-signcert3
-      TLSCert: path/to/router-tlscert3
+      ServerTLSCert: path/to/router-tlscert3
+      ClientTLSCert: path/to/router-tlscert3
     Assembler:
       Host: assembler3.example.com
       Port: 9050
       SignCert: path/to/assembler-signcert3
-      TLSCert: path/to/assembler-tlscert3
+      ServerTLSCert: path/to/assembler-tlscert3
+      ClientTLSCert: path/to/assembler-tlscert3
     Batchers:
       - ShardID: 1
         Host: batcher3s1.example.com
         Port: 6050
         SignCert: path/to/batcher-signcert31
-        TLSCert: path/to/batcher-tlscert31
+        ServerTLSCert: path/to/batcher-tlscert31
+        ClientTLSCert: path/to/batcher-tlscert31
       - ShardID: 2
         Host: batcher3s2.example.com
         Port: 6050
         SignCert: path/to/batcher-signcert32
-        TLSCert: path/to/batcher-tlscert32
+        ServerTLSCert: path/to/batcher-tlscert32
+        ClientTLSCert: path/to/batcher-tlscert32
 
   - PartyID: 4
     CACerts:
@@ -124,28 +139,33 @@ Parties:
       Host: consenter4.example.org
       Port: 7050
       SignCert: path/to/consenter-signcert4
-      TLSCert: path/to/consenter-tlscert4
+      ServerTLSCert: path/to/consenter-tlscert4
+      ClientTLSCert: path/to/consenter-tlscert4
     Router:
       Host: router4.example.org
       Port: 8050
       SignCert: path/to/router-signcert4
-      TLSCert: path/to/router-tlscert4
+      ServerTLSCert: path/to/router-tlscert4
+      ClientTLSCert: path/to/router-tlscert4
     Assembler:
       Host: assembler4.example.com
       Port: 9050
       SignCert: path/to/assembler-signcert4
-      TLSCert: path/to/assembler-tlscert4
+      ServerTLSCert: path/to/assembler-tlscert4
+      ClientTLSCert: path/to/assembler-tlscert4
     Batchers:
       - ShardID: 1
         Host: batcher4s1.example.com
         Port: 6050
         SignCert: path/to/batcher-signcert41
-        TLSCert: path/to/batcher-tlscert41
+        ServerTLSCert: path/to/batcher-tlscert41
+        ClientTLSCert: path/to/batcher-tlscert41
       - ShardID: 2
         Host: batcher4s2.example.com
         Port: 6050
         SignCert: path/to/batcher-signcert42
-        TLSCert: path/to/batcher-tlscert42
+        ServerTLSCert: path/to/batcher-tlscert42
+        ClientTLSCert: path/to/batcher-tlscert42
 
 # Consensus carries config parameters that need to be uniform across the consenters' cluster.
 Consensus:

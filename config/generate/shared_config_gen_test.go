@@ -7,10 +7,12 @@ SPDX-License-Identifier: Apache-2.0
 package generate_test
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
 	"github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/config"
 	"github.com/Chaguar/orderer/testutil"
 
 	"github.com/Chaguar/orderer/config/generate"
@@ -35,6 +37,37 @@ func TestSharedConfigGeneration(t *testing.T) {
 	networkSharedConfig, err := generate.CreateArmaSharedConfig(networkConfig, networkLocalConfig, dir, dir)
 	require.NoError(t, err)
 	require.NotNil(t, networkSharedConfig)
+}
+
+// TestSharedConfigGenerationTLSCerts checks that every node's local config holds its client TLS certificate, which by
+// default is its server TLS certificate, and that the shared config holds the TLS certificates of each node's local
+// config.
+func TestSharedConfigGenerationTLSCerts(t *testing.T) {
+	dir := t.TempDir()
+	networkConfig := testutil.GenerateNetworkConfig(t, "none", "none")
+	networkLocalConfig, err := generate.CreateArmaLocalConfig(networkConfig, dir, dir, false)
+	require.NoError(t, err)
+	sharedConfigYaml, err := generate.CreateArmaSharedConfig(networkConfig, networkLocalConfig, dir, dir)
+	require.NoError(t, err)
+
+	requireTLSCerts := func(t *testing.T, localConfig *config.NodeLocalConfig, serverTLSCert, clientTLSCert string) {
+		general := localConfig.GeneralConfig
+		require.Equal(t, general.TLSConfig.Certificate, general.Cluster.ClientCertificate)
+		require.Equal(t, general.TLSConfig.PrivateKey, general.Cluster.ClientPrivateKey)
+		require.Equal(t, general.TLSConfig.Certificate, serverTLSCert)
+		require.Equal(t, general.Cluster.ClientCertificate, clientTLSCert)
+	}
+	for i, party := range sharedConfigYaml.PartiesConfig {
+		partyLocalConfig := networkLocalConfig.PartiesLocalConfig[i]
+		t.Run(fmt.Sprintf("party%d", party.PartyID), func(t *testing.T) {
+			requireTLSCerts(t, partyLocalConfig.RouterLocalConfig, party.RouterConfig.ServerTLSCert, party.RouterConfig.ClientTLSCert)
+			for j, batcher := range party.BatchersConfig {
+				requireTLSCerts(t, partyLocalConfig.BatchersLocalConfig[j], batcher.ServerTLSCert, batcher.ClientTLSCert)
+			}
+			requireTLSCerts(t, partyLocalConfig.ConsenterLocalConfig, party.ConsenterConfig.ServerTLSCert, party.ConsenterConfig.ClientTLSCert)
+			requireTLSCerts(t, partyLocalConfig.AssemblerLocalConfig, party.AssemblerConfig.ServerTLSCert, party.AssemblerConfig.ClientTLSCert)
+		})
+	}
 }
 
 func TestSharedConfigGeneration_MaxPartyID(t *testing.T) {

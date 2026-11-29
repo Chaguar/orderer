@@ -186,15 +186,22 @@ func NewGeneralConfig(generalConfigParams GeneralConfigParams) *config.GeneralCo
 		},
 	}
 
+	// A node has one TLS certificate, which serves both as its server and as its client certificate.
+	tlsCertPath := filepath.Join(partyPath, nodeRole, "tls", "server.crt")
+	tlsKeyPath := filepath.Join(partyPath, nodeRole, "tls", "server.key")
 	generalConfig := &config.GeneralConfig{
 		ListenAddress: generalConfigParams.listenAddress,
 		ListenPort:    generalConfigParams.listenPort,
 		TLSConfig: config.TLSConfigYaml{
 			Enabled:            generalConfigParams.tlsEnabled,
-			PrivateKey:         filepath.Join(partyPath, nodeRole, "tls", "server.key"),
-			Certificate:        filepath.Join(partyPath, nodeRole, "tls", "server.crt"),
+			PrivateKey:         tlsKeyPath,
+			Certificate:        tlsCertPath,
 			RootCAs:            []string{filepath.Join(partyPath, nodeRole, "tls", "ca.crt")},
 			ClientAuthRequired: generalConfigParams.clientAuthRequired,
+		},
+		Cluster: config.ClusterYaml{
+			ClientCertificate: tlsCertPath,
+			ClientPrivateKey:  tlsKeyPath,
 		},
 		KeepaliveSettings: DefaultKeepaliveOptions,
 		BackoffSettings:   DefaultBackoffOptions,
@@ -214,8 +221,8 @@ func NewGeneralConfig(generalConfigParams GeneralConfigParams) *config.GeneralCo
 	if generalConfigParams.role == "consenter" {
 		generalConfig.Cluster = config.ClusterYaml{
 			SendBufferSize:                 config.DefaultNodeLocalConfig.GeneralConfig.Cluster.SendBufferSize,
-			ClientCertificate:              filepath.Join(partyPath, nodeRole, "tls", "server.crt"),
-			ClientPrivateKey:               filepath.Join(partyPath, nodeRole, "tls", "server.key"),
+			ClientCertificate:              tlsCertPath,
+			ClientPrivateKey:               tlsKeyPath,
 			ReplicationPolicy:              "",
 			RPCTimeout:                     config.DefaultNodeLocalConfig.GeneralConfig.Cluster.RPCTimeout,
 			ReplicationBufferSize:          config.DefaultNodeLocalConfig.GeneralConfig.Cluster.ReplicationBufferSize,

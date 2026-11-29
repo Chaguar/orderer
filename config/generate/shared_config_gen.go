@@ -85,36 +85,40 @@ func createPartiesConfig(network Network, networkLocalConfig *NetworkLocalConfig
 		partyLocalConfig := networkLocalConfig.PartiesLocalConfig[i]
 
 		routerConfig := config.RouterNodeConfig{
-			Host:     partyLocalConfig.RouterLocalConfig.GeneralConfig.ListenAddress,
-			Port:     partyLocalConfig.RouterLocalConfig.GeneralConfig.ListenPort,
-			SignCert: filepath.Join(partyLocalConfig.RouterLocalConfig.GeneralConfig.LocalMSPDir, "signcerts", "router-cert.pem"),
-			TLSCert:  partyLocalConfig.RouterLocalConfig.GeneralConfig.TLSConfig.Certificate,
+			Host:          partyLocalConfig.RouterLocalConfig.GeneralConfig.ListenAddress,
+			Port:          partyLocalConfig.RouterLocalConfig.GeneralConfig.ListenPort,
+			SignCert:      filepath.Join(partyLocalConfig.RouterLocalConfig.GeneralConfig.LocalMSPDir, "signcerts", "router-cert.pem"),
+			ServerTLSCert: partyLocalConfig.RouterLocalConfig.GeneralConfig.TLSConfig.Certificate,
+			ClientTLSCert: partyLocalConfig.RouterLocalConfig.GeneralConfig.Cluster.ClientCertificate,
 		}
 
 		var batchersConfig []config.BatcherNodeConfig
 		for j := range party.BatchersEndpoints {
 			batcherConfig := config.BatcherNodeConfig{
-				ShardID:  partyLocalConfig.BatchersLocalConfig[j].BatcherParams.ShardID,
-				Host:     partyLocalConfig.BatchersLocalConfig[j].GeneralConfig.ListenAddress,
-				Port:     partyLocalConfig.BatchersLocalConfig[j].GeneralConfig.ListenPort,
-				SignCert: filepath.Join(partyLocalConfig.BatchersLocalConfig[j].GeneralConfig.LocalMSPDir, "signcerts", fmt.Sprintf("batcher%d-cert.pem", j+1)),
-				TLSCert:  partyLocalConfig.BatchersLocalConfig[j].GeneralConfig.TLSConfig.Certificate,
+				ShardID:       partyLocalConfig.BatchersLocalConfig[j].BatcherParams.ShardID,
+				Host:          partyLocalConfig.BatchersLocalConfig[j].GeneralConfig.ListenAddress,
+				Port:          partyLocalConfig.BatchersLocalConfig[j].GeneralConfig.ListenPort,
+				SignCert:      filepath.Join(partyLocalConfig.BatchersLocalConfig[j].GeneralConfig.LocalMSPDir, "signcerts", fmt.Sprintf("batcher%d-cert.pem", j+1)),
+				ServerTLSCert: partyLocalConfig.BatchersLocalConfig[j].GeneralConfig.TLSConfig.Certificate,
+				ClientTLSCert: partyLocalConfig.BatchersLocalConfig[j].GeneralConfig.Cluster.ClientCertificate,
 			}
 			batchersConfig = append(batchersConfig, batcherConfig)
 		}
 
 		consenterConfig := config.ConsenterNodeConfig{
-			Host:     partyLocalConfig.ConsenterLocalConfig.GeneralConfig.ListenAddress,
-			Port:     partyLocalConfig.ConsenterLocalConfig.GeneralConfig.ListenPort,
-			SignCert: filepath.Join(partyLocalConfig.ConsenterLocalConfig.GeneralConfig.LocalMSPDir, "signcerts", "consenter-cert.pem"),
-			TLSCert:  partyLocalConfig.ConsenterLocalConfig.GeneralConfig.TLSConfig.Certificate,
+			Host:          partyLocalConfig.ConsenterLocalConfig.GeneralConfig.ListenAddress,
+			Port:          partyLocalConfig.ConsenterLocalConfig.GeneralConfig.ListenPort,
+			SignCert:      filepath.Join(partyLocalConfig.ConsenterLocalConfig.GeneralConfig.LocalMSPDir, "signcerts", "consenter-cert.pem"),
+			ServerTLSCert: partyLocalConfig.ConsenterLocalConfig.GeneralConfig.TLSConfig.Certificate,
+			ClientTLSCert: partyLocalConfig.ConsenterLocalConfig.GeneralConfig.Cluster.ClientCertificate,
 		}
 
 		assemblerConfig := config.AssemblerNodeConfig{
-			Host:     partyLocalConfig.AssemblerLocalConfig.GeneralConfig.ListenAddress,
-			Port:     partyLocalConfig.AssemblerLocalConfig.GeneralConfig.ListenPort,
-			SignCert: filepath.Join(partyLocalConfig.AssemblerLocalConfig.GeneralConfig.LocalMSPDir, "signcerts", "assembler-cert.pem"),
-			TLSCert:  partyLocalConfig.AssemblerLocalConfig.GeneralConfig.TLSConfig.Certificate,
+			Host:          partyLocalConfig.AssemblerLocalConfig.GeneralConfig.ListenAddress,
+			Port:          partyLocalConfig.AssemblerLocalConfig.GeneralConfig.ListenPort,
+			SignCert:      filepath.Join(partyLocalConfig.AssemblerLocalConfig.GeneralConfig.LocalMSPDir, "signcerts", "assembler-cert.pem"),
+			ServerTLSCert: partyLocalConfig.AssemblerLocalConfig.GeneralConfig.TLSConfig.Certificate,
+			ClientTLSCert: partyLocalConfig.AssemblerLocalConfig.GeneralConfig.Cluster.ClientCertificate,
 		}
 
 		orgDir := filepath.Join(cryptoBaseDir, "crypto", "ordererOrganizations", fmt.Sprintf("org%d", party.ID))

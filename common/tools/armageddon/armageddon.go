@@ -121,6 +121,7 @@ type CLI struct {
 	useTLS                              *bool
 	clientSignatureVerificationRequired *bool
 	noNodeOUs                           *bool
+	separateClientTLSCerts              *bool
 	// submit command flags
 	userConfigFile **os.File
 	transactions   *int // transactions is the number of txs to be sent
@@ -163,6 +164,8 @@ func (cli *CLI) configureCommands() {
 	cli.sampleConfigPath = gen.Flag("sampleConfigPath", "The path to the sample config files").String()
 	cli.clientSignatureVerificationRequired = gen.Flag("clientSignatureVerificationRequired", "Specify if client signature verification is required").Bool()
 	cli.noNodeOUs = gen.Flag("noOUs", "Convey admin authority through admincerts instead of node-OU based identity classification (the default)").Bool()
+	cli.separateClientTLSCerts = gen.Flag("separateClientTLSCerts", "Give every node a client TLS certificate "+
+		"separate from its server TLS certificate (not yet supported by the nodes)").Bool()
 	commands["generate"] = gen
 
 	showtemplate := cli.app.Command("showtemplate", "Show the default configuration template needed to build Arma config material")
@@ -213,7 +216,8 @@ func (cli *CLI) Run(args []string) {
 
 	// "generate" command
 	case cli.commands["generate"].FullCommand():
-		generateConfigAndCrypto(cli.genConfigFile, cli.outputDir, cli.sampleConfigPath, cli.clientSignatureVerificationRequired, cli.noNodeOUs)
+		generateConfigAndCrypto(cli.genConfigFile, cli.outputDir, cli.sampleConfigPath,
+			cli.clientSignatureVerificationRequired, cli.noNodeOUs, cli.separateClientTLSCerts)
 		logger.Infof("Configuration material was created successfully in %s", *cli.outputDir)
 
 	// "showtemplate" command
@@ -308,7 +312,9 @@ func sharedConfigToBlock(sharedConfig *ordererpb.SharedConfig, sharedConfigYaml 
 }
 
 // generateConfigAndCrypto is generating the crypto material and the configuration files in the new format.
-func generateConfigAndCrypto(genConfigFile **os.File, outputDir *string, sampleConfigPath *string, clientSignatureVerificationRequired *bool, noNodeOUs *bool) {
+func generateConfigAndCrypto(genConfigFile **os.File, outputDir *string, sampleConfigPath *string,
+	clientSignatureVerificationRequired *bool, noNodeOUs *bool, separateClientTLSCerts *bool,
+) {
 	if *sampleConfigPath == "" {
 		if path, err := fabric.SafeGetDevConfigDir(); err == nil && path != "" {
 			*sampleConfigPath = path
@@ -345,6 +351,15 @@ func generateConfigAndCrypto(genConfigFile **os.File, outputDir *string, sampleC
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error generating shared config: %s", err)
 		os.Exit(-1)
+	}
+
+	// By default a node has one TLS certificate, which serves both as its server and as its client certificate.
+	if *separateClientTLSCerts {
+		err = generateSeparateClientTLSCerts(*outputDir, profile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error separating the client TLS certificates: %s", err)
+			os.Exit(-1)
+		}
 	}
 
 	sharedConfig, _, err := config.LoadSharedConfig(filepath.Join(*outputDir, "bootstrap", "shared_config.yaml"))
