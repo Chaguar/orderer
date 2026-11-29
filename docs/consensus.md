@@ -310,10 +310,15 @@ index within the decision, and the number of blocks in the decision.
 
 The snapshot carries the decision's agreed time. The leader takes its own clock, or one nanosecond
 after the previous decision's time if its clock is not ahead of it, so decision times strictly
-increase. A validator rejects a proposal whose time is not after the previous decision's, without
-consulting its own clock, and otherwise computes the state with the proposed time. This check trusts
-the leader's clock, so it tolerates crash faults only. It is a step towards a byzantine-tolerant check,
-which will also bound the proposed time by the validator's own clock.
+increase. A validator rejects a proposal whose time is not after the previous decision's, or is more
+than twice `MaxClockSkew` ahead of or behind its own clock, and otherwise computes the state with the
+proposed time. `MaxClockSkew` (5 seconds) is the largest error of a correct node's clock from real
+time, so two correct clocks are at most twice that apart and an honest leader's time is accepted. The
+bound limits how far a byzantine leader can move time forward or hold it back. It has a cost: a node
+whose clock errs by more than `MaxClockSkew` may reject honest leaders' proposals, or have its own
+rejected. And once a byzantine leader has pushed the time to the edge of the bound, a validator whose
+clock lags the others even slightly rejects the next honest leader's proposal, one nanosecond after the
+pushed time, until its clock catches up.
 
 On delivery the consenter records the decided batch digests in the BADB, writes the composite
 signatures into the decision block, and appends that block to the consensus ledger. One decision thus

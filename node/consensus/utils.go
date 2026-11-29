@@ -41,6 +41,13 @@ func printEvent(event []byte) string {
 	return ce.String()
 }
 
+// MaxClockSkew is the largest error of a correct node's clock from real time.
+const MaxClockSkew = 5 * time.Second
+
+// maxDecisionTimeOffset is how far a proposed decision time may be from a validator's own clock. Two correct
+// clocks are at most twice MaxClockSkew apart, so a correct leader's time is always within it.
+const maxDecisionTimeOffset = 2 * MaxClockSkew
+
 // NextDecisionTime returns the time a leader gives a decision: its clock now, but always after prev, the
 // previous decision's time, so that decision times strictly increase.
 func NextDecisionTime(prev, now time.Time) time.Time {

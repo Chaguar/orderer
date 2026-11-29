@@ -513,6 +513,19 @@ func (c *Consensus) VerifyProposal(proposal smartbft_types.Proposal) ([]smartbft
 		return nil, fmt.Errorf("proposed number %d isn't equal to computed number %x", hdr.Num, md.LatestSequence)
 	}
 
+	// The proposed time must be within maxDecisionTimeOffset of this node's clock, which limits how far a
+	// byzantine leader can move time forward or hold it back. It is checked before the requests, as it needs
+	// no state.
+	now := time.Now()
+	if hdr.State.Timestamp.After(now.Add(maxDecisionTimeOffset)) {
+		return nil, fmt.Errorf("proposed timestamp %s is more than %s ahead of this node's clock %s",
+			hdr.State.Timestamp.Format(time.RFC3339Nano), maxDecisionTimeOffset, now.UTC().Format(time.RFC3339Nano))
+	}
+	if hdr.State.Timestamp.Before(now.Add(-maxDecisionTimeOffset)) {
+		return nil, fmt.Errorf("proposed timestamp %s is more than %s behind this node's clock %s",
+			hdr.State.Timestamp.Format(time.RFC3339Nano), maxDecisionTimeOffset, now.UTC().Format(time.RFC3339Nano))
+	}
+
 	// The verification sequence is read once, so that the whole proposal is verified against one config.
 	verificationSeq := c.VerificationSequence()
 	if verificationSeq != uint64(proposal.VerificationSequence) {
@@ -535,9 +548,7 @@ func (c *Consensus) VerifyProposal(proposal smartbft_types.Proposal) ([]smartbft
 		c.lock.Unlock()
 		return nil, fmt.Errorf("verification sequence changed from %d to %d while verifying the proposal", verificationSeq, currentSeq)
 	}
-	// This check tolerates crash faults only: validators trust the leader's clock and only require its time
-	// to increase, without comparing it with their own clock. It is a step towards a byzantine-tolerant
-	// check, which will also bound the proposed time by the validator's own clock.
+	// The proposed time must be after the previous decision's.
 	if !hdr.State.Timestamp.After(c.State.Timestamp) {
 		prevTimestamp := c.State.Timestamp
 		c.lock.Unlock()
@@ -1017,7 +1028,14 @@ func (c *Consensus) AssembleProposal(metadata []byte, requests [][]byte) smartbf
 	c.lock.Lock()
 	parties := c.parties()
 	verificationSeq := c.VerificationSequence() // the proposal carries the sequence its state was computed with
-	ts := NextDecisionTime(c.State.Timestamp, time.Now())
+	now := time.Now()
+	ts := NextDecisionTime(c.State.Timestamp, now)
+	if ts.After(now.Add(maxDecisionTimeOffset)) {
+		// This node's own VerifyProposal would reject this time, and so will validators with similar clocks.
+		c.Logger.Warnf("Proposing decision time %s, one nanosecond after the previous decision's, "+
+			"which is more than %s ahead of this node's clock %s",
+			ts.Format(time.RFC3339Nano), maxDecisionTimeOffset, now.UTC().Format(time.RFC3339Nano))
+	}
 	newState, attestations, configRequests := c.Arma.SimulateStateTransition(
 		c.State, arma_types.ConfigSequence(verificationSeq), ts, parties, requests,
 	)
