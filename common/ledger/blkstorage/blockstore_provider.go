@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package blkstorage
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -62,14 +63,19 @@ func NewProvider(conf *Conf, metricsProvider metrics.Provider) (*BlockStoreProvi
 // If a blockstore is not existing, this method creates one
 // This method should be invoked only once for a particular ledgerid
 func (p *BlockStoreProvider) Open(ledgerid string) (*BlockStore, error) {
-	return p.OpenWithLastConfigLocator(ledgerid, nil)
+	return p.OpenWithLastConfigLocator(ledgerid, NoConfigBlocks{})
 }
 
 // OpenWithLastConfigLocator opens a block store whose prunes keep a copy of the config block the new bound
-// would hide, as located by locateLastConfig. A ledger without config blocks, such as a batcher's, uses Open.
+// would hide, as located by locateLastConfig. A ledger without config blocks, such as a batcher's, uses Open,
+// which passes NoConfigBlocks.
 func (p *BlockStoreProvider) OpenWithLastConfigLocator(
 	ledgerid string, locateLastConfig LastConfigBlockLocator,
 ) (*BlockStore, error) {
+	// Checked before anything is opened or written, so that a refused open leaves nothing behind.
+	if locateLastConfig == nil {
+		return nil, errors.New("no config block locator; a ledger without config blocks uses NoConfigBlocks")
+	}
 	indexStoreHandle := p.dbProvider.GetDBHandle(ledgerid)
 	return newBlockStore(ledgerid, p.conf, indexStoreHandle, p.stats, locateLastConfig)
 }

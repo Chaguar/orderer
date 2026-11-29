@@ -119,6 +119,13 @@ func newBlockfileMgr(
 	if err != nil {
 		panic(fmt.Sprintf("Could not open writer to current file: %s", err))
 	}
+	// An open that fails from here on returns no manager, so nothing else would close the current file.
+	opened := false
+	defer func() {
+		if !opened {
+			currentFileWriter.close()
+		}
+	}()
 	err = currentFileWriter.truncateFile(blockfilesInfo.latestFileSize)
 	if err != nil {
 		panic(fmt.Sprintf("Could not truncate current file to known size in db: %s", err))
@@ -131,7 +138,7 @@ func newBlockfileMgr(
 
 	// Construct the pruner before syncIndex, since a pruned ledger's block files no longer start at
 	// blockfile_000000 and the index rebuild has to know where they do start.
-	if mgr.pruner, err = newPruneMgr(rootDir, mgr.index, mgr.retrieveBlockBytesByNumber, locateLastConfig); err != nil {
+	if mgr.pruner, err = newPruneMgr(rootDir, mgr.index, mgr, locateLastConfig); err != nil {
 		return nil, err
 	}
 
@@ -165,6 +172,7 @@ func newBlockfileMgr(
 	if err := mgr.pruner.sweepOrphans(mgr.pruner.firstStoredBlockfileNum()); err != nil {
 		logger.Warnf("Could not remove the files left behind by an earlier prune: %s", err)
 	}
+	opened = true
 	return mgr, nil
 }
 
