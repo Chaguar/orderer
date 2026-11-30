@@ -10,11 +10,13 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Chaguar/orderer/common/ledger/blkstorage"
 	"github.com/Chaguar/orderer/common/operations"
 	arma_types "github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/batcher"
@@ -716,7 +718,7 @@ func TestResubmitPending(t *testing.T) {
 
 	require.Zero(t, pool.SubmitCallCount())
 
-	ledger.RetrieveBatchByNumberReturns(batch)
+	ledger.RetrieveBatchByNumberReturns(batch, nil)
 
 	myBAF := arma_types.NewSimpleBatchAttestationFragment(batch.Shard(), batch.Primary(), batch.Seq(), batch.Digest(), arma_types.PartyID(batcherID), 0, 0, nil)
 	notMyBAF := arma_types.NewSimpleBatchAttestationFragment(batch.Shard(), batch.Primary(), batch.Seq(), batch.Digest(), arma_types.PartyID(batcherID+1), 0, 0, nil)
@@ -1077,7 +1079,7 @@ func TestResubmitOnTermChangeDoesNotBlockTheCaller(t *testing.T) {
 	binary.BigEndian.PutUint64(req, uint64(1))
 	batch := arma_types.NewSimpleBatch(0, 1, 0, arma_types.BatchedRequests{req}, 0, nil)
 	ledger := &mocks.FakeBatchLedger{}
-	ledger.RetrieveBatchByNumberReturns(batch)
+	ledger.RetrieveBatchByNumberReturns(batch, nil)
 	secondaryBatcher.Ledger = ledger
 
 	configSeqGet := &mocks.FakeConfigSequenceGetter{}
@@ -1136,7 +1138,7 @@ func TestResubmitPendingBAFsReverifiesOnConfigChange(t *testing.T) {
 	// The pending BAF and its ledger batch were created under config seq 0.
 	batch := arma_types.NewSimpleBatch(shardID, 1, 0, reqs, 0, nil)
 	ledger := &mocks.FakeBatchLedger{}
-	ledger.RetrieveBatchByNumberReturns(batch)
+	ledger.RetrieveBatchByNumberReturns(batch, nil)
 	b.Ledger = ledger
 
 	// The batcher's current config seq is newer than the BAF's, so its requests must
@@ -1172,6 +1174,68 @@ func TestResubmitPendingBAFsReverifiesOnConfigChange(t *testing.T) {
 	require.Equal(t, validReq, pool.SubmitArgsForCall(0))
 }
 
+// Scenario:
+//  1. Hand a batcher two pending BAFs it signed: the ledger reports the first batch as pruned, and returns the
+//     second.
+//  2. Expect resubmission to skip the pruned batch without panicking, and to resubmit the second batch's
+//     request.
+func TestResubmitPendingBAFsSkipsAPrunedBatch(t *testing.T) {
+	batchers := []arma_types.PartyID{1, 2, 3, 4}
+	batcherID := arma_types.PartyID(2)
+	shardID := arma_types.ShardID(0)
+	b := createBatcher(t, batcherID, shardID, batchers, uint16(len(batchers)), testutil.CreateLogger(t, int(batcherID)))
+
+	req := []byte("request")
+	batch := arma_types.NewSimpleBatch(shardID, 1, 1, arma_types.BatchedRequests{req}, 0, nil)
+	ledger := &mocks.FakeBatchLedger{}
+	ledger.RetrieveBatchByNumberReturnsOnCall(0, nil, fmt.Errorf("retrieving batch 0: %w", blkstorage.ErrPruned))
+	ledger.RetrieveBatchByNumberReturnsOnCall(1, batch, nil)
+	b.Ledger = ledger
+
+	configSeqGet := &mocks.FakeConfigSequenceGetter{}
+	configSeqGet.ConfigSequenceReturns(0)
+	b.ConfigSequenceGetter = configSeqGet
+
+	pool := &mocks.FakeMemPool{}
+	b.MemPool = pool
+
+	prunedBAF := arma_types.NewSimpleBatchAttestationFragment(shardID, 1, 0, []byte("digest"), batcherID, 0, 0, nil)
+	myBAF := arma_types.NewSimpleBatchAttestationFragment(batch.Shard(), batch.Primary(), batch.Seq(), batch.Digest(), batcherID, 0, 0, nil)
+	st := &state.State{
+		Shards:  []state.ShardTerm{{Shard: shardID, Term: 1}},
+		Pending: []arma_types.BatchAttestationFragment{prunedBAF, myBAF},
+	}
+
+	require.NotPanics(t, func() { b.ResubmitPendingBAFs(st, 0, true) })
+
+	require.Equal(t, 2, ledger.RetrieveBatchByNumberCallCount())
+	require.Equal(t, 1, pool.SubmitCallCount())
+	require.Equal(t, req, pool.SubmitArgsForCall(0))
+}
+
+// Scenario:
+//  1. Hand a batcher a pending BAF it signed, and make the ledger fail to return its batch for a reason other
+//     than pruning.
+//  2. Expect resubmission to panic, since a batch this batcher attested is missing.
+func TestResubmitPendingBAFsPanicsOnAMissingBatch(t *testing.T) {
+	batchers := []arma_types.PartyID{1, 2, 3, 4}
+	batcherID := arma_types.PartyID(2)
+	shardID := arma_types.ShardID(0)
+	b := createBatcher(t, batcherID, shardID, batchers, uint16(len(batchers)), testutil.CreateLogger(t, int(batcherID)))
+
+	ledger := &mocks.FakeBatchLedger{}
+	ledger.RetrieveBatchByNumberReturns(nil, errors.New("no such block"))
+	b.Ledger = ledger
+
+	myBAF := arma_types.NewSimpleBatchAttestationFragment(shardID, 1, 0, []byte("digest"), batcherID, 0, 0, nil)
+	st := &state.State{
+		Shards:  []state.ShardTerm{{Shard: shardID, Term: 1}},
+		Pending: []arma_types.BatchAttestationFragment{myBAF},
+	}
+
+	require.Panics(t, func() { b.ResubmitPendingBAFs(st, 0, true) })
+}
+
 // TestResubmitStaleConfigBAFs covers the stale-config revive path: a BAF that consensus surfaced as
 // behind the current config (in State.StaleConfigBAFs) has its batch's requests re-read from the ledger,
 // re-verified under the current config, and resubmitted to the pool. BAFs signed by other batchers
@@ -1192,7 +1256,7 @@ func TestResubmitStaleConfigBAFs(t *testing.T) {
 	// The stale BAF and its ledger batch were created under config seq 0.
 	batch := arma_types.NewSimpleBatch(shardID, 1, 0, reqs, 0, nil)
 	ledger := &mocks.FakeBatchLedger{}
-	ledger.RetrieveBatchByNumberReturns(batch)
+	ledger.RetrieveBatchByNumberReturns(batch, nil)
 	b.Ledger = ledger
 
 	// Current config seq (1) is newer than the BAF's (0), so its requests are re-verified.

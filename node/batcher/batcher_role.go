@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Chaguar/orderer/common/ledger/blkstorage"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
@@ -101,7 +102,7 @@ type BatchLedgerWriter interface {
 
 type BatchLedgeReader interface {
 	Height(partyID types.PartyID) uint64
-	RetrieveBatchByNumber(partyID types.PartyID, seq uint64) types.Batch
+	RetrieveBatchByNumber(partyID types.PartyID, seq uint64) (types.Batch, error)
 }
 
 //go:generate counterfeiter -o mocks/batch_ledger.go . BatchLedger
@@ -350,10 +351,17 @@ func (b *BatcherRole) ResubmitStaleConfigBAFs(state *state.State) {
 // requests). When baf is from the current config the requests were already verified under it, so
 // re-verification is unnecessary.
 func (b *BatcherRole) reviveBAFRequests(baf types.BatchAttestationFragment) {
-	batch := b.Ledger.RetrieveBatchByNumber(baf.Primary(), uint64(baf.Seq()))
-	if batch == nil {
-		b.Logger.Panicf("Error: No such batch; BAF signed by me (id: %d) from primary: %d; %s",
+	batch, err := b.Ledger.RetrieveBatchByNumber(baf.Primary(), uint64(baf.Seq()))
+	if errors.Is(err, blkstorage.ErrPruned) {
+		// Only a batch that a quorum of assemblers already holds is pruned (see BatchLedgerPart.PruneBefore), so
+		// this batch was ordered and there is nothing to revive from it.
+		b.Logger.Warnf("Not reviving the requests of a pruned batch; BAF signed by me (id: %d) from primary: %d; %s",
 			b.ID, baf.Primary(), baf.String())
+		return
+	}
+	if err != nil {
+		b.Logger.Panicf("Failed retrieving the batch of a BAF signed by me (id: %d) from primary: %d; %s: %v",
+			b.ID, baf.Primary(), baf.String(), err)
 	}
 	reverify := baf.ConfigSequence() < b.ConfigSequenceGetter.ConfigSequence()
 	for _, req := range batch.Requests() {

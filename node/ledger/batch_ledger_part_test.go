@@ -36,13 +36,13 @@ func TestBatchLedgerPart(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, part)
 	require.Equal(t, uint64(0), part.Height())
-	require.Nil(t, part.RetrieveBatchByNumber(0))
+	requireNoBatch(t, part, 0)
 
 	part, err = newBatchLedgerPart(provider, 5, 1, 2, "test-channel", logger, metrics) // no problem reopening the same part
 	require.NoError(t, err)
 	require.NotNil(t, part)
 	require.Equal(t, uint64(0), part.Height())
-	require.Nil(t, part.RetrieveBatchByNumber(0))
+	requireNoBatch(t, part, 0)
 
 	batches := uint64(10)
 	for seq := uint64(0); seq < batches; seq++ {
@@ -50,7 +50,7 @@ func TestBatchLedgerPart(t *testing.T) {
 		primarySig := []byte(fmt.Sprintf("sig-%d", seq))
 		part.Append(types.BatchSequence(seq), types.ConfigSequence(seq*10), batchedRequests, batchedRequests.Digest(), primarySig)
 		require.Equal(t, seq+1, part.Height())
-		batch := part.RetrieveBatchByNumber(seq)
+		batch := mustGetBatch(t, part, seq)
 		require.NotNil(t, batch)
 		require.Equal(t, batchedRequests, batch.Requests())
 		require.Equal(t, types.PartyID(2), batch.Primary())
@@ -60,13 +60,13 @@ func TestBatchLedgerPart(t *testing.T) {
 		require.Equal(t, primarySig, batch.PrimarySignature())
 		require.Equal(t, batchedRequests.Digest(), batch.Digest())
 	}
-	require.Nil(t, part.RetrieveBatchByNumber(100))
+	requireNoBatch(t, part, 100)
 
 	part, err = newBatchLedgerPart(provider, 5, 1, 2, "test-channel", logger, metrics) // no problem reopening the same part without loosing its content
 	require.NoError(t, err)
 	require.NotNil(t, part)
 	require.Equal(t, batches, part.Height())
-	require.NotNil(t, part.RetrieveBatchByNumber(0))
+	mustGetBatch(t, part, 0)
 }
 
 // TestBatchLedgerPart_AppendWithDigest verifies that Append persists the digest it was given rather than
@@ -86,7 +86,7 @@ func TestBatchLedgerPart_AppendWithDigest(t *testing.T) {
 	reqs := types.BatchedRequests{[]byte("tx1"), []byte("tx2")}
 	part.Append(0, 0, reqs, fakeDigest, nil)
 
-	stored := part.RetrieveBatchByNumber(0)
+	stored := mustGetBatch(t, part, 0)
 	require.NotNil(t, stored)
 	require.Equal(t, fakeDigest, stored.Digest())
 	require.NotEqual(t, reqs.Digest(), stored.Digest())
@@ -180,23 +180,97 @@ func TestBatchLedgerPart_PruneBefore(t *testing.T) {
 
 	require.NoError(t, part.PruneBefore(20))
 
-	require.Nil(t, part.RetrieveBatchByNumber(0))
-	require.Nil(t, part.RetrieveBatchByNumber(19))
-	require.NotNil(t, part.RetrieveBatchByNumber(20))
-	require.NotNil(t, part.RetrieveBatchByNumber(numBatches-1))
+	requirePruned(t, part, 0)
+	requirePruned(t, part, 19)
+	mustGetBatch(t, part, 20)
+	mustGetBatch(t, part, numBatches-1)
 	require.Equal(t, uint64(numBatches), part.Height())
 
 	require.NoError(t, part.PruneBefore(20))
 	require.NoError(t, part.PruneBefore(5))
-	require.Nil(t, part.RetrieveBatchByNumber(19))
-	require.NotNil(t, part.RetrieveBatchByNumber(20))
+	requirePruned(t, part, 19)
+	mustGetBatch(t, part, 20)
 
 	reqs := types.BatchedRequests{[]byte("tx-after-prune")}
 	part.Append(types.BatchSequence(numBatches), 0, reqs, reqs.Digest(), nil)
 	require.Equal(t, uint64(numBatches+1), part.Height())
-	batch := part.RetrieveBatchByNumber(numBatches)
+	batch := mustGetBatch(t, part, numBatches)
 	require.NotNil(t, batch)
 	require.Equal(t, reqs, batch.Requests())
+}
+
+// Scenario:
+//  1. Append 30 batches to a part and prune below 20.
+//  2. Expect retrieving batch 0 to fail with an error that matches blkstorage.ErrPruned and names the batch,
+//     its primary and its shard.
+//  3. Expect retrieving a batch that was never appended to fail with an error that does not match ErrPruned.
+func TestBatchLedgerPart_RetrieveBatchByNumberTellsPrunedFromMissing(t *testing.T) {
+	dir := t.TempDir()
+	logger := flogging.MustGetLogger("test")
+
+	array, err := NewBatchLedgerArray(7, 1, []types.PartyID{1, 3}, "test-channel", dir, logger, newTestBatchLedgerMetrics())
+	require.NoError(t, err)
+	defer array.Close()
+	part := array.Part(3)
+
+	const numBatches = 30
+	for seq := uint64(0); seq < numBatches; seq++ {
+		reqs := types.BatchedRequests{[]byte(fmt.Sprintf("tx-%d", seq))}
+		part.Append(types.BatchSequence(seq), 0, reqs, reqs.Digest(), nil)
+	}
+	require.NoError(t, part.PruneBefore(20))
+
+	_, err = part.RetrieveBatchByNumber(0)
+	require.ErrorIs(t, err, blkstorage.ErrPruned)
+	require.ErrorContains(t, err, "retrieving batch 0 of primary 3 in shard 7")
+
+	_, err = part.RetrieveBatchByNumber(numBatches + 5)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, blkstorage.ErrPruned)
+}
+
+// mustGetBatch retrieves a batch from a part, failing the test if it cannot be retrieved.
+func mustGetBatch(t *testing.T, part *BatchLedgerPart, seq uint64) types.Batch {
+	t.Helper()
+	batch, err := part.RetrieveBatchByNumber(seq)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	return batch
+}
+
+// requireNoBatch asserts that a part cannot return the batch at seq, whatever the reason.
+func requireNoBatch(t *testing.T, part *BatchLedgerPart, seq uint64) {
+	t.Helper()
+	batch, err := part.RetrieveBatchByNumber(seq)
+	require.Error(t, err)
+	require.Nil(t, batch)
+}
+
+// requirePruned asserts that retrieving the batch at seq from a part fails because it was pruned.
+func requirePruned(t *testing.T, part *BatchLedgerPart, seq uint64) {
+	t.Helper()
+	batch, err := part.RetrieveBatchByNumber(seq)
+	require.ErrorIs(t, err, blkstorage.ErrPruned)
+	require.Nil(t, batch)
+}
+
+// mustGetBatchOf retrieves a batch of the given primary from an array, failing the test if it cannot be
+// retrieved.
+func mustGetBatchOf(t *testing.T, array *BatchLedgerArray, primary types.PartyID, seq uint64) types.Batch {
+	t.Helper()
+	batch, err := array.RetrieveBatchByNumber(primary, seq)
+	require.NoError(t, err)
+	require.NotNil(t, batch)
+	return batch
+}
+
+// requirePrunedOf asserts that retrieving the batch of the given primary at seq from an array fails because it
+// was pruned.
+func requirePrunedOf(t *testing.T, array *BatchLedgerArray, primary types.PartyID, seq uint64) {
+	t.Helper()
+	batch, err := array.RetrieveBatchByNumber(primary, seq)
+	require.ErrorIs(t, err, blkstorage.ErrPruned)
+	require.Nil(t, batch)
 }
 
 func newTestBatchLedgerMetrics() *BatchLedgerMetrics {
