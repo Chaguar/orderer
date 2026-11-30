@@ -7,11 +7,15 @@ SPDX-License-Identifier: Apache-2.0
 package consensus
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/node/consensus/batchpruning"
 	"github.com/Chaguar/orderer/node/consensus/state"
+	"github.com/Chaguar/orderer/node/ledger"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
+	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 )
 
 type TotalOrder interface {
@@ -28,6 +32,10 @@ type BatchAttestationDB interface {
 type Consenter struct {
 	Logger *flogging.FabricLogger
 	DB     BatchAttestationDB
+	// BatchPruning records the batches committed by the decisions after the prune decision, from which the
+	// prune decision and the prune points are advanced. It is fed at commit, by TrackBatches, and only
+	// read while simulating a decision.
+	BatchPruning batchpruning.Tracker
 }
 
 func (c *Consenter) SimulateStateTransition(
@@ -58,8 +66,28 @@ func (c *Consenter) SimulateStateTransition(
 
 	newState, fragments, configRequests := prevState.Process(c.Logger, configSeq, ts, parties, filteredControlEvents...)
 	batchAttestations := aggregateFragments(fragments)
+	c.updatePrunePoints(prevState, newState, batchAttestations)
 
 	return newState, batchAttestations, configRequests
+}
+
+// updatePrunePoints advances the prune decision of next, and with it the prune points, when the durable
+// watermark advanced, over the batches the tracker holds as committed in the decisions after the prune
+// decision. The batches this decision commits keep a seq they commit again from being pruned: the tracker holds
+// only committed decisions, so it does not see them. It reads the tracker and never changes it, so every node
+// computes the same next state.
+func (c *Consenter) updatePrunePoints(prev, next *state.State, attestations [][]types.BatchAttestationFragment) {
+	if next.DurableWatermark <= prev.DurableWatermark {
+		return
+	}
+
+	committing := make([]batchpruning.BatchKey, len(attestations))
+	for i, ba := range attestations {
+		committing[i] = batchpruning.BatchKey{Shard: ba[0].Shard(), Primary: ba[0].Primary(), Seq: ba[0].Seq()}
+	}
+	decision, points := c.BatchPruning.Advance(next.PruneDecision, next.DurableWatermark, next.PrunePoint, committing)
+	next.RaisePruneDecision(decision)
+	next.RaisePrunePoints(c.Logger, points)
 }
 
 // Index indexes BAs (digests).
@@ -70,6 +98,43 @@ func (c *Consenter) Index(digests [][]byte) {
 		epochs := make([]uint64, len(digests)) // TODO remove
 		c.DB.Put(digests, epochs)
 	}
+}
+
+// TrackBatches records, in the batch pruning tracker, the batches that the decision with the given
+// header committed, and drops the decisions at or below the decision's prune decision. It panics if a batch
+// key cannot be read, or if the decision is tracked after a skipped one.
+func (c *Consenter) TrackBatches(hdr *state.Header) {
+	batches, err := committedBatches(hdr)
+	if err != nil {
+		c.Logger.Panicf("Failed tracking the batches of decision %d: %v", hdr.Num, err)
+	}
+	if err := c.BatchPruning.Add(hdr.Num, batches); err != nil {
+		c.Logger.Panicf("Failed tracking the batches of decision %d: %v", hdr.Num, err)
+	}
+	if hdr.State != nil {
+		c.BatchPruning.DropThrough(hdr.State.PruneDecision)
+	}
+}
+
+// committedBatches returns the keys of the batches that the decision with the given header committed. It
+// reads only what proposal verification fixes: a config decision carries its config block last, after the
+// data blocks, and the key of a data block's batch is in its ORDERER metadata.
+func committedBatches(hdr *state.Header) ([]batchpruning.BatchKey, error) {
+	dataBlocks := hdr.AvailableCommonBlocks
+	if hdr.Num == hdr.DecisionNumOfLastConfigBlock && len(dataBlocks) > 0 {
+		dataBlocks = dataBlocks[:len(dataBlocks)-1]
+	}
+
+	batches := make([]batchpruning.BatchKey, 0, len(dataBlocks))
+	for _, block := range dataBlocks {
+		metadata := block.GetMetadata().GetMetadata()[common.BlockMetadataIndex_ORDERER]
+		primary, shard, seq, _, _, _, _, err := ledger.AssemblerBlockMetadataFromBytes(metadata)
+		if err != nil {
+			return nil, fmt.Errorf("failed reading the batch of block %d: %w", block.GetHeader().GetNumber(), err)
+		}
+		batches = append(batches, batchpruning.BatchKey{Shard: shard, Primary: primary, Seq: seq})
+	}
+	return batches, nil
 }
 
 // batchIDKey is the comparable form of types.BatchID (<shard, primary, seq, digest>): the
