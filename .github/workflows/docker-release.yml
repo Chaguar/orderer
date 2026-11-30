@@ -13,10 +13,10 @@ permissions:
   contents: read
   packages: write
 
-# Each image is pushed to GHCR and Docker Hub in separate steps, so that a failure in one registry
-# does not prevent the push to the other. The last step reports the result of every target. It fails
-# the job unless every GHCR push succeeded; a Docker Hub failure is only a warning, because the
-# Docker Hub namespace is temporary.
+# Each image is built and pushed to GHCR, then copied as is to Docker Hub, so both registries serve
+# the same digest for a release. If the GHCR push fails, the image is built for Docker Hub instead,
+# so a failure in one registry does not prevent the push to the other. The last step reports the
+# result of every target, and fails the job if any push did not succeed.
 jobs:
   docker-release:
     runs-on: ubuntu-latest
@@ -47,13 +47,11 @@ jobs:
         run: |
           echo "CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> $GITHUB_ENV
           echo "REVISION=$(git rev-parse HEAD)" >> $GITHUB_ENV
+          # GITHUB_TOKEN can push only under the repository owner, and GHCR names must be lowercase.
+          echo "GHCR_NAMESPACE=${GITHUB_REPOSITORY_OWNER,,}" >> $GITHUB_ENV
           if [ "$GITHUB_REPOSITORY_OWNER" == "Chaguar" ]; then
-           echo "GHCR_NAMESPACE=chaguar" >> $GITHUB_ENV
-           # Docker Hub "hyperledger" is a temporary place for Chaguar images, until we get a new
-           # LFDT-controlled namespace. The Docker Hub secrets must have push rights to it.
-           echo "DOCKERHUB_NAMESPACE=hyperledger" >> $GITHUB_ENV
+           echo "DOCKERHUB_NAMESPACE=lfdtchaguar" >> $GITHUB_ENV
           else
-           echo "GHCR_NAMESPACE=${{ secrets.DOCKERHUB_USERNAME }}" >> $GITHUB_ENV
            echo "DOCKERHUB_NAMESPACE=${{ secrets.DOCKERHUB_USERNAME }}" >> $GITHUB_ENV
           fi
 
@@ -66,8 +64,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Images go to the Docker Hub "hyperledger" namespace, a temporary place for Chaguar until we
-      # get a new LFDT-controlled namespace.
       - name: Log in to Docker Hub
         id: login-dockerhub
         continue-on-error: true
@@ -94,9 +90,19 @@ jobs:
             ghcr.io/${{ env.GHCR_NAMESPACE }}/orderer:${{ env.VERSION }}
             ghcr.io/${{ env.GHCR_NAMESPACE }}/orderer:latest
 
-      - name: Build and Push Multi-Platform Docker Image to Docker Hub
+      - name: Copy Multi-Platform Docker Image from GHCR to Docker Hub
+        id: copy-orderer-dockerhub
+        if: steps.login-dockerhub.outcome == 'success' && steps.push-orderer-ghcr.outcome == 'success'
+        continue-on-error: true
+        run: |
+          docker buildx imagetools create \
+            -t "docker.io/${DOCKERHUB_NAMESPACE}/orderer:${VERSION}" \
+            -t "docker.io/${DOCKERHUB_NAMESPACE}/orderer:latest" \
+            "ghcr.io/${GHCR_NAMESPACE}/orderer:${VERSION}"
+
+      - name: Build and Push Multi-Platform Docker Image to Docker Hub (GHCR push failed)
         id: push-orderer-dockerhub
-        if: steps.login-dockerhub.outcome == 'success'
+        if: steps.login-dockerhub.outcome == 'success' && steps.push-orderer-ghcr.outcome != 'success'
         continue-on-error: true
         uses: docker/build-push-action@v6
         with:
@@ -109,8 +115,8 @@ jobs:
             REVISION=${{ env.REVISION }}
           push: true
           tags: |
-            docker.io/${{ env.DOCKERHUB_NAMESPACE }}/chaguar-orderer:${{ env.VERSION }}
-            docker.io/${{ env.DOCKERHUB_NAMESPACE }}/chaguar-orderer:latest
+            docker.io/${{ env.DOCKERHUB_NAMESPACE }}/orderer:${{ env.VERSION }}
+            docker.io/${{ env.DOCKERHUB_NAMESPACE }}/orderer:latest
 
       - name: Build and Push Multi-Platform All-In-One Test Node Image to GHCR
         id: push-test-node-ghcr
@@ -130,9 +136,19 @@ jobs:
             ghcr.io/${{ env.GHCR_NAMESPACE }}/orderer-test-node:${{ env.VERSION }}
             ghcr.io/${{ env.GHCR_NAMESPACE }}/orderer-test-node:latest
 
-      - name: Build and Push Multi-Platform All-In-One Test Node Image to Docker Hub
+      - name: Copy Multi-Platform All-In-One Test Node Image from GHCR to Docker Hub
+        id: copy-test-node-dockerhub
+        if: steps.login-dockerhub.outcome == 'success' && steps.push-test-node-ghcr.outcome == 'success'
+        continue-on-error: true
+        run: |
+          docker buildx imagetools create \
+            -t "docker.io/${DOCKERHUB_NAMESPACE}/orderer-test-node:${VERSION}" \
+            -t "docker.io/${DOCKERHUB_NAMESPACE}/orderer-test-node:latest" \
+            "ghcr.io/${GHCR_NAMESPACE}/orderer-test-node:${VERSION}"
+
+      - name: Build and Push Multi-Platform All-In-One Test Node Image to Docker Hub (GHCR push failed)
         id: push-test-node-dockerhub
-        if: steps.login-dockerhub.outcome == 'success'
+        if: steps.login-dockerhub.outcome == 'success' && steps.push-test-node-ghcr.outcome != 'success'
         continue-on-error: true
         uses: docker/build-push-action@v6
         with:
@@ -145,8 +161,8 @@ jobs:
             REVISION=${{ env.REVISION }}
           push: true
           tags: |
-            docker.io/${{ env.DOCKERHUB_NAMESPACE }}/chaguar-orderer-test-node:${{ env.VERSION }}
-            docker.io/${{ env.DOCKERHUB_NAMESPACE }}/chaguar-orderer-test-node:latest
+            docker.io/${{ env.DOCKERHUB_NAMESPACE }}/orderer-test-node:${{ env.VERSION }}
+            docker.io/${{ env.DOCKERHUB_NAMESPACE }}/orderer-test-node:latest
 
       - name: Report push results
         if: always()
@@ -154,11 +170,14 @@ jobs:
           LOGIN_GHCR: ${{ steps.login-ghcr.outcome }}
           LOGIN_DOCKERHUB: ${{ steps.login-dockerhub.outcome }}
           ORDERER_GHCR: ${{ steps.push-orderer-ghcr.outcome }}
-          ORDERER_DOCKERHUB: ${{ steps.push-orderer-dockerhub.outcome }}
+          ORDERER_DOCKERHUB_COPY: ${{ steps.copy-orderer-dockerhub.outcome }}
+          ORDERER_DOCKERHUB_BUILD: ${{ steps.push-orderer-dockerhub.outcome }}
           TEST_NODE_GHCR: ${{ steps.push-test-node-ghcr.outcome }}
-          TEST_NODE_DOCKERHUB: ${{ steps.push-test-node-dockerhub.outcome }}
+          TEST_NODE_DOCKERHUB_COPY: ${{ steps.copy-test-node-dockerhub.outcome }}
+          TEST_NODE_DOCKERHUB_BUILD: ${{ steps.push-test-node-dockerhub.outcome }}
         run: |
-          ghcr_failed=0
+          failed=0
+          total=0
           {
             echo "### Image push results (${VERSION:-unknown})"
             echo ""
@@ -166,31 +185,41 @@ jobs:
             echo "|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          # report <target> <outcome> <required>: a failed required target fails the job.
-          report() {
-            local target="$1" outcome="${2:-not run}" required="$3"
-            echo "| \`${target}\` | ${outcome} |" >> "$GITHUB_STEP_SUMMARY"
-            if [ "$outcome" == "success" ]; then
-              echo "Pushed ${target}"
-            elif [ "$required" == "required" ]; then
-              ghcr_failed=$((ghcr_failed + 1))
-              echo "::error::Push to ${target} did not succeed (${outcome})"
+          # dockerhub <copy outcome> <build outcome>: at most one of the two runs; report the one that
+          # did, with how the image got there.
+          dockerhub() {
+            if [ -n "$1" ] && [ "$1" != "skipped" ]; then
+              echo "$1, copied from GHCR"
+            elif [ -n "$2" ] && [ "$2" != "skipped" ]; then
+              echo "$2, built"
             else
-              echo "::warning::Push to ${target} did not succeed (${outcome})"
+              echo "skipped"
             fi
           }
 
-          report "ghcr.io/${GHCR_NAMESPACE}/orderer" "$ORDERER_GHCR" required
-          report "docker.io/${DOCKERHUB_NAMESPACE}/chaguar-orderer" "$ORDERER_DOCKERHUB" optional
-          report "ghcr.io/${GHCR_NAMESPACE}/orderer-test-node" "$TEST_NODE_GHCR" required
-          report "docker.io/${DOCKERHUB_NAMESPACE}/chaguar-orderer-test-node" "$TEST_NODE_DOCKERHUB" optional
+          report() {
+            local target="$1" outcome="${2:-not run}"
+            total=$((total + 1))
+            echo "| \`${target}\` | ${outcome} |" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$outcome" == success* ]]; then
+              echo "Pushed ${target}"
+            else
+              failed=$((failed + 1))
+              echo "::error::Push to ${target} did not succeed (${outcome})"
+            fi
+          }
+
+          report "ghcr.io/${GHCR_NAMESPACE}/orderer" "$ORDERER_GHCR"
+          report "docker.io/${DOCKERHUB_NAMESPACE}/orderer" "$(dockerhub "$ORDERER_DOCKERHUB_COPY" "$ORDERER_DOCKERHUB_BUILD")"
+          report "ghcr.io/${GHCR_NAMESPACE}/orderer-test-node" "$TEST_NODE_GHCR"
+          report "docker.io/${DOCKERHUB_NAMESPACE}/orderer-test-node" "$(dockerhub "$TEST_NODE_DOCKERHUB_COPY" "$TEST_NODE_DOCKERHUB_BUILD")"
 
           {
             echo ""
             echo "GHCR login: ${LOGIN_GHCR:-not run}, Docker Hub login: ${LOGIN_DOCKERHUB:-not run}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "$ghcr_failed" -gt 0 ]; then
-            echo "::error::${ghcr_failed} GHCR push(es) did not succeed; GHCR must receive every image"
+          if [ "$failed" -gt 0 ]; then
+            echo "::error::${failed} of ${total} image push(es) did not succeed"
             exit 1
           fi
