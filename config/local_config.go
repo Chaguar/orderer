@@ -239,7 +239,10 @@ type BatcherParams struct {
 }
 
 type AssemblerParams struct {
-	// PrefetchBufferMemoryBytes is the size of the buffer that is used to store prefetched batches from the Batchers
+	// PrefetchBufferMemoryBytes is the size of the buffer that is used to store prefetched batches from the Batchers.
+	// It is a limit per ⟨shard, primary⟩, so the index may use up to this × shards × parties. The shared
+	// BatchSize.AbsoluteMaxBytes must not exceed it, for any batch not yet in this assembler's ledger, or the
+	// ledger stops at a larger batch.
 	PrefetchBufferMemoryBytes int           `yaml:"PrefetchBufferMemoryBytes,omitempty"`
 	RestartLedgerScanTimeout  time.Duration `yaml:"RestartLedgerScanTimeout,omitempty"`
 	PrefetchEvictionTtl       time.Duration `yaml:"PrefetchEvictionTtl,omitempty"`
