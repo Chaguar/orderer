@@ -123,8 +123,10 @@ General:
     # before retrying to connect.
     ReplicationMinRetryInterval: 200ms
 
-    # ReplicationMaxRetryDuration is the maximal amount of time to retry
-    # connecting before giving up.
+    # ReplicationMaxRetryDuration is the total time spent waiting between
+    # retries after which a synchronizer may give up; a synchronizer that
+    # must reach its target keeps retrying. A third of it is the block
+    # censorship timeout.
     ReplicationMaxRetryDuration: 1m
 
     # CertExpirationWarningThreshold is the amount of time before TLS

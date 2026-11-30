@@ -43,24 +43,33 @@ func (sb *SyncBuffer) HandleBlock(channelID string, block *common.Block) error {
 	}
 }
 
+// PullBlock returns block seq, skipping lower blocks. It returns nil if the next block is higher than seq, or if the
+// buffer is stopped and empty: blocks handed over before Stop are still returned.
 func (sb *SyncBuffer) PullBlock(seq uint64) *common.Block {
-	var block *common.Block
 	for {
+		block := sb.next()
+		if block == nil || block.Header == nil {
+			return nil
+		}
+		if block.GetHeader().GetNumber() == seq {
+			return block
+		}
+		if block.GetHeader().GetNumber() > seq {
+			return nil
+		}
+	}
+}
+
+// next waits for the next buffered block. Once the buffer is stopped, it returns the blocks still buffered, then nil.
+func (sb *SyncBuffer) next() *common.Block {
+	select {
+	case block := <-sb.blockCh:
+		return block
+	case <-sb.stopCh:
 		select {
-		case block = <-sb.blockCh:
-			if block == nil || block.Header == nil {
-				return nil
-			}
-			if block.GetHeader().GetNumber() == seq {
-				return block
-			}
-			if block.GetHeader().GetNumber() < seq {
-				continue
-			}
-			if block.GetHeader().GetNumber() > seq {
-				return nil
-			}
-		case <-sb.stopCh:
+		case block := <-sb.blockCh:
+			return block
+		default:
 			return nil
 		}
 	}
