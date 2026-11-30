@@ -18,6 +18,7 @@ import (
 	protos "github.com/Chaguar/orderer/node/protos/comm"
 	"github.com/Chaguar/orderer/testutil/pinning"
 	"github.com/Chaguar/orderer/testutil/tx"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -88,10 +89,12 @@ func (s *pinningTestSetup) dial(t *testing.T, clientKP *tlsgen.CertKeyPair) prot
 
 // RequestsReceived is the number of requests the batcher admitted, i.e. persisted in the batches of
 // its own party. It tells apart a request that was merely answered from one that entered the pool.
-func (s *pinningTestSetup) RequestsReceived() int {
+func (s *pinningTestSetup) RequestsReceived(t require.TestingT) int {
 	var total int
 	for seq := range s.batcher.Ledger.Height(pinnedPartyID) {
-		total += len(s.batcher.Ledger.RetrieveBatchByNumber(pinnedPartyID, seq).Requests())
+		batch, err := s.batcher.Ledger.RetrieveBatchByNumber(pinnedPartyID, seq)
+		require.NoError(t, err)
+		total += len(batch.Requests())
 	}
 	return total
 }
@@ -128,8 +131,8 @@ func TestBatcherAcceptsSubmitFromRouterOfOwnParty(t *testing.T) {
 
 	require.NoError(t, submitStream(t, client, tx.CreateStructuredRequest([]byte{2})))
 
-	require.Eventually(t, func() bool {
-		return setup.RequestsReceived() == 2
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		require.Equal(c, 2, setup.RequestsReceived(c))
 	}, 30*time.Second, 10*time.Millisecond)
 }
 
@@ -156,7 +159,7 @@ func TestBatcherRejectsSubmitFromForeignCertificate(t *testing.T) {
 	require.ErrorContains(t, err, "access denied; only the router of party 1 is served")
 	require.ErrorContains(t, err, "does not match the expected certificate")
 
-	require.Zero(t, setup.RequestsReceived())
+	require.Zero(t, setup.RequestsReceived(t))
 }
 
 // Scenario:
@@ -171,5 +174,5 @@ func TestBatcherRejectsSubmitWithoutClientCertificate(t *testing.T) {
 	require.ErrorContains(t, err, "access denied; only the router of party 1 is served")
 	require.ErrorContains(t, err, "could not extract the client certificate from the context")
 
-	require.Zero(t, setup.RequestsReceived())
+	require.Zero(t, setup.RequestsReceived(t))
 }

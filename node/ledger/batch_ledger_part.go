@@ -98,15 +98,15 @@ func (b *BatchLedgerPart) Height() uint64 {
 	return b.ledger.Height()
 }
 
-// RetrieveBatchByNumber retrieves the batch with a specific sequence, or returns nil if not found.
-func (b *BatchLedgerPart) RetrieveBatchByNumber(seq uint64) types.Batch {
+// RetrieveBatchByNumber retrieves the batch with a specific sequence. Retrieving a pruned batch fails with an
+// error that matches blkstorage.ErrPruned.
+func (b *BatchLedgerPart) RetrieveBatchByNumber(seq uint64) (types.Batch, error) {
 	block, err := b.ledger.RetrieveBlockByNumber(seq)
 	if err != nil {
-		b.logger.Errorf("Batch not found: %d, err: %s", seq, err)
-		return nil
+		return nil, fmt.Errorf("retrieving batch %d of primary %d in shard %d: %w", seq, b.primaryPartyID, b.shardID, err)
 	}
 
-	return (*FabricBatch)(block)
+	return (*FabricBatch)(block), nil
 }
 
 // PruneBefore prunes the batches below seq. Retrieving a batch below seq fails afterwards whether or not its
