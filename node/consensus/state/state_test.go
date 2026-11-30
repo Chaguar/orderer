@@ -1273,3 +1273,75 @@ func TestStateDeserializeErrorLeavesStateUnchanged(t *testing.T) {
 	require.Error(t, st.Deserialize(raw))
 	require.Equal(t, newState(), st)
 }
+
+// TestRaisePrunePoints verifies that RaisePrunePoints keeps the prune points sorted by (shard, primary), never
+// lowers one, and never adds an entry for prune point 0.
+func TestRaisePrunePoints(t *testing.T) {
+	logger := testutil.CreateLogger(t, 0)
+	var s consensus_state.State
+	s.RaisePrunePoints(logger, []consensus_state.PrunePoint{
+		{Shard: 1, Primary: 2, Seq: 5},
+		{Shard: 0, Primary: 3, Seq: 4},
+		{Shard: 1, Primary: 1, Seq: 2},
+	})
+	require.Equal(t, []consensus_state.PrunePoint{
+		{Shard: 0, Primary: 3, Seq: 4},
+		{Shard: 1, Primary: 1, Seq: 2},
+		{Shard: 1, Primary: 2, Seq: 5},
+	}, s.PrunePoints)
+
+	s.RaisePrunePoints(logger, []consensus_state.PrunePoint{{Shard: 1, Primary: 2, Seq: 3}})
+	require.Equal(t, types.BatchSequence(5), s.PrunePoint(1, 2))
+	s.RaisePrunePoints(logger, []consensus_state.PrunePoint{{Shard: 1, Primary: 2, Seq: 6}})
+	require.Equal(t, types.BatchSequence(6), s.PrunePoint(1, 2))
+
+	s.RaisePrunePoints(logger, []consensus_state.PrunePoint{{Shard: 2, Primary: 1, Seq: 0}})
+	require.Len(t, s.PrunePoints, 3)
+	require.Zero(t, s.PrunePoint(2, 1))
+
+	var deserialized consensus_state.State
+	require.NoError(t, deserialized.Deserialize(s.Serialize()))
+	require.Equal(t, s.PrunePoints, deserialized.PrunePoints)
+}
+
+// TestRaisePrunePointsDropsBAFsBelow verifies that once a prune point rises, the pending and stale-config BAFs
+// below the prune point of their <shard, primary> are removed and the others are kept in order, and that
+// nothing is removed when no prune point rises.
+func TestRaisePrunePointsDropsBAFsBelow(t *testing.T) {
+	logger := testutil.CreateLogger(t, 0)
+	baf := func(primary types.PartyID, seq types.BatchSequence) types.BatchAttestationFragment {
+		return types.NewSimpleBatchAttestationFragment(0, primary, seq, []byte{byte(seq)}, 3, 0, 0, nil)
+	}
+	s := consensus_state.State{
+		Pending:         []types.BatchAttestationFragment{baf(1, 1), baf(2, 1), baf(1, 4), baf(1, 6)},
+		StaleConfigBAFs: []types.BatchAttestationFragment{baf(1, 3), baf(1, 5), baf(2, 2)},
+		PrunePoints:     []consensus_state.PrunePoint{{Shard: 0, Primary: 1, Seq: 5}},
+	}
+
+	s.RaisePrunePoints(logger, []consensus_state.PrunePoint{{Shard: 0, Primary: 1, Seq: 5}})
+	require.Len(t, s.Pending, 4, "no prune point rose")
+	require.Len(t, s.StaleConfigBAFs, 3, "no prune point rose")
+
+	s.RaisePrunePoints(logger, []consensus_state.PrunePoint{{Shard: 0, Primary: 1, Seq: 6}})
+	require.Equal(t, []types.BatchAttestationFragment{baf(2, 1), baf(1, 6)}, s.Pending)
+	require.Equal(t, []types.BatchAttestationFragment{baf(2, 2)}, s.StaleConfigBAFs)
+}
+
+// TestStateDeserializeRejectsUnsortedPrunePoints verifies that a state whose prune points are not sorted by
+// (shard, primary), or hold a pair twice, does not deserialize.
+func TestStateDeserializeRejectsUnsortedPrunePoints(t *testing.T) {
+	tests := map[string][]*stateprotos.PrunePoint{
+		"unsorted shards":    {{Shard: 2, Primary: 1, Seq: 1}, {Shard: 1, Primary: 1, Seq: 1}},
+		"unsorted primaries": {{Shard: 1, Primary: 2, Seq: 1}, {Shard: 1, Primary: 1, Seq: 1}},
+		"duplicate pair":     {{Shard: 1, Primary: 1, Seq: 1}, {Shard: 1, Primary: 1, Seq: 2}},
+	}
+	for name, prunePoints := range tests {
+		t.Run(name, func(t *testing.T) {
+			raw, err := proto.Marshal(&stateprotos.State{PrunePoints: prunePoints})
+			require.NoError(t, err)
+
+			var s consensus_state.State
+			require.ErrorContains(t, s.Deserialize(raw), "prune points are not sorted")
+		})
+	}
+}

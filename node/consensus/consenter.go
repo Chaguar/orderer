@@ -40,9 +40,14 @@ func (c *Consenter) SimulateStateTransition(
 
 	filteredControlEvents := make([]state.ControlEvent, 0, len(controlEvents))
 
-	// Iterate over all control events and prune those that already exist in our DB
+	// Iterate over all control events and prune those that already exist in our DB, or that attest a
+	// batch below the prune point, which batchers may already have dropped.
 	for _, ce := range controlEvents {
 		if ce.BAF != nil {
+			if prunePoint := prevState.PrunePoint(ce.BAF.Shard(), ce.BAF.Primary()); ce.BAF.Seq() < prunePoint {
+				c.Logger.Debugf("Batch attestation fragment below the prune point %d; %s", prunePoint, ce.BAF.String())
+				continue
+			}
 			if c.DB.Exists(ce.BAF.Digest()) {
 				c.Logger.Debugf("Batch attestation for digest %x already exists", ce.BAF.Digest())
 				continue
