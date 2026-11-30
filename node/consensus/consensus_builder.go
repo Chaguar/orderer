@@ -26,6 +26,7 @@ import (
 	"github.com/Chaguar/orderer/node/comm"
 	node_config "github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/consensus/badb"
+	"github.com/Chaguar/orderer/node/consensus/batchpruning"
 	"github.com/Chaguar/orderer/node/consensus/configrequest"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	bft_synch "github.com/Chaguar/orderer/node/consensus/synchronizer"
@@ -113,10 +114,14 @@ func (c *Consensus) configureConsensus(nodeConfig *node_config.ConsenterNodeConf
 	}
 	c.DeliverService = deliverService
 	c.Config = nodeConfig
-	c.Arma = &Consenter{
+	consenter := &Consenter{
 		DB:     badb,
 		Logger: c.Logger,
 	}
+	// A dynamic reconfiguration also rebuilds the tracker, from the same ledger. Keeping the tracker of the
+	// previous configuration would avoid that replay.
+	batchpruning.Rebuild(c.Logger, &consenter.BatchPruning, consLedger, initialState)
+	c.Arma = consenter
 	c.BADB = badb
 	c.State = initialState
 	c.lastConfigBlockNum = lastConfigBlock.Header.Number

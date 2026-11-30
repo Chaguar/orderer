@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/node/consensus/batchpruning"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 )
@@ -28,6 +29,10 @@ type BatchAttestationDB interface {
 type Consenter struct {
 	Logger *flogging.FabricLogger
 	DB     BatchAttestationDB
+	// BatchPruning records the batches committed by the decisions after the prune decision, from which the
+	// prune decision and the prune points are advanced. It is fed at commit, by TrackBatches, and only
+	// read while simulating a decision.
+	BatchPruning batchpruning.Tracker
 }
 
 func (c *Consenter) SimulateStateTransition(
@@ -58,8 +63,28 @@ func (c *Consenter) SimulateStateTransition(
 
 	newState, fragments, configRequests := prevState.Process(c.Logger, configSeq, ts, parties, filteredControlEvents...)
 	batchAttestations := aggregateFragments(fragments)
+	c.updatePrunePoints(prevState, newState, batchAttestations)
 
 	return newState, batchAttestations, configRequests
+}
+
+// updatePrunePoints advances the prune decision of next, and with it the prune points, when the durable
+// watermark advanced, over the batches the tracker holds as committed in the decisions after the prune
+// decision. The batches this decision commits keep a seq they commit again from being pruned: the tracker holds
+// only committed decisions, so it does not see them. It reads the tracker and never changes it, so every node
+// computes the same next state.
+func (c *Consenter) updatePrunePoints(prev, next *state.State, attestations [][]types.BatchAttestationFragment) {
+	if next.DurableWatermark <= prev.DurableWatermark {
+		return
+	}
+
+	committing := make([]batchpruning.BatchKey, len(attestations))
+	for i, ba := range attestations {
+		committing[i] = batchpruning.BatchKey{Shard: ba[0].Shard(), Primary: ba[0].Primary(), Seq: ba[0].Seq()}
+	}
+	decision, points := c.BatchPruning.Advance(next.PruneDecision, next.DurableWatermark, next.PrunePoint, committing)
+	next.RaisePruneDecision(decision)
+	next.RaisePrunePoints(c.Logger, points)
 }
 
 // Index indexes BAs (digests).
@@ -69,6 +94,18 @@ func (c *Consenter) Index(digests [][]byte) {
 	if len(digests) > 0 {
 		epochs := make([]uint64, len(digests)) // TODO remove
 		c.DB.Put(digests, epochs)
+	}
+}
+
+// TrackBatches records, in the batch pruning tracker, the batches that the decision with the given
+// header committed, and drops the decisions at or below the decision's prune decision. It panics if a batch
+// key cannot be read, or if the decision is not the one after the last decision tracked.
+func (c *Consenter) TrackBatches(hdr *state.Header) {
+	if err := c.BatchPruning.AddDecision(hdr); err != nil {
+		c.Logger.Panicf("Failed tracking the batches of decision %d: %v", hdr.Num, err)
+	}
+	if hdr.State != nil {
+		c.BatchPruning.DropThrough(hdr.State.PruneDecision)
 	}
 }
 
