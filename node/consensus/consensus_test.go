@@ -2189,6 +2189,9 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 	// The proposal signature covers the whole proposal, so a signature over one proposal does not verify
 	// against a proposal with any field changed. During a view change, the last decision is delivered after
 	// only its signatures are verified, so this is what binds the delivered proposal to the quorum.
+	// The sender controls both the signed messages and the signature values, so each change is checked
+	// with the honest messages, which fail the message content check, and with messages recomputed from
+	// the changed proposal, which pass it but fail the signature check.
 	t.Run("signature does not verify a changed proposal", func(t *testing.T) {
 		withBlock := header
 		block, err := node_consensus.CreateDataCommonBlock(latestBlockHeader.Number, latestBlockHeader.PreviousHash, baf123id1p1s1, 1, 0, 1, 0, 0)
@@ -2244,6 +2247,20 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 				tst.change(&changed)
 				_, err := c.VerifyConsenterSig(*sig, changed)
 				require.ErrorContains(t, err, "failed verifying proposal msg: proposal message content is not as expected")
+
+				// Only the proposal message is recomputed; each SignProposal call puts a fresh nonce in every
+				// message, so the honest block messages are kept for the block signatures to still verify.
+				var msgs, changedMsgs [][]byte
+				_, err = asn1.Unmarshal(sig.Msg, &msgs)
+				require.NoError(t, err)
+				_, err = asn1.Unmarshal(c.SignProposal(changed, nil).Msg, &changedMsgs)
+				require.NoError(t, err)
+				msgs[0] = changedMsgs[0]
+				forged := *sig
+				forged.Msg, err = asn1.Marshal(msgs)
+				require.NoError(t, err)
+				_, err = c.VerifyConsenterSig(forged, changed)
+				require.ErrorContains(t, err, "failed verifying signature over proposal")
 			})
 		}
 	})
