@@ -63,6 +63,18 @@ type Assembler struct {
 	reporter              *DecisionReporter
 	opsSystem             *operations.System
 	configAcker           configack.Sender
+	// componentsRunning is set when initFromConfig starts the prefetcher, collator and reporter, and cleared when
+	// SoftStop or Stop stops them.
+	componentsRunning bool
+
+	// Set by NewDefaultAssembler, for Start and for applying a new config.
+	configBlock             *common.Block
+	prefetchIndexFactory    PrefetchIndexerFactory
+	prefetcherFactory       PrefetcherFactory
+	batchBringerFactory     BatchBringerFactory
+	consensusBringerFactory delivery.ConsensusBringerFactory
+	synchronizerFactory     synchronizer.SynchronizerFactory
+	verifierFactory         commonsync.VerifierFactory
 }
 
 func (a *Assembler) Broadcast(server orderer.AtomicBroadcast_BroadcastServer) error {
@@ -87,7 +99,8 @@ func (a *Assembler) LedgerHeight() uint64 {
 	return a.ledger.LedgerReader().Height()
 }
 
-// Stop stops the assembler and all its components.
+// Stop stops the assembler and all its components. It may be called at any time after NewDefaultAssembler, also
+// before Start.
 func (a *Assembler) Stop() {
 	a.lock.Lock()
 	defer a.lock.Unlock()
@@ -99,17 +112,16 @@ func (a *Assembler) Stop() {
 
 	a.logger.Infof("Stopping assembler")
 
-	if state != utils.StateSoftStopped && state != utils.StatePendingAdmin {
-		a.prefetcher.Stop()
-		a.collator.Stop()
-		a.reporter.Stop()
+	a.stopComponents()
+	if a.configAcker != nil {
+		a.configAcker.Stop()
 	}
-
-	a.configAcker.Stop()
 	a.metrics.StopMetricsTracker()
 	a.opsSystem.Stop()
-	a.net.Stop()
-	a.collator.Ledger.Close()
+	if a.net != nil {
+		a.net.Stop()
+	}
+	a.ledger.Close()
 
 	a.status.SetState(utils.StateStopped)
 	a.logger.Info("Assembler has been stopped")
@@ -121,18 +133,26 @@ func (a *Assembler) SoftStop() {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 
-	state := a.status.GetState()
-	if state == utils.StateStopped || state == utils.StateSoftStopped {
+	if !a.componentsRunning {
 		return
 	}
 
 	a.logger.Infof("Initiating soft stop of assembler")
-	a.prefetcher.Stop()
-	a.collator.Stop()
-	a.reporter.Stop()
+	a.stopComponents()
 
 	a.status.SetState(utils.StateSoftStopped)
 	a.logger.Warnf("Assembler has been partially stopped, delivery service is available. Pending restart")
+}
+
+// stopComponents stops the prefetcher, collator and reporter, if they run. It must be called with a.lock held.
+func (a *Assembler) stopComponents() {
+	if !a.componentsRunning {
+		return
+	}
+	a.prefetcher.Stop()
+	a.collator.Stop()
+	a.reporter.Stop()
+	a.componentsRunning = false
 }
 
 func (a *Assembler) ConfigBlockNumber() uint64 {
@@ -175,21 +195,23 @@ func NewDefaultAssembler(
 	}
 
 	assembler := &Assembler{
-		logger:              logger,
-		ledger:              ledger,
-		mainExitChan:        mainExitChan,
-		status:              utils.NodeStatus{},
-		metrics:             NewMetrics(nodeConfig, ledger.Metrics(), logger),
-		signer:              signer,
-		assemblerNodeConfig: nodeConfig,
-		configuration:       configuration,
+		logger:                  logger,
+		ledger:                  ledger,
+		mainExitChan:            mainExitChan,
+		status:                  utils.NodeStatus{},
+		metrics:                 NewMetrics(nodeConfig, ledger.Metrics(), logger),
+		signer:                  signer,
+		assemblerNodeConfig:     nodeConfig,
+		configuration:           configuration,
+		net:                     net,
+		configBlock:             configBlock,
+		prefetchIndexFactory:    prefetchIndexFactory,
+		prefetcherFactory:       prefetcherFactory,
+		batchBringerFactory:     batchBringerFactory,
+		consensusBringerFactory: consensusBringerFactory,
+		synchronizerFactory:     synchronizerFactory,
+		verifierFactory:         verifierFactory,
 	}
-
-	assembler.initLedger(configBlock, nodeConfig, synchronizerFactory, verifierFactory)
-
-	// todo - take last config block from ledger and bootstrap the assembler with it
-
-	assembler.initFromConfig(net, nodeConfig, configuration, configBlock, prefetchIndexFactory, prefetcherFactory, batchBringerFactory, consensusBringerFactory)
 
 	assembler.opsSystem = operations.NewOperationsSystem(*assembler.assemblerNodeConfig.Operations, *assembler.assemblerNodeConfig.Metrics)
 	if err := assembler.opsSystem.Start(); err != nil {
@@ -206,16 +228,17 @@ func NewDefaultAssembler(
 	return assembler
 }
 
-func (a *Assembler) initFromConfig(
-	net Net,
-	nodeConfig *node_config.AssemblerNodeConfig,
-	configuration *config.Configuration,
-	configBlock *common.Block,
-	prefetchIndexFactory PrefetchIndexerFactory,
-	prefetcherFactory PrefetcherFactory,
-	batchBringerFactory BatchBringerFactory,
-	consensusBringerFactory delivery.ConsensusBringerFactory,
-) {
+// Start syncs the ledger up to the config block, if it is behind it, then builds and starts the assembler's
+// components. Call it once, before StartAssemblerService.
+func (a *Assembler) Start() {
+	a.initLedger(a.configBlock, a.assemblerNodeConfig)
+
+	// todo - take last config block from ledger and bootstrap the assembler with it
+
+	a.initFromConfig(a.assemblerNodeConfig, a.configuration, a.configBlock)
+}
+
+func (a *Assembler) initFromConfig(nodeConfig *node_config.AssemblerNodeConfig, configuration *config.Configuration, configBlock *common.Block) {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 
@@ -255,13 +278,13 @@ func (a *Assembler) initFromConfig(
 	}
 	a.logger.Infof("Starting with BatchFrontier: %s", node_ledger.BatchFrontierToString(batchFrontier))
 
-	index := prefetchIndexFactory.Create(shardIds, partyIds, a.logger, nodeConfig.PrefetchEvictionTtl, nodeConfig.PrefetchBufferMemoryBytes, nodeConfig.BatchRequestsChannelSize, &DefaultTimerFactory{}, &DefaultBatchCacheFactory{}, &DefaultPartitionPrefetchIndexerFactory{}, nodeConfig.PopWaitMonitorTimeout, a.metrics)
-	br := batchBringerFactory.Create(batchFrontier, nodeConfig, a.signer, a.logger)
+	index := a.prefetchIndexFactory.Create(shardIds, partyIds, a.logger, nodeConfig.PrefetchEvictionTtl, nodeConfig.PrefetchBufferMemoryBytes, nodeConfig.BatchRequestsChannelSize, &DefaultTimerFactory{}, &DefaultBatchCacheFactory{}, &DefaultPartitionPrefetchIndexerFactory{}, nodeConfig.PopWaitMonitorTimeout, a.metrics)
+	br := a.batchBringerFactory.Create(batchFrontier, nodeConfig, a.signer, a.logger)
 
-	a.prefetcher = prefetcherFactory.Create(shardIds, partyIds, index, br, a.metrics, a.logger)
+	a.prefetcher = a.prefetcherFactory.Create(shardIds, partyIds, index, br, a.metrics, a.logger)
 
 	channelID := nodeConfig.Bundle.ConfigtxValidator().ChannelID()
-	baReplicator := consensusBringerFactory.Create(channelID, consenter.TLSCACerts, nodeConfig.TLSPrivateKeyFile, nodeConfig.TLSCertificateFile, consenter.Endpoint, a.ledger, a.signer, a.logger)
+	baReplicator := a.consensusBringerFactory.Create(channelID, consenter.TLSCACerts, nodeConfig.TLSPrivateKeyFile, nodeConfig.TLSCertificateFile, consenter.Endpoint, a.ledger, a.signer, a.logger)
 	lastOrderingInfo, err := a.ledger.LastOrderingInfo()
 	if err != nil {
 		a.logger.Panicf("Failed reading the ordering info of the last block: %v", err)
@@ -288,18 +311,15 @@ func (a *Assembler) initFromConfig(
 	a.ds = NewAssemblerDeliverService(a.ledger.LedgerReader(), a.logger, nodeConfig, a.metrics.deliverMetrics)
 	a.lastConfigBlockNumber = configBlock.GetHeader().GetNumber()
 
-	if net != nil {
-		a.net = net
-	}
-
 	a.reporter.Start()
 	a.prefetcher.Start()
 	a.collator.Run()
+	a.componentsRunning = true
 
 	a.logger.Infof("Assembler initialized successfully with config sequence number: %d", configSequence)
 }
 
-func (a *Assembler) initLedger(configBlock *common.Block, nodeConfig *node_config.AssemblerNodeConfig, synchronizerFactory synchronizer.SynchronizerFactory, verifierFactory commonsync.VerifierFactory) {
+func (a *Assembler) initLedger(configBlock *common.Block, nodeConfig *node_config.AssemblerNodeConfig) {
 	ledgerHeight := a.ledger.LedgerReader().Height()
 	configBlockNumber := configBlock.GetHeader().GetNumber()
 	a.logger.Infof("Initializing assembler ledger, current height: %d, config block number: %d", ledgerHeight, configBlockNumber)
@@ -334,7 +354,7 @@ func (a *Assembler) initLedger(configBlock *common.Block, nodeConfig *node_confi
 	} else if configBlockNumber >= ledgerHeight {
 		a.logger.Infof("Creating assembler synchronizer to sync to config block number %d, current ledger height is %d", configBlockNumber, ledgerHeight)
 		targetHeight := configBlockNumber + 1
-		synchronizer := synchronizerFactory.CreateSynchronizer(
+		synchronizer := a.synchronizerFactory.CreateSynchronizer(
 			a.logger,
 			uint64(nodeConfig.PartyId),
 			*a.configuration.LocalConfig.ClusterConfig,
@@ -342,7 +362,7 @@ func (a *Assembler) initLedger(configBlock *common.Block, nodeConfig *node_confi
 			factory.GetDefault(),
 			targetHeight,
 			configBlock,
-			verifierFactory,
+			a.verifierFactory,
 		)
 
 		if err := synchronizer.Sync(context.Background()); err != nil {
@@ -463,7 +483,7 @@ func (a *Assembler) ProcessNewConfigBlock(configBlock *common.Block) {
 	a.net.Stop()
 	a.lock.Unlock()
 
-	a.initFromConfig(nil, newAssemblerNodeConfig, newConfiguration, configBlock, &DefaultPrefetchIndexerFactory{}, &DefaultPrefetcherFactory{}, &DefaultBatchBringerFactory{}, &delivery.DefaultConsensusBringerFactory{})
+	a.initFromConfig(newAssemblerNodeConfig, newConfiguration, configBlock)
 	a.StartAssemblerService()
 
 	a.logger.Infof("Assembler started with new config sequence %d, listening on %s", newConfigSeq, a.Address())

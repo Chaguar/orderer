@@ -171,6 +171,13 @@ func (at *assemblerTest) SoftStopAssembler() {
 }
 
 func (at *assemblerTest) StartAssembler() {
+	at.NewAssembler()
+	at.assembler.Start()
+	at.assembler.StartAssemblerService()
+}
+
+// NewAssembler builds the assembler with its mocks, without starting it.
+func (at *assemblerTest) NewAssembler() {
 	at.shardToBatcherChan = make(map[types.ShardID]chan types.Batch)
 	at.consensusBAChan = make(chan *state.AvailableBatchOrdered, 100_000)
 
@@ -231,8 +238,6 @@ func (at *assemblerTest) StartAssembler() {
 		at.synchronizerFactoryMock,
 		&commonsyncmocks.VerifierFactory{},
 	)
-
-	at.assembler.StartAssemblerService()
 }
 
 func (at *assemblerTest) WaitAssemblerRunning(t *testing.T) {
@@ -248,6 +253,24 @@ func (at *assemblerTest) WaitAssemblerStopped(t *testing.T) {
 		status := at.assembler.GetStatus()
 		return status.State == node_utils.StateStopped
 	}, eventuallyTimeout, eventuallyTick)
+}
+
+// Scenario:
+//  1. Build an assembler, with a config block ahead of its empty ledger, and don't start it.
+//  2. Soft-stop it, then stop it.
+//  3. Expect no sync and no component started, and the assembler to be stopped.
+func TestAssembler_StopBeforeStart(t *testing.T) {
+	shards := []types.ShardID{1, 2}
+	parties := []types.PartyID{1, 2, 3}
+	test := setupAssemblerTest(t, shards, parties, parties[0], tx.CreateConfigBlock(7, []byte("config block data")))
+
+	test.NewAssembler()
+	test.assembler.SoftStop()
+	test.assembler.Stop()
+
+	require.Equal(t, node_utils.StateStopped, test.assembler.GetStatus().State)
+	require.Zero(t, test.synchronizerFactoryMock.CreateSynchronizerCallCount())
+	require.Zero(t, test.prefetcherMock.StartCallCount())
 }
 
 func TestAssembler_StartPanicsSinceGenesisBlockIsNil(t *testing.T) {

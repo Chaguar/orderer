@@ -92,6 +92,7 @@ func launchAssembler(stop chan struct{}) func(configFile *os.File) {
 		}
 
 		assembler := assembler.NewAssembler(conf, configuration, lastConfigBlock, stop, assemblerLogger, signer)
+		assembler.Start()
 		assembler.StartAssemblerService()
 
 		utils.StopSignalListen(assembler, assemblerLogger, assembler.Address())
