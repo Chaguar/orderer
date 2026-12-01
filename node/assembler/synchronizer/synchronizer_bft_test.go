@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package synchronizer_test
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestAssemblerBFTSynchronizer_KeepsRetryingPastMaxRetryDuration(t *testing.T
 		<-stopped
 	}
 
-	require.NoError(t, s.syncWithin(t, 10*time.Second))
+	require.NoError(t, s.syncWithin(t, t.Context(), 10*time.Second))
 	require.Equal(t, []uint64{1, 2, 3, 4, 5}, s.written())
 }
 
@@ -64,30 +65,55 @@ func TestAssemblerBFTSynchronizer_DelivererExitEndsSyncShortOfTarget(t *testing.
 		deliverBlocks(t, handle, 1, 2)
 	}
 
-	require.ErrorContains(t, s.syncWithin(t, 10*time.Second), "sync ended at height 3, short of target height 6")
+	require.ErrorContains(t, s.syncWithin(t, t.Context(), 10*time.Second), "sync ended at height 3, short of target height 6")
 	require.Equal(t, []uint64{1, 2}, s.written())
 }
 
 // Scenario:
-//  1. Stop the synchronizer, then start a sync from a ledger holding only the genesis block, to target height 6.
-//  2. The deliverer, if started, delivers nothing until it is stopped.
-//  3. Expect Sync to return a stopped error, with no blocks written.
-func TestAssemblerBFTSynchronizer_StopBeforeSync(t *testing.T) {
+//  1. Start a sync from a ledger holding only the genesis block, to target height 6.
+//  2. The deliverer delivers blocks 1 and 2, then delivers nothing until it is stopped.
+//  3. Cancel the sync's context once block 2 is written.
+//  4. Expect Sync to return an error that wraps context.Canceled, with blocks 1 and 2 written.
+func TestAssemblerBFTSynchronizer_CancelStopsSync(t *testing.T) {
 	s := newSyncFixture(t)
-	s.deliver = func(_ blocksprovider.BlockHandler, _ blocksprovider.MaxRetryDurationExceededHandler, stopped <-chan struct{}) {
+	s.deliver = func(handle blocksprovider.BlockHandler, _ blocksprovider.MaxRetryDurationExceededHandler, stopped <-chan struct{}) {
+		deliverBlocks(t, handle, 1, 2)
 		<-stopped
 	}
+	ctx, cancel := context.WithCancel(t.Context())
+	s.onWrite = func(n uint64) {
+		if n == 2 {
+			cancel()
+		}
+	}
 
-	s.sync.Stop()
-	require.ErrorContains(t, s.syncWithin(t, 10*time.Second), "sync stopped at height 1, short of target height 6")
-	require.Empty(t, s.written())
+	err := s.syncWithin(t, ctx, 10*time.Second)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "sync stopped at height 3, short of target height 6")
+	require.Equal(t, []uint64{1, 2}, s.written())
+}
+
+// Scenario:
+//  1. Cancel a context, then start a sync with it from a ledger holding only the genesis block, to target height 6.
+//  2. Expect Sync to return an error that wraps context.Canceled, without creating a deliverer.
+func TestAssemblerBFTSynchronizer_CancelledBeforeSync(t *testing.T) {
+	s := newSyncFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := s.syncWithin(t, ctx, 10*time.Second)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "sync stopped at height 1, short of target height 6")
+	require.Zero(t, s.delivererFactory.CreateBFTDelivererCallCount())
 }
 
 // syncFixture is an AssemblerBFTSynchronizer whose ledger holds only a genesis block, with a fake BFT deliverer that
 // runs deliver.
 type syncFixture struct {
-	sync    *synchronizer.AssemblerBFTSynchronizer
-	deliver func(handle blocksprovider.BlockHandler, maxRetryExceeded blocksprovider.MaxRetryDurationExceededHandler, stopped <-chan struct{})
+	sync             *synchronizer.AssemblerBFTSynchronizer
+	delivererFactory *commonsyncmocks.BFTDelivererFactory
+	deliver          func(handle blocksprovider.BlockHandler, maxRetryExceeded blocksprovider.MaxRetryDurationExceededHandler, stopped <-chan struct{})
+	onWrite          func(n uint64) // called after block n is written, if set
 
 	lock    sync.Mutex
 	blocks  []uint64
@@ -105,8 +131,11 @@ func newSyncFixture(t *testing.T) *syncFixture {
 	s.support.ChannelIDReturns(testChannel)
 	s.support.WriteBlockSyncCalls(func(b *cb.Block) {
 		s.lock.Lock()
-		defer s.lock.Unlock()
 		s.blocks = append(s.blocks, b.GetHeader().GetNumber())
+		s.lock.Unlock()
+		if s.onWrite != nil {
+			s.onWrite(b.GetHeader().GetNumber())
+		}
 	})
 
 	ca, err := tlsgen.NewCA()
@@ -114,8 +143,8 @@ func newSyncFixture(t *testing.T) *syncFixture {
 	clientCert, err := ca.NewClientCertKeyPair()
 	require.NoError(t, err)
 
-	delivererFactory := &commonsyncmocks.BFTDelivererFactory{}
-	delivererFactory.CreateBFTDelivererCalls(func(
+	s.delivererFactory = &commonsyncmocks.BFTDelivererFactory{}
+	s.delivererFactory.CreateBFTDelivererCalls(func(
 		_ string, handle blocksprovider.BlockHandler, _ blocksprovider.LedgerInfo, _ blocksprovider.UpdatableBlockVerifier,
 		_ blocksprovider.Dialer, _ blocksprovider.OrdererConnectionSourceFactory, _ bccsp.BCCSP, _ chan struct{},
 		_ identity.SignerSerializer, _ blocksprovider.DeliverStreamer, _ blocksprovider.CensorshipDetectorFactory,
@@ -138,23 +167,24 @@ func newSyncFixture(t *testing.T) *syncFixture {
 		ClusterDialer:       &comm.PredicateDialer{Config: comm.ClientConfig{SecOpts: comm.SecureOptions{Certificate: clientCert.Cert}}},
 		LocalConfigCluster:  config.Cluster{ReplicationMaxRetryDuration: time.Minute},
 		VerifierFactory:     &commonsyncmocks.VerifierFactory{},
-		BFTDelivererFactory: delivererFactory,
+		BFTDelivererFactory: s.delivererFactory,
 		JoinConfigBlock:     genesis,
 	}
 
 	return s
 }
 
-// syncWithin runs Sync and returns its error; it fails the test if Sync does not return within d.
-func (s *syncFixture) syncWithin(t *testing.T, d time.Duration) error {
+// syncWithin runs Sync with ctx and returns its error; it fails the test if Sync does not return within d.
+func (s *syncFixture) syncWithin(t *testing.T, ctx context.Context, d time.Duration) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	errC := make(chan error, 1)
-	go func() { errC <- s.sync.Sync() }()
+	go func() { errC <- s.sync.Sync(ctx) }()
 
 	select {
 	case err := <-errC:
 		return err
 	case <-time.After(d):
-		s.sync.Stop()
 		t.Fatalf("Sync did not return within %s", d)
 		return nil
 	}

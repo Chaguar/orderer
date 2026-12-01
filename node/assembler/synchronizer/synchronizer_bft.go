@@ -7,11 +7,11 @@ SPDX-License-Identifier: Apache-2.0
 package synchronizer
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
-	"sync"
 
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/orderer/common/deliverclient"
@@ -42,12 +42,10 @@ import (
 //     WriteConfigBlock for config blocks, WriteBlockSync otherwise) up to and including
 //     TargetHeight-1.
 //
-// Lifecycle: call Sync() once to run synchronization to completion (or until an error).
-// Stop() may be called concurrently from another goroutine, before or during Sync(), to abort it;
-// Sync() then returns an error.
+// Lifecycle: Sync(ctx) runs synchronization to completion, or until an error or ctx is cancelled. A cancelled Sync
+// returns an error that wraps the context's error. Sync keeps no state between calls, so it may be called again.
 //
-// All fields other than the unexported mutex/syncBuffer/stopped are expected to be set before Sync() is
-// called and are treated as immutable thereafter.
+// All fields are expected to be set before Sync() is called and are treated as immutable thereafter.
 type AssemblerBFTSynchronizer struct {
 	Logger      *flogging.FabricLogger
 	SelfPartyID uint64
@@ -70,38 +68,14 @@ type AssemblerBFTSynchronizer struct {
 	// live orderer endpoint list used to seed the BFT deliverer and may be distinct from the
 	// ledger's last config block, which is used for block verification.
 	JoinConfigBlock *common.Block
-
-	mutex      sync.Mutex
-	syncBuffer *commonsync.SyncBuffer
-	stopped    bool // set by Stop and never cleared
 }
 
-func (a *AssemblerBFTSynchronizer) Sync() error {
+func (a *AssemblerBFTSynchronizer) Sync(ctx context.Context) error {
 	a.Logger.Debugf("Starting Assembler Synchronizer")
-	return a.synchronize()
+	return a.synchronize(ctx)
 }
 
-// Stop stops the sync, whether it is running or not started yet.
-func (a *AssemblerBFTSynchronizer) Stop() {
-	a.Logger.Infof("Stopping Assembler Synchronizer")
-	a.mutex.Lock()
-	defer a.mutex.Unlock()
-
-	a.stopped = true
-	if a.syncBuffer != nil {
-		a.syncBuffer.Stop()
-	}
-}
-
-// Buffer return the internal SyncBuffer for testability.
-func (s *AssemblerBFTSynchronizer) Buffer() *commonsync.SyncBuffer {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-
-	return s.syncBuffer
-}
-
-func (a *AssemblerBFTSynchronizer) synchronize() error {
+func (a *AssemblerBFTSynchronizer) synchronize(ctx context.Context) error {
 	startHeight := a.Support.Height()
 	if a.TargetHeight == 0 {
 		return errors.New("error synchronizing assembler: targetHeight must be > 0")
@@ -115,6 +89,10 @@ func (a *AssemblerBFTSynchronizer) synchronize() error {
 	if startHeight > a.TargetHeight {
 		a.Logger.Warnf("Assembler is ahead of target height: startHeight %d is greater than targetHeight %d", startHeight, a.TargetHeight)
 		return nil
+	}
+
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("error synchronizing assembler: sync stopped at height %d, short of target height %d: %w", startHeight, a.TargetHeight, err)
 	}
 
 	if startHeight == 0 {
@@ -133,12 +111,12 @@ func (a *AssemblerBFTSynchronizer) synchronize() error {
 	}
 
 	capacityBlocks := uint(100)
-	a.mutex.Lock()
-	a.syncBuffer = commonsync.NewSyncBuffer(capacityBlocks)
-	a.mutex.Unlock()
+	syncBuffer := commonsync.NewSyncBuffer(capacityBlocks)
+	// Cancelling ctx stops the buffer, which unblocks the pulling loop.
+	defer context.AfterFunc(ctx, syncBuffer.Stop)()
 
 	// Create the BFT block deliverer
-	bftDeliverer, err := a.createBFTDeliverer(startHeight, arma_types.PartyID(a.SelfPartyID))
+	bftDeliverer, err := a.createBFTDeliverer(syncBuffer, startHeight, arma_types.PartyID(a.SelfPartyID))
 	if err != nil {
 		return fmt.Errorf("cannot create BFT block deliverer: %w", err)
 	}
@@ -146,28 +124,27 @@ func (a *AssemblerBFTSynchronizer) synchronize() error {
 	// Start a go-routine that fetches blocks and inserts them into the syncBuffer. The deliverer retries until it is
 	// stopped, so it returns early only on an error it cannot recover from; stopping the buffer then ends the sync,
 	// once the blocks already buffered are written, instead of leaving it waiting for blocks that never come.
-	syncBuffer := a.syncBuffer
 	go func() {
 		bftDeliverer.DeliverBlocks()
 		syncBuffer.Stop()
 	}()
 	defer bftDeliverer.Stop()
 
-	if err := a.getBlocksFromSyncBuffer(startHeight, a.TargetHeight); err != nil {
+	if err := a.getBlocksFromSyncBuffer(ctx, syncBuffer, startHeight, a.TargetHeight); err != nil {
 		return fmt.Errorf("error synchronizing assembler: %w", err)
 	}
 
 	return nil
 }
 
-func (a *AssemblerBFTSynchronizer) getBlocksFromSyncBuffer(startHeight, targetHeight uint64) error {
+func (a *AssemblerBFTSynchronizer) getBlocksFromSyncBuffer(ctx context.Context, syncBuffer *commonsync.SyncBuffer, startHeight, targetHeight uint64) error {
 	targetSeq := targetHeight - 1
 	seq := startHeight
 	a.Logger.Debugf("Will fetch sequences [%d-%d]", seq, targetSeq)
 
-	// PullBlock still returns buffered blocks after Stop, so check the flag too.
-	for seq <= targetSeq && !a.isStopped() {
-		block := a.syncBuffer.PullBlock(seq)
+	// PullBlock still returns buffered blocks after Stop, so check ctx too.
+	for seq <= targetSeq && ctx.Err() == nil {
+		block := syncBuffer.PullBlock(seq)
 		if block == nil {
 			a.Logger.Debugf("Failed to fetch block [%d] from cluster", seq)
 			break
@@ -182,11 +159,11 @@ func (a *AssemblerBFTSynchronizer) getBlocksFromSyncBuffer(startHeight, targetHe
 		seq++
 	}
 
-	a.syncBuffer.Stop()
+	syncBuffer.Stop()
 
 	if seq <= targetSeq {
-		if a.isStopped() {
-			return fmt.Errorf("sync stopped at height %d, short of target height %d", seq, targetHeight)
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("sync stopped at height %d, short of target height %d: %w", seq, targetHeight, err)
 		}
 		return fmt.Errorf("sync ended at height %d, short of target height %d", seq, targetHeight)
 	}
@@ -197,15 +174,8 @@ func (a *AssemblerBFTSynchronizer) getBlocksFromSyncBuffer(startHeight, targetHe
 	return nil
 }
 
-func (a *AssemblerBFTSynchronizer) isStopped() bool {
-	a.mutex.Lock()
-	defer a.mutex.Unlock()
-
-	return a.stopped
-}
-
 // createBFTDeliverer creates and initializes the BFT block deliverer.
-func (a *AssemblerBFTSynchronizer) createBFTDeliverer(startHeight uint64, myParty arma_types.PartyID) (commonsync.BFTBlockDeliverer, error) {
+func (a *AssemblerBFTSynchronizer) createBFTDeliverer(syncBuffer *commonsync.SyncBuffer, startHeight uint64, myParty arma_types.PartyID) (commonsync.BFTBlockDeliverer, error) {
 	if startHeight == 0 {
 		return nil, errors.New("cannot create BFT deliverer from empty ledger (startHeight=0)")
 	}
@@ -262,7 +232,7 @@ func (a *AssemblerBFTSynchronizer) createBFTDeliverer(startHeight uint64, myPart
 
 	bftDeliverer := a.BFTDelivererFactory.CreateBFTDeliverer(
 		a.Support.ChannelID(),
-		a.syncBuffer,
+		syncBuffer,
 		commonsync.NewLedgerInfoAdapter(a.Support),
 		updatableVerifier,
 		blocksprovider.DialerAdapter{ClientConfig: clientConfig},
