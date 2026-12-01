@@ -273,6 +273,52 @@ func TestAssembler_StopBeforeStart(t *testing.T) {
 	require.Zero(t, test.prefetcherMock.StartCallCount())
 }
 
+// Scenario:
+//  1. Build an assembler with a config block ahead of its empty ledger; its Sync() blocks until its context is
+//     cancelled.
+//  2. Start it in the background, and stop it while Sync() runs.
+//  3. Expect Start to return without a panic and without starting the prefetcher, and the assembler to be stopped.
+//  4. Start its service; expect the assembler to stay stopped.
+func TestAssembler_StopDuringStartupSync(t *testing.T) {
+	shards := []types.ShardID{1, 2}
+	parties := []types.PartyID{1, 2, 3}
+	test := setupAssemblerTest(t, shards, parties, parties[0], tx.CreateConfigBlock(7, []byte("config block data")))
+
+	syncing := make(chan struct{})
+	fakeSync := &synchronizer_mocks.FakeSynchronizer{}
+	fakeSync.SyncCalls(func(ctx context.Context) error {
+		close(syncing)
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	test.synchronizerFactoryMock.CreateSynchronizerReturns(fakeSync)
+
+	test.NewAssembler()
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		test.assembler.Start()
+	}()
+
+	select {
+	case <-syncing:
+	case <-time.After(eventuallyTimeout):
+		t.Fatal("Sync was not called")
+	}
+	test.assembler.Stop()
+
+	select {
+	case <-started:
+	case <-time.After(eventuallyTimeout):
+		t.Fatal("Start did not return after Stop")
+	}
+	require.Equal(t, node_utils.StateStopped, test.assembler.GetStatus().State)
+	require.Zero(t, test.prefetcherMock.StartCallCount())
+
+	test.assembler.StartAssemblerService()
+	require.Equal(t, node_utils.StateStopped, test.assembler.GetStatus().State)
+}
+
 func TestAssembler_StartPanicsSinceGenesisBlockIsNil(t *testing.T) {
 	// Arrange
 	shards := []types.ShardID{1, 2}
