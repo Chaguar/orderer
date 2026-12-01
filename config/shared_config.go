@@ -209,6 +209,13 @@ func loadAssemblerConfig(assemblerConfig AssemblerNodeConfig) (*ordererpb.Assemb
 // loadNodeConfig loads the shared config of a node of the given role, reading its certificates from their paths.
 func loadNodeConfig(role string, host string, port uint32, serverTLSCertPath, clientTLSCertPath, signCertPath string,
 ) (*ordererpb.NodeConfig, error) {
+	if serverTLSCertPath == "" {
+		return nil, fmt.Errorf("load shared config failed, the %s has no ServerTLSCert", role)
+	}
+	if clientTLSCertPath == "" {
+		return nil, fmt.Errorf("load shared config failed, the %s has no ClientTLSCert", role)
+	}
+
 	serverTLSCert, err := utils.ReadPem(serverTLSCertPath)
 	if err != nil {
 		return nil, fmt.Errorf("load shared config failed, read %s server tls cert failed, err: %w", role, err)

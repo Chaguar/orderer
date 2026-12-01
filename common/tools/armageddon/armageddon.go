@@ -165,7 +165,8 @@ func (cli *CLI) configureCommands() {
 	cli.clientSignatureVerificationRequired = gen.Flag("clientSignatureVerificationRequired", "Specify if client signature verification is required").Bool()
 	cli.noNodeOUs = gen.Flag("noOUs", "Convey admin authority through admincerts instead of node-OU based identity classification (the default)").Bool()
 	cli.separateClientTLSCerts = gen.Flag("separateClientTLSCerts", "Give every node a client TLS certificate "+
-		"separate from its server TLS certificate (not yet supported by the nodes)").Bool()
+		"separate from its server TLS certificate (a network generated with it does not run until the nodes "+
+		"connect with their client certificate)").Bool()
 	commands["generate"] = gen
 
 	showtemplate := cli.app.Command("showtemplate", "Show the default configuration template needed to build Arma config material")

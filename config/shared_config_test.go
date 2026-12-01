@@ -107,7 +107,7 @@ func TestSharedConfigLoadingClientTLSCert(t *testing.T) {
 		certPath := filepath.Join(t.TempDir(), name+".crt")
 		_, err := armageddon.CreateNewCertificateFromCA(
 			filepath.Join(tlsCADir, "tlsorg1-CA-cert.pem"), filepath.Join(tlsCADir, "priv_sk"),
-			"tls", certPath, filepath.Join(filepath.Dir(certPath), name+".key"), nil)
+			"tls", name, certPath, filepath.Join(filepath.Dir(certPath), name+".key"), nil)
 		require.NoError(t, err)
 		return certPath
 	}
@@ -148,22 +148,39 @@ func TestSharedConfigLoadingClientTLSCert(t *testing.T) {
 	}
 }
 
-// TestSharedConfigLoadingRequiresClientTLSCert checks that a shared config with a node that has no client TLS
-// certificate path is not loaded.
-func TestSharedConfigLoadingRequiresClientTLSCert(t *testing.T) {
-	dir := t.TempDir()
-	networkConfig := testutil.GenerateNetworkConfig(t, "none", "none")
-	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
-	require.NoError(t, err)
-	networkLocalConfig, err := generate.CreateArmaLocalConfig(networkConfig, dir, dir, false)
-	require.NoError(t, err)
-	sharedConfigYaml, err := generate.CreateArmaSharedConfig(networkConfig, networkLocalConfig, dir, dir)
-	require.NoError(t, err)
+// TestSharedConfigLoadingRequiresTLSCertPaths checks that a shared config with a node that has no server or no client
+// TLS certificate path is not loaded, and that the error names the missing key.
+func TestSharedConfigLoadingRequiresTLSCertPaths(t *testing.T) {
+	writeSharedConfig := func(t *testing.T, edit func(*config.SharedConfigYaml)) string {
+		dir := t.TempDir()
+		networkConfig := testutil.GenerateNetworkConfig(t, "none", "none")
+		_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+		require.NoError(t, err)
+		networkLocalConfig, err := generate.CreateArmaLocalConfig(networkConfig, dir, dir, false)
+		require.NoError(t, err)
+		sharedConfigYaml, err := generate.CreateArmaSharedConfig(networkConfig, networkLocalConfig, dir, dir)
+		require.NoError(t, err)
+		edit(sharedConfigYaml)
+		sharedConfigPath := filepath.Join(dir, "bootstrap", "shared_config.yaml")
+		require.NoError(t, utils.WriteToYAML(sharedConfigYaml, sharedConfigPath))
+		return sharedConfigPath
+	}
 
-	sharedConfigYaml.PartiesConfig[0].RouterConfig.ClientTLSCert = ""
-	sharedConfigPath := filepath.Join(dir, "bootstrap", "shared_config.yaml")
-	require.NoError(t, utils.WriteToYAML(sharedConfigYaml, sharedConfigPath))
+	t.Run("no ServerTLSCert", func(t *testing.T) {
+		sharedConfigPath := writeSharedConfig(t, func(sharedConfigYaml *config.SharedConfigYaml) {
+			sharedConfigYaml.PartiesConfig[0].RouterConfig.ServerTLSCert = ""
+		})
 
-	_, _, err = config.LoadSharedConfig(sharedConfigPath)
-	require.ErrorContains(t, err, "read router client tls cert failed")
+		_, _, err := config.LoadSharedConfig(sharedConfigPath)
+		require.ErrorContains(t, err, "the router has no ServerTLSCert")
+	})
+
+	t.Run("no ClientTLSCert", func(t *testing.T) {
+		sharedConfigPath := writeSharedConfig(t, func(sharedConfigYaml *config.SharedConfigYaml) {
+			sharedConfigYaml.PartiesConfig[0].RouterConfig.ClientTLSCert = ""
+		})
+
+		_, _, err := config.LoadSharedConfig(sharedConfigPath)
+		require.ErrorContains(t, err, "the router has no ClientTLSCert")
+	})
 }

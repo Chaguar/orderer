@@ -66,8 +66,9 @@ Flags:
   --noOUs                   Convey admin authority through admincerts instead of
                             node-OU based identity classification (the default)
   --separateClientTLSCerts  Give every node a client TLS certificate separate
-                            from its server TLS certificate (not yet supported
-                            by the nodes)
+                            from its server TLS certificate (a network generated
+                            with it does not run until the nodes connect with
+                            their client certificate)
 ```
 
 

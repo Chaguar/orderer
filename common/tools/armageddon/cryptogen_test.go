@@ -57,7 +57,7 @@ func TestCreateNewSignCertificateFromCAIsValidOrgIdentity(t *testing.T) {
 
 			certDir := t.TempDir()
 			newSignCert, err := armageddon.CreateNewCertificateFromCA(
-				filepath.Join(orgDir, "ca", "org1-CA-cert.pem"), filepath.Join(orgDir, "ca", "priv_sk"), "sign",
+				filepath.Join(orgDir, "ca", "org1-CA-cert.pem"), filepath.Join(orgDir, "ca", "priv_sk"), "sign", "router",
 				filepath.Join(certDir, "sign-cert.pem"), filepath.Join(certDir, "priv_sk"), []string{"127.0.0.1"},
 			)
 			require.NoError(t, err)
@@ -99,13 +99,14 @@ func TestCreateNewTLSCertificateFromCAKeyUsages(t *testing.T) {
 	} {
 		t.Run(tc.certType, func(t *testing.T) {
 			certDir := t.TempDir()
-			certPEM, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAKeyPath, tc.certType,
+			certPEM, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAKeyPath, tc.certType, "router",
 				filepath.Join(certDir, "cert.pem"), filepath.Join(certDir, "key.pem"), []string{"127.0.0.1"})
 			require.NoError(t, err)
 
 			cert, err := utils.Parsex509Cert(certPEM)
 			require.NoError(t, err)
 			require.Equal(t, tc.extKeyUsages, cert.ExtKeyUsage)
+			require.Equal(t, "router", cert.Subject.CommonName)
 			require.Equal(t, x509.KeyUsageKeyEncipherment|x509.KeyUsageDigitalSignature, cert.KeyUsage)
 			require.Len(t, cert.IPAddresses, 1)
 			require.Equal(t, "127.0.0.1", cert.IPAddresses[0].String())

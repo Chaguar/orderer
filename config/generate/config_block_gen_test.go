@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package generate_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -14,9 +15,12 @@ import (
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/utils"
+	"github.com/Chaguar/orderer/config"
+	"github.com/Chaguar/orderer/config/verify"
 	"github.com/Chaguar/orderer/testutil/fabric"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
 	cb "github.com/hyperledger/fabric-protos-go-apiv2/common"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Chaguar/orderer/testutil"
 
@@ -45,15 +49,26 @@ func TestCreateGenesisBlockConsenterTLSCerts(t *testing.T) {
 	clientCertPath := filepath.Join(dir, "consenter1-client.crt")
 	_, err := armageddon.CreateNewCertificateFromCA(
 		filepath.Join(tlsCADir, "tlsorg1-CA-cert.pem"), filepath.Join(tlsCADir, "priv_sk"),
-		"tls", clientCertPath, filepath.Join(dir, "consenter1-client.key"), nil)
+		"tls-client", "consenter", clientCertPath, filepath.Join(dir, "consenter1-client.key"), nil)
 	require.NoError(t, err)
 	sharedConfigYaml.PartiesConfig[0].ConsenterConfig.ClientTLSCert = clientCertPath
+	// The block's shared config comes from the binary and its consenter mapping from the yaml, so rebuild the binary
+	// from the changed yaml for the two to agree.
+	sharedConfigYamlPath := filepath.Join(dir, "bootstrap", "shared_config.yaml")
+	require.NoError(t, utils.WriteToYAML(sharedConfigYaml, sharedConfigYamlPath))
+	sharedConfig, _, err := config.LoadSharedConfig(sharedConfigYamlPath)
+	require.NoError(t, err)
+	sharedConfigBytes, err := proto.Marshal(sharedConfig)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(sharedConfigPath, sharedConfigBytes, 0o644))
 
 	block, err := generate.CreateGenesisBlock(dir, dir, sharedConfigYaml, sharedConfigPath, fabric.GetDevConfigDir())
 	require.NoError(t, err)
 
 	env, err := protoutil.ExtractEnvelope(block, 0)
 	require.NoError(t, err)
+	require.NoError(t, (&verify.DefaultOrdererRules{}).ValidateNewConfig(env, factory.GetDefault(), 1),
+		"a node validates the genesis block at startup")
 	bundle, err := channelconfig.NewBundleFromEnvelope(env, factory.GetDefault())
 	require.NoError(t, err)
 	ordererConfig, ok := bundle.OrdererConfig()

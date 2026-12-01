@@ -30,13 +30,14 @@ import (
 
 // TestGenerateSeparateClientTLSCerts checks that with --separateClientTLSCerts every node gets a client TLS certificate
 // that serves only as a client certificate and a server TLS certificate that serves only as a server certificate,
-// both issued by the TLS CA of its party, and that its local config, the shared config and the consenter mapping of
-// the bootstrap block hold them.
+// both issued by the TLS CA of its party and naming the node like the generated server certificate, and that its
+// local config, the shared config and the consenter mapping of the bootstrap block hold them.
 func TestGenerateSeparateClientTLSCerts(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	netInfo := testutil.CreateNetwork(t, configPath, 4, 2, "TLS", "TLS")
 	defer netInfo.CleanUp()
-	// In a default generation a node has one TLS certificate; its hosts are the ones the server certificate must keep.
+	// In a default generation a node has one TLS certificate. Its subject and hosts are the ones the new certificates
+	// must keep.
 	defaultDir := generateConfig(t, configPath)
 	dir := generateConfig(t, configPath, "--separateClientTLSCerts")
 
@@ -57,12 +58,16 @@ func TestGenerateSeparateClientTLSCerts(t *testing.T) {
 				require.True(t, tlsCAs.AppendCertsFromPEM(tlsCACert))
 			}
 
+			defaultLocalConfig := readLocalConfig(t, filepath.Join(defaultDir, "config", name))
+			defaultServerCert := readCertFile(t, defaultLocalConfig.GeneralConfig.TLSConfig.Certificate)
+			require.NotEmpty(t, defaultServerCert.Subject.CommonName)
+
 			serverCertPEM := requireKeyPair(t, general.TLSConfig.Certificate, general.TLSConfig.PrivateKey)
 			serverCert := parseCert(t, serverCertPEM)
 			require.Equal(t, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, serverCert.ExtKeyUsage)
-			defaultLocalConfig := readLocalConfig(t, filepath.Join(defaultDir, "config", name))
-			defaultServerCertPath := defaultLocalConfig.GeneralConfig.TLSConfig.Certificate
-			require.Equal(t, subjectAltNames(readCertFile(t, defaultServerCertPath)), subjectAltNames(serverCert))
+			require.Equal(t, defaultServerCert.Subject.CommonName, serverCert.Subject.CommonName,
+				"the server certificate names the node like the generated one")
+			require.Equal(t, subjectAltNames(defaultServerCert), subjectAltNames(serverCert))
 			_, err := serverCert.Verify(x509.VerifyOptions{
 				Roots: tlsCAs, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 			})
@@ -71,6 +76,8 @@ func TestGenerateSeparateClientTLSCerts(t *testing.T) {
 			clientCertPEM := requireKeyPair(t, general.Cluster.ClientCertificate, general.Cluster.ClientPrivateKey)
 			clientCert := parseCert(t, clientCertPEM)
 			require.Equal(t, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, clientCert.ExtKeyUsage)
+			require.Equal(t, defaultServerCert.Subject.CommonName, clientCert.Subject.CommonName,
+				"the client certificate names the node like the generated server certificate")
 			_, err = clientCert.Verify(x509.VerifyOptions{
 				Roots: tlsCAs, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 			})
@@ -175,6 +182,13 @@ func readLocalConfig(t *testing.T, path string) *config.NodeLocalConfig {
 	return localConfig
 }
 
+func parseCert(t *testing.T, certPEM []byte) *x509.Certificate {
+	t.Helper()
+	cert, err := utils.Parsex509Cert(certPEM)
+	require.NoError(t, err)
+	return cert
+}
+
 func readCertFile(t *testing.T, path string) *x509.Certificate {
 	t.Helper()
 	certPEM, err := utils.ReadPem(path)
@@ -182,11 +196,12 @@ func readCertFile(t *testing.T, path string) *x509.Certificate {
 	return parseCert(t, certPEM)
 }
 
-func parseCert(t *testing.T, certPEM []byte) *x509.Certificate {
-	t.Helper()
-	cert, err := utils.Parsex509Cert(certPEM)
-	require.NoError(t, err)
-	return cert
+func subjectAltNames(cert *x509.Certificate) []string {
+	sans := append([]string{}, cert.DNSNames...)
+	for _, ip := range cert.IPAddresses {
+		sans = append(sans, ip.String())
+	}
+	return sans
 }
 
 // requireKeyPair requires that the private key in keyPath matches the certificate in certPath, and returns the
@@ -200,14 +215,6 @@ func requireKeyPair(t *testing.T, certPath, keyPath string) []byte {
 	_, err = tls.X509KeyPair(certPEM, keyPEM)
 	require.NoError(t, err)
 	return certPEM
-}
-
-func subjectAltNames(cert *x509.Certificate) []string {
-	sans := append([]string{}, cert.DNSNames...)
-	for _, ip := range cert.IPAddresses {
-		sans = append(sans, ip.String())
-	}
-	return sans
 }
 
 // consenterMapping returns the consenter mapping of a config block by party ID.

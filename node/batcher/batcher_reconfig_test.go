@@ -1028,11 +1028,19 @@ func TestBatcherReconfigPrimaryCertChange(t *testing.T) {
 	signCAPrivKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", org, "ca", "priv_sk")
 
 	partyDir := filepath.Join(dir, "crypto", "ordererOrganizations", org, "orderers", fmt.Sprintf("party%d", partyToChange), fmt.Sprintf("batcher%d", shardToChange))
-	newBatcherTLSCert, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", filepath.Join(partyDir, "tls", "server.crt"), filepath.Join(partyDir, "tls", "server.key"), nodesIPs)
+	newBatcherTLSCert, err := armageddon.CreateNewCertificateFromCA(
+		tlsCACertPath, tlsCAPrivKeyPath, "tls", fmt.Sprintf("batcher%d", shardToChange),
+		filepath.Join(partyDir, "tls", "server.crt"), filepath.Join(partyDir, "tls", "server.key"), nodesIPs,
+	)
 	require.NoError(t, err)
 	require.NotNil(t, newBatcherTLSCert)
 
-	newBatcherSignCert, err := armageddon.CreateNewCertificateFromCA(signCACertPath, signCAPrivKeyPath, "sign", filepath.Join(partyDir, "msp", "signcerts", fmt.Sprintf("batcher%d-cert.pem", shardToChange)), filepath.Join(partyDir, "msp", "keystore", "priv_sk"), nodesIPs)
+	newBatcherSignCert, err := armageddon.CreateNewCertificateFromCA(
+		signCACertPath, signCAPrivKeyPath, "sign", fmt.Sprintf("batcher%d", shardToChange),
+		filepath.Join(partyDir, "msp", "signcerts", fmt.Sprintf("batcher%d-cert.pem", shardToChange)),
+		filepath.Join(partyDir, "msp", "keystore", "priv_sk"),
+		nodesIPs,
+	)
 	require.NoError(t, err)
 	require.NotNil(t, newBatcherSignCert)
 

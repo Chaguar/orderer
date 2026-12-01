@@ -22,9 +22,10 @@ import (
 //
 // For every node, generateSeparateClientTLSCerts issues a client certificate (tls/client.crt and tls/client.key) that
 // serves only as a client certificate, and re-issues the server certificate (tls/server.crt and tls/server.key) so that
-// it serves only as a server certificate. Both are issued by the TLS CA of the node's party. It then points the node's
-// local config (General.Cluster.ClientCertificate and ClientPrivateKey), the shared config (ClientTLSCert) and the
-// consenter mapping of profile at the client certificate.
+// it serves only as a server certificate. Both are issued by the TLS CA of the node's party and keep the subject common
+// name of the generated server certificate, and the server certificate keeps its hosts. It then points the node's local
+// config (General.Cluster.ClientCertificate and ClientPrivateKey), the shared config (ClientTLSCert) and the consenter
+// mapping of profile at the client certificate.
 func generateSeparateClientTLSCerts(outputDir string, profile *configtxgen.Profile) error {
 	if profile.Orderer == nil {
 		return errors.New("the profile has no orderer section")
@@ -72,7 +73,8 @@ func separateNodeClientTLSCert(outputDir string, localConfigPath string) error {
 	tlsCACertPath := filepath.Join(tlsCADir, fmt.Sprintf("tls%s-CA-cert.pem", org))
 	tlsCAKeyPath := filepath.Join(tlsCADir, "priv_sk")
 
-	// The server certificate keeps the subject alternative names, the hosts, of the current one.
+	// Both certificates name the node like the generated server certificate, e.g. "router" or "batcher1", and the
+	// server certificate keeps its hosts.
 	serverCertPEM, err := utils.ReadPem(general.TLSConfig.Certificate)
 	if err != nil {
 		return err
@@ -81,17 +83,18 @@ func separateNodeClientTLSCert(outputDir string, localConfigPath string) error {
 	if err != nil {
 		return fmt.Errorf("failed parsing the server TLS certificate: %w", err)
 	}
+	commonName := serverCert.Subject.CommonName
 	hosts := append([]string{}, serverCert.DNSNames...)
 	for _, ip := range serverCert.IPAddresses {
 		hosts = append(hosts, ip.String())
 	}
-	if _, err := CreateNewCertificateFromCA(tlsCACertPath, tlsCAKeyPath, "tls-server",
+	if _, err := CreateNewCertificateFromCA(tlsCACertPath, tlsCAKeyPath, "tls-server", commonName,
 		general.TLSConfig.Certificate, general.TLSConfig.PrivateKey, hosts); err != nil {
 		return fmt.Errorf("failed issuing the server TLS certificate: %w", err)
 	}
 
 	clientCertPath, clientKeyPath := clientTLSCertPaths(general.TLSConfig.Certificate)
-	if _, err := CreateNewCertificateFromCA(tlsCACertPath, tlsCAKeyPath, "tls-client",
+	if _, err := CreateNewCertificateFromCA(tlsCACertPath, tlsCAKeyPath, "tls-client", commonName,
 		clientCertPath, clientKeyPath, nil); err != nil {
 		return fmt.Errorf("failed issuing the client TLS certificate: %w", err)
 	}
@@ -102,13 +105,6 @@ func separateNodeClientTLSCert(outputDir string, localConfigPath string) error {
 		return fmt.Errorf("failed writing the local config: %w", err)
 	}
 	return nil
-}
-
-// clientTLSCertPaths returns the paths of the client TLS certificate and private key of the node whose server TLS
-// certificate is in serverCertPath: client.crt and client.key, next to the server certificate.
-func clientTLSCertPaths(serverCertPath string) (certPath string, keyPath string) {
-	tlsDir := filepath.Dir(serverCertPath)
-	return filepath.Join(tlsDir, "client.crt"), filepath.Join(tlsDir, "client.key")
 }
 
 // setClientTLSCertsInSharedConfig sets the client TLS certificate of every node in the shared config yaml in
@@ -131,4 +127,11 @@ func setClientTLSCertsInSharedConfig(sharedConfigYamlPath string) error {
 		return fmt.Errorf("failed writing the shared config: %w", err)
 	}
 	return nil
+}
+
+// clientTLSCertPaths returns the paths of the client TLS certificate and private key of the node whose server TLS
+// certificate is in serverCertPath: client.crt and client.key, next to the server certificate.
+func clientTLSCertPaths(serverCertPath string) (certPath string, keyPath string) {
+	tlsDir := filepath.Dir(serverCertPath)
+	return filepath.Join(tlsDir, "client.crt"), filepath.Join(tlsDir, "client.key")
 }
