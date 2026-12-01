@@ -2186,6 +2186,68 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 		})
 	})
 
+	// The proposal signature covers the whole proposal, so a signature over one proposal does not verify
+	// against a proposal with any field changed. During a view change, the last decision is delivered after
+	// only its signatures are verified, so this is what binds the delivered proposal to the quorum.
+	t.Run("signature does not verify a changed proposal", func(t *testing.T) {
+		withBlock := header
+		block, err := node_consensus.CreateDataCommonBlock(latestBlockHeader.Number, latestBlockHeader.PreviousHash, baf123id1p1s1, 1, 0, 1, 0, 0)
+		require.NoError(t, err)
+		withBlock.AvailableCommonBlocks = []*common.Block{block}
+		signed := smartbft_types.Proposal{
+			Payload:  brs.Serialize(),
+			Header:   withBlock.Serialize(),
+			Metadata: []byte{1, 2, 3},
+		}
+
+		sig := c.SignProposal(signed, nil)
+		_, err = c.VerifyConsenterSig(*sig, signed)
+		require.NoError(t, err)
+
+		changedBlockData := proto.Clone(block).(*common.Block)
+		changedBlockData.Data.Data = append(changedBlockData.Data.Data, []byte{4, 5, 6})
+		withChangedBlockData := withBlock
+		withChangedBlockData.AvailableCommonBlocks = []*common.Block{changedBlockData}
+
+		changedState := *withBlock.State
+		changedState.Timestamp = changedState.Timestamp.Add(time.Second)
+		withChangedState := withBlock
+		withChangedState.State = &changedState
+
+		for _, tst := range []struct {
+			name   string
+			change func(p *smartbft_types.Proposal)
+		}{
+			{name: "payload with an extra request", change: func(p *smartbft_types.Proposal) {
+				extra := append(slices.Clone(brs), reqs[0])
+				p.Payload = extra.Serialize()
+			}},
+			{name: "payload without a request", change: func(p *smartbft_types.Proposal) {
+				fewer := brs[:1]
+				p.Payload = fewer.Serialize()
+			}},
+			{name: "header with changed block data", change: func(p *smartbft_types.Proposal) {
+				p.Header = withChangedBlockData.Serialize()
+			}},
+			{name: "header with changed state", change: func(p *smartbft_types.Proposal) {
+				p.Header = withChangedState.Serialize()
+			}},
+			{name: "metadata", change: func(p *smartbft_types.Proposal) {
+				p.Metadata = []byte{1, 2, 4}
+			}},
+			{name: "verification sequence", change: func(p *smartbft_types.Proposal) {
+				p.VerificationSequence++
+			}},
+		} {
+			t.Run(tst.name, func(t *testing.T) {
+				changed := signed
+				tst.change(&changed)
+				_, err := c.VerifyConsenterSig(*sig, changed)
+				require.ErrorContains(t, err, "failed verifying proposal msg: proposal message content is not as expected")
+			})
+		}
+	})
+
 	t.Run("valid signature passes", func(t *testing.T) {
 		// Create a valid signature using SignProposal
 		validSig := c.SignProposal(proposal, nil)
