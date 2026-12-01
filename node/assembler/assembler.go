@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package assembler
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -344,8 +345,7 @@ func (a *Assembler) initLedger(configBlock *common.Block, nodeConfig *node_confi
 			verifierFactory,
 		)
 
-		defer synchronizer.Stop()
-		if err := synchronizer.Sync(); err != nil {
+		if err := synchronizer.Sync(context.Background()); err != nil {
 			a.logger.Panicf("error while syncing to config block %v", err)
 		}
 	} else {

@@ -2,19 +2,17 @@
 package mocks
 
 import (
+	"context"
 	"sync"
 
 	"github.com/Chaguar/orderer/node/assembler/synchronizer"
 )
 
-type FakeSynchronizerWithStop struct {
-	StopStub        func()
-	stopMutex       sync.RWMutex
-	stopArgsForCall []struct {
-	}
-	SyncStub        func() error
+type FakeSynchronizer struct {
+	SyncStub        func(context.Context) error
 	syncMutex       sync.RWMutex
 	syncArgsForCall []struct {
+		arg1 context.Context
 	}
 	syncReturns struct {
 		result1 error
@@ -26,41 +24,18 @@ type FakeSynchronizerWithStop struct {
 	invocationsMutex sync.RWMutex
 }
 
-func (fake *FakeSynchronizerWithStop) Stop() {
-	fake.stopMutex.Lock()
-	fake.stopArgsForCall = append(fake.stopArgsForCall, struct {
-	}{})
-	stub := fake.StopStub
-	fake.recordInvocation("Stop", []interface{}{})
-	fake.stopMutex.Unlock()
-	if stub != nil {
-		fake.StopStub()
-	}
-}
-
-func (fake *FakeSynchronizerWithStop) StopCallCount() int {
-	fake.stopMutex.RLock()
-	defer fake.stopMutex.RUnlock()
-	return len(fake.stopArgsForCall)
-}
-
-func (fake *FakeSynchronizerWithStop) StopCalls(stub func()) {
-	fake.stopMutex.Lock()
-	defer fake.stopMutex.Unlock()
-	fake.StopStub = stub
-}
-
-func (fake *FakeSynchronizerWithStop) Sync() error {
+func (fake *FakeSynchronizer) Sync(arg1 context.Context) error {
 	fake.syncMutex.Lock()
 	ret, specificReturn := fake.syncReturnsOnCall[len(fake.syncArgsForCall)]
 	fake.syncArgsForCall = append(fake.syncArgsForCall, struct {
-	}{})
+		arg1 context.Context
+	}{arg1})
 	stub := fake.SyncStub
 	fakeReturns := fake.syncReturns
-	fake.recordInvocation("Sync", []interface{}{})
+	fake.recordInvocation("Sync", []interface{}{arg1})
 	fake.syncMutex.Unlock()
 	if stub != nil {
-		return stub()
+		return stub(arg1)
 	}
 	if specificReturn {
 		return ret.result1
@@ -68,19 +43,26 @@ func (fake *FakeSynchronizerWithStop) Sync() error {
 	return fakeReturns.result1
 }
 
-func (fake *FakeSynchronizerWithStop) SyncCallCount() int {
+func (fake *FakeSynchronizer) SyncCallCount() int {
 	fake.syncMutex.RLock()
 	defer fake.syncMutex.RUnlock()
 	return len(fake.syncArgsForCall)
 }
 
-func (fake *FakeSynchronizerWithStop) SyncCalls(stub func() error) {
+func (fake *FakeSynchronizer) SyncCalls(stub func(context.Context) error) {
 	fake.syncMutex.Lock()
 	defer fake.syncMutex.Unlock()
 	fake.SyncStub = stub
 }
 
-func (fake *FakeSynchronizerWithStop) SyncReturns(result1 error) {
+func (fake *FakeSynchronizer) SyncArgsForCall(i int) context.Context {
+	fake.syncMutex.RLock()
+	defer fake.syncMutex.RUnlock()
+	argsForCall := fake.syncArgsForCall[i]
+	return argsForCall.arg1
+}
+
+func (fake *FakeSynchronizer) SyncReturns(result1 error) {
 	fake.syncMutex.Lock()
 	defer fake.syncMutex.Unlock()
 	fake.SyncStub = nil
@@ -89,7 +71,7 @@ func (fake *FakeSynchronizerWithStop) SyncReturns(result1 error) {
 	}{result1}
 }
 
-func (fake *FakeSynchronizerWithStop) SyncReturnsOnCall(i int, result1 error) {
+func (fake *FakeSynchronizer) SyncReturnsOnCall(i int, result1 error) {
 	fake.syncMutex.Lock()
 	defer fake.syncMutex.Unlock()
 	fake.SyncStub = nil
@@ -103,9 +85,11 @@ func (fake *FakeSynchronizerWithStop) SyncReturnsOnCall(i int, result1 error) {
 	}{result1}
 }
 
-func (fake *FakeSynchronizerWithStop) Invocations() map[string][][]interface{} {
+func (fake *FakeSynchronizer) Invocations() map[string][][]interface{} {
 	fake.invocationsMutex.RLock()
 	defer fake.invocationsMutex.RUnlock()
+	fake.syncMutex.RLock()
+	defer fake.syncMutex.RUnlock()
 	copiedInvocations := map[string][][]interface{}{}
 	for key, value := range fake.invocations {
 		copiedInvocations[key] = value
@@ -113,7 +97,7 @@ func (fake *FakeSynchronizerWithStop) Invocations() map[string][][]interface{} {
 	return copiedInvocations
 }
 
-func (fake *FakeSynchronizerWithStop) recordInvocation(key string, args []interface{}) {
+func (fake *FakeSynchronizer) recordInvocation(key string, args []interface{}) {
 	fake.invocationsMutex.Lock()
 	defer fake.invocationsMutex.Unlock()
 	if fake.invocations == nil {
@@ -125,4 +109,4 @@ func (fake *FakeSynchronizerWithStop) recordInvocation(key string, args []interf
 	fake.invocations[key] = append(fake.invocations[key], args)
 }
 
-var _ synchronizer.SynchronizerWithStop = new(FakeSynchronizerWithStop)
+var _ synchronizer.Synchronizer = new(FakeSynchronizer)
