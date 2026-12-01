@@ -18,6 +18,7 @@ import (
 	"github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
+	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
 	mspa "github.com/hyperledger/fabric-protos-go-apiv2/msp"
@@ -56,7 +57,7 @@ func TestCreateNewSignCertificateFromCAIsValidOrgIdentity(t *testing.T) {
 
 			certDir := t.TempDir()
 			newSignCert, err := armageddon.CreateNewCertificateFromCA(
-				filepath.Join(orgDir, "ca", "org1-CA-cert.pem"), filepath.Join(orgDir, "ca", "priv_sk"), "sign",
+				filepath.Join(orgDir, "ca", "org1-CA-cert.pem"), filepath.Join(orgDir, "ca", "priv_sk"), "sign", "router",
 				filepath.Join(certDir, "sign-cert.pem"), filepath.Join(certDir, "priv_sk"), []string{"127.0.0.1"},
 			)
 			require.NoError(t, err)
@@ -67,6 +68,50 @@ func TestCreateNewSignCertificateFromCAIsValidOrgIdentity(t *testing.T) {
 			if tc.enableNodeOUs {
 				requireRoleOU(t, orgMSP, "org1", newSignCert, "orderer", mspa.MSPRole_ORDERER)
 			}
+		})
+	}
+}
+
+// TestCreateNewTLSCertificateFromCAKeyUsages checks the extended key usages of the TLS certificates issued by
+// CreateNewCertificateFromCA: a "tls" certificate serves both as a client and as a server certificate, a "tls-server"
+// one only as a server certificate and a "tls-client" one only as a client certificate.
+func TestCreateNewTLSCertificateFromCAKeyUsages(t *testing.T) {
+	dir := t.TempDir()
+	networkConfig := testutil.GenerateNetworkConfig(t, "none", "none")
+	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+	require.NoError(t, err)
+	tlsCACertPath := filepath.Join(dir, "crypto", "ordererOrganizations", "org1", "tlsca", "tlsorg1-CA-cert.pem")
+	tlsCAKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", "org1", "tlsca", "priv_sk")
+	tlsCACertPEM, err := os.ReadFile(tlsCACertPath)
+	require.NoError(t, err)
+	tlsCACert, err := utils.Parsex509Cert(tlsCACertPEM)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	roots.AddCert(tlsCACert)
+
+	for _, tc := range []struct {
+		certType     string
+		extKeyUsages []x509.ExtKeyUsage
+	}{
+		{certType: "tls", extKeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}},
+		{certType: "tls-server", extKeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}},
+		{certType: "tls-client", extKeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
+	} {
+		t.Run(tc.certType, func(t *testing.T) {
+			certDir := t.TempDir()
+			certPEM, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAKeyPath, tc.certType, "router",
+				filepath.Join(certDir, "cert.pem"), filepath.Join(certDir, "key.pem"), []string{"127.0.0.1"})
+			require.NoError(t, err)
+
+			cert, err := utils.Parsex509Cert(certPEM)
+			require.NoError(t, err)
+			require.Equal(t, tc.extKeyUsages, cert.ExtKeyUsage)
+			require.Equal(t, "router", cert.Subject.CommonName)
+			require.Equal(t, x509.KeyUsageKeyEncipherment|x509.KeyUsageDigitalSignature, cert.KeyUsage)
+			require.Len(t, cert.IPAddresses, 1)
+			require.Equal(t, "127.0.0.1", cert.IPAddresses[0].String())
+			_, err = cert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: tc.extKeyUsages})
+			require.NoError(t, err)
 		})
 	}
 }

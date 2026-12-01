@@ -166,7 +166,8 @@ func TestAssemblerCertUpdate(t *testing.T) {
 	newAssemblerTLSCertPath := filepath.Join(dir, "crypto", "ordererOrganizations", fmt.Sprintf("org%d", partyId), "orderers", fmt.Sprintf("party%d", partyId), "assembler", "tls", "server.crt")
 	newAssemblerTLSKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", fmt.Sprintf("org%d", partyId), "orderers", fmt.Sprintf("party%d", partyId), "assembler", "tls", "server.key")
 
-	newAssemblerTLSCert, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", newAssemblerTLSCertPath, newAssemblerTLSKeyPath, nodesIPs)
+	newAssemblerTLSCert, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", "assembler",
+		newAssemblerTLSCertPath, newAssemblerTLSKeyPath, nodesIPs)
 	require.NoError(t, err)
 	require.NotNil(t, newAssemblerTLSCert)
 

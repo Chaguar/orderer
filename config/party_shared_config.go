@@ -28,8 +28,10 @@ type PartyConfig struct {
 type RouterNodeConfig struct {
 	// the path to the signing certificate (that contains the public key) of the router used to authenticate signatures it produces
 	SignCert string `yaml:"SignCert,omitempty"`
-	// the path to the certificate used to authenticate with clients
-	TLSCert string `yaml:"TLSCert,omitempty"`
+	// the path to the server TLS certificate, used to authenticate with clients
+	ServerTLSCert string `yaml:"ServerTLSCert,omitempty"`
+	// the path to the client TLS certificate, used to authenticate with other nodes when connecting to them as a client
+	ClientTLSCert string `yaml:"ClientTLSCert,omitempty"`
 	// the hostname or IP on which the gRPC server will listen
 	Host string `yaml:"Host,omitempty"`
 	// the port on which the gRPC server will listen
@@ -41,8 +43,10 @@ type BatcherNodeConfig struct {
 	ShardID types.ShardID `yaml:"ShardID,omitempty"`
 	// the path to the signing certificate (that contains the public key) of the batcher used to authenticate signatures on BAFs
 	SignCert string `yaml:"SignCert,omitempty"`
-	// the path to the certificate used to authenticate with clients
-	TLSCert string `yaml:"TLSCert,omitempty"`
+	// the path to the server TLS certificate, used to authenticate with clients
+	ServerTLSCert string `yaml:"ServerTLSCert,omitempty"`
+	// the path to the client TLS certificate, used to authenticate with other nodes when connecting to them as a client
+	ClientTLSCert string `yaml:"ClientTLSCert,omitempty"`
 	// the hostname or IP on which the gRPC server will listen
 	Host string `yaml:"Host,omitempty"`
 	// the port on which the gRPC server will listen
@@ -52,8 +56,10 @@ type BatcherNodeConfig struct {
 type ConsenterNodeConfig struct {
 	// the path to the signing certificate (that contains the public key) of the consensus used to authenticate signatures on blocks
 	SignCert string `yaml:"SignCert,omitempty"`
-	// the path to the certificate used to authenticate with clients
-	TLSCert string `yaml:"TLSCert,omitempty"`
+	// the path to the server TLS certificate, used to authenticate with clients
+	ServerTLSCert string `yaml:"ServerTLSCert,omitempty"`
+	// the path to the client TLS certificate, used to authenticate with other nodes when connecting to them as a client
+	ClientTLSCert string `yaml:"ClientTLSCert,omitempty"`
 	// the hostname or IP on which the gRPC server will listen
 	Host string `yaml:"Host,omitempty"`
 	// the port on which the gRPC server will listen
@@ -63,8 +69,10 @@ type ConsenterNodeConfig struct {
 type AssemblerNodeConfig struct {
 	// the path to the signing certificate (that contains the public key) of the assembler used to authenticate signatures it produces
 	SignCert string `yaml:"SignCert,omitempty"`
-	// the path to the certificate used to authenticate with clients
-	TLSCert string `yaml:"TLSCert,omitempty"`
+	// the path to the server TLS certificate, used to authenticate with clients
+	ServerTLSCert string `yaml:"ServerTLSCert,omitempty"`
+	// the path to the client TLS certificate, used to authenticate with other nodes when connecting to them as a client
+	ClientTLSCert string `yaml:"ClientTLSCert,omitempty"`
 	// the hostname or IP on which the gRPC server will listen
 	Host string `yaml:"Host,omitempty"`
 	// the port on which the gRPC server will listen

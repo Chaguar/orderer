@@ -53,18 +53,22 @@ usage: armageddon generate [<flags>]
 Generate config material
 
 Flags:
-  --help                  Show context-sensitive help (also try --help-long and
-                          --help-man).
-  --output="arma-config"  The output directory in which to place config files
-  --config=CONFIG         The configuration template to use
-  --useTLS                Defines if the connection between a client to a router
-                          and an assembler is a TLS one or not
+  --help                    Show context-sensitive help (also try --help-long
+                            and --help-man).
+  --output="arma-config"    The output directory in which to place config files
+  --config=CONFIG           The configuration template to use
+  --useTLS                  Defines if the connection between a client to a
+                            router and an assembler is a TLS one or not
   --sampleConfigPath=SAMPLECONFIGPATH
-                          The path to the sample config files
+                            The path to the sample config files
   --clientSignatureVerificationRequired
-                          Specify if client signature verification is required
-  --noOUs                 Convey admin authority through admincerts instead of
-                          node-OU based identity classification (the default)
+                            Specify if client signature verification is required
+  --noOUs                   Convey admin authority through admincerts instead of
+                            node-OU based identity classification (the default)
+  --separateClientTLSCerts  Give every node a client TLS certificate separate
+                            from its server TLS certificate (a network generated
+                            with it does not run until the nodes connect with
+                            their client certificate)
 ```
 
 

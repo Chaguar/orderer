@@ -192,7 +192,8 @@ func TestUpdateRouterCert(t *testing.T) {
 	newRouterTLSCertPath := filepath.Join(dir, "crypto", "ordererOrganizations", fmt.Sprintf("org%d", partyId), "orderers", fmt.Sprintf("party%d", partyId), "router", "tls", "server.crt")
 	newRouterTLSKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", fmt.Sprintf("org%d", partyId), "orderers", fmt.Sprintf("party%d", partyId), "router", "tls", "server.key")
 
-	newRouterTLSCert, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", newRouterTLSCertPath, newRouterTLSKeyPath, nodesIPs)
+	newRouterTLSCert, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", "router",
+		newRouterTLSCertPath, newRouterTLSKeyPath, nodesIPs)
 	require.NoError(t, err)
 	require.NotNil(t, newRouterTLSCert)
 

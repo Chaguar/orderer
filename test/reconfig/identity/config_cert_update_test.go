@@ -142,14 +142,18 @@ func TestChangePartyCertificates(t *testing.T) {
 	// Update the router TLS certs in the config
 	newRouterTlsCertPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "router", "tls", "server.crt")
 	newRouterTlsKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "router", "tls", "server.key")
-	newRouterTlsCertBytes, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", newRouterTlsCertPath, newRouterTlsKeyPath, nodesIPs)
+	newRouterTlsCertBytes, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", "router",
+		newRouterTlsCertPath, newRouterTlsKeyPath, nodesIPs)
 	require.NoError(t, err)
 	configUpdateBuilder.UpdateRouterTLSCert(t, partyToUpdate, newRouterTlsCertBytes)
 
 	// Update the router signing certs in the config
 	newRouterSignCertPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "router", "msp", "signcerts", "router-cert.pem")
 	newRouterSignKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "router", "msp", "keystore", "priv_sk")
-	newRouterSignCertBytes, err := armageddon.CreateNewCertificateFromCA(signCACertPath, signCAPrivKeyPath, "sign", newRouterSignCertPath, newRouterSignKeyPath, nodesIPs)
+	newRouterSignCertBytes, err := armageddon.CreateNewCertificateFromCA(
+		signCACertPath, signCAPrivKeyPath, "sign", "router",
+		newRouterSignCertPath, newRouterSignKeyPath, nodesIPs,
+	)
 	require.NoError(t, err)
 	configUpdateBuilder.UpdateRouterSignCert(t, partyToUpdate, newRouterSignCertBytes)
 
@@ -157,13 +161,19 @@ func TestChangePartyCertificates(t *testing.T) {
 	for shardToUpdate := types.ShardID(1); int(shardToUpdate) <= numOfShards; shardToUpdate++ {
 		newBatcherTlsCertPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), fmt.Sprintf("batcher%d", shardToUpdate), "tls", "server.crt")
 		newBatcherTlsKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), fmt.Sprintf("batcher%d", shardToUpdate), "tls", "server.key")
-		newBatcherTlsCertBytes, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", newBatcherTlsCertPath, newBatcherTlsKeyPath, nodesIPs)
+		newBatcherTlsCertBytes, err := armageddon.CreateNewCertificateFromCA(
+			tlsCACertPath, tlsCAPrivKeyPath, "tls", fmt.Sprintf("batcher%d", shardToUpdate),
+			newBatcherTlsCertPath, newBatcherTlsKeyPath, nodesIPs,
+		)
 		require.NoError(t, err)
 		configUpdateBuilder.UpdateBatcherTLSCert(t, partyToUpdate, shardToUpdate, newBatcherTlsCertBytes)
 
 		newBatcherSignCertPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), fmt.Sprintf("batcher%d", shardToUpdate), "msp", "signcerts", fmt.Sprintf("batcher%d-cert.pem", shardToUpdate))
 		newBatcherSignKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), fmt.Sprintf("batcher%d", shardToUpdate), "msp", "keystore", "priv_sk")
-		newBatcherSignCertBytes, err := armageddon.CreateNewCertificateFromCA(signCACertPath, signCAPrivKeyPath, "sign", newBatcherSignCertPath, newBatcherSignKeyPath, nodesIPs)
+		newBatcherSignCertBytes, err := armageddon.CreateNewCertificateFromCA(
+			signCACertPath, signCAPrivKeyPath, "sign", fmt.Sprintf("batcher%d", shardToUpdate),
+			newBatcherSignCertPath, newBatcherSignKeyPath, nodesIPs,
+		)
 		require.NoError(t, err)
 		configUpdateBuilder.UpdateBatcherSignCert(t, partyToUpdate, shardToUpdate, newBatcherSignCertBytes)
 	}
@@ -171,28 +181,40 @@ func TestChangePartyCertificates(t *testing.T) {
 	// Update the assembler TLS certs in the config
 	newAssemblerTlsCertPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "assembler", "tls", "server.crt")
 	newAssemblerTlsKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "assembler", "tls", "server.key")
-	newAssemblerTlsCertBytes, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", newAssemblerTlsCertPath, newAssemblerTlsKeyPath, nodesIPs)
+	newAssemblerTlsCertBytes, err := armageddon.CreateNewCertificateFromCA(
+		tlsCACertPath, tlsCAPrivKeyPath, "tls", "assembler",
+		newAssemblerTlsCertPath, newAssemblerTlsKeyPath, nodesIPs,
+	)
 	require.NoError(t, err)
 	configUpdateBuilder.UpdateAssemblerTLSCert(t, partyToUpdate, newAssemblerTlsCertBytes)
 
 	// Update the assembler signing certs in the config
 	newAssemblerSignCertPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "assembler", "msp", "signcerts", "assembler-cert.pem")
 	newAssemblerSignKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "assembler", "msp", "keystore", "priv_sk")
-	newAssemblerSignCertBytes, err := armageddon.CreateNewCertificateFromCA(signCACertPath, signCAPrivKeyPath, "sign", newAssemblerSignCertPath, newAssemblerSignKeyPath, nodesIPs)
+	newAssemblerSignCertBytes, err := armageddon.CreateNewCertificateFromCA(
+		signCACertPath, signCAPrivKeyPath, "sign", "assembler",
+		newAssemblerSignCertPath, newAssemblerSignKeyPath, nodesIPs,
+	)
 	require.NoError(t, err)
 	configUpdateBuilder.UpdateAssemblerSignCert(t, partyToUpdate, newAssemblerSignCertBytes)
 
 	// Update the consenter TLS certs in the config
 	newConsenterTlsCertPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "consenter", "tls", "server.crt")
 	newConsenterTlsKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "consenter", "tls", "server.key")
-	newConsenterTlsCertBytes, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", newConsenterTlsCertPath, newConsenterTlsKeyPath, nodesIPs)
+	newConsenterTlsCertBytes, err := armageddon.CreateNewCertificateFromCA(
+		tlsCACertPath, tlsCAPrivKeyPath, "tls", "consenter",
+		newConsenterTlsCertPath, newConsenterTlsKeyPath, nodesIPs,
+	)
 	require.NoError(t, err)
 	configUpdateBuilder.UpdateConsensusTLSCert(t, partyToUpdate, newConsenterTlsCertBytes)
 
 	// Update the consenter signing certs in the config
 	newConsenterSignCertPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "consenter", "msp", "signcerts", "consenter-cert.pem")
 	newConsenterSignKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", updateOrg, "orderers", fmt.Sprintf("party%d", partyToUpdate), "consenter", "msp", "keystore", "priv_sk")
-	newConsenterSignCertBytes, err := armageddon.CreateNewCertificateFromCA(signCACertPath, signCAPrivKeyPath, "sign", newConsenterSignCertPath, newConsenterSignKeyPath, nodesIPs)
+	newConsenterSignCertBytes, err := armageddon.CreateNewCertificateFromCA(
+		signCACertPath, signCAPrivKeyPath, "sign", "consenter",
+		newConsenterSignCertPath, newConsenterSignKeyPath, nodesIPs,
+	)
 	require.NoError(t, err)
 	configUpdateBuilder.UpdateConsenterSignCert(t, partyToUpdate, newConsenterSignCertBytes)
 

@@ -858,7 +858,8 @@ func generateConsenterTLSCert(t *testing.T, dir string, partyID int) []byte {
 	tlsCertPath := filepath.Join(dir, "crypto", "ordererOrganizations", org, "orderers", fmt.Sprintf("party%d", partyID), "consenter", "tls", "server.crt")
 	newKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", org, "orderers", fmt.Sprintf("party%d", partyID), "consenter", "tls", "server.key")
 
-	newCert, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", tlsCertPath, newKeyPath, []string{"127.0.0.1"})
+	newCert, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", "consenter",
+		tlsCertPath, newKeyPath, []string{"127.0.0.1"})
 	require.NoError(t, err)
 
 	return newCert
@@ -876,7 +877,8 @@ func generateAssemblerSignCert(t *testing.T, dir string, partyID int) []byte {
 	signCertPath := filepath.Join(mspDir, "signcerts", "assembler-cert.pem")
 	newKeyPath := filepath.Join(mspDir, "keystore", "priv_sk")
 
-	newCert, err := armageddon.CreateNewCertificateFromCA(signCACertPath, signCAPrivKeyPath, "sign", signCertPath, newKeyPath, []string{"127.0.0.1"})
+	newCert, err := armageddon.CreateNewCertificateFromCA(signCACertPath, signCAPrivKeyPath, "sign", "assembler",
+		signCertPath, newKeyPath, []string{"127.0.0.1"})
 	require.NoError(t, err)
 
 	return newCert
