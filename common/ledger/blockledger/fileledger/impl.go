@@ -7,7 +7,10 @@ SPDX-License-Identifier: Apache-2.0
 package fileledger
 
 import (
+	"errors"
+
 	"github.com/Chaguar/orderer/common/ledger"
+	"github.com/Chaguar/orderer/common/ledger/blkstorage"
 	"github.com/Chaguar/orderer/common/ledger/blockledger"
 
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
@@ -32,6 +35,7 @@ type FileLedgerBlockStore interface {
 	Shutdown()
 	RetrieveBlockByNumber(blockNum uint64) (*cb.Block, error)
 	PruneBefore(blockNum uint64) error
+	FirstAvailableBlockNumber() uint64
 }
 
 // NewFileLedger creates a new FileLedger for interaction with the ledger
@@ -51,6 +55,10 @@ func (i *fileLedgerIterator) Next() (*cb.Block, cb.Status) {
 	result, err := i.commonIterator.Next()
 	if err != nil {
 		logger.Error(err)
+		// A prune overtook this iterator, so the block never arrives: the same answer a new iterator gets.
+		if errors.Is(err, blkstorage.ErrPruned) {
+			return nil, cb.Status_BAD_REQUEST
+		}
 		return nil, cb.Status_SERVICE_UNAVAILABLE
 	}
 	// Cover the case where another thread calls Close on the iterator.
@@ -71,7 +79,7 @@ func (fl *FileLedger) Iterator(startPosition *ab.SeekPosition) (blockledger.Iter
 	var startingBlockNumber uint64
 	switch start := startPosition.Type.(type) {
 	case *ab.SeekPosition_Oldest:
-		startingBlockNumber = 0
+		startingBlockNumber = fl.blockStore.FirstAvailableBlockNumber()
 	case *ab.SeekPosition_Newest:
 		info, err := fl.blockStore.GetBlockchainInfo()
 		if err != nil {
@@ -92,6 +100,15 @@ func (fl *FileLedger) Iterator(startPosition *ab.SeekPosition) (blockledger.Iter
 	}
 
 	iterator, err := fl.blockStore.RetrieveBlocks(startingBlockNumber)
+	// Oldest follows a prune that moved the bound after it was read, so that it is never refused.
+	for _, oldest := startPosition.Type.(*ab.SeekPosition_Oldest); oldest && errors.Is(err, blkstorage.ErrPruned); {
+		startingBlockNumber = fl.blockStore.FirstAvailableBlockNumber()
+		iterator, err = fl.blockStore.RetrieveBlocks(startingBlockNumber)
+	}
+	if errors.Is(err, blkstorage.ErrPruned) {
+		logger.Warnw("Requested block was pruned", "blockNum", startingBlockNumber, "error", err)
+		return &blockledger.UnavailableErrorIterator{}, 0
+	}
 	if err != nil {
 		logger.Warnw("Failed to initialize block iterator", "blockNum", startingBlockNumber, "error", err)
 		return &blockledger.NotFoundErrorIterator{}, 0

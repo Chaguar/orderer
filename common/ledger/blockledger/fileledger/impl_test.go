@@ -64,6 +64,8 @@ type mockBlockStore struct {
 	getBlockchainInfoError     error
 	retrieveBlockByNumberError error
 	prunedBefore               uint64
+	firstAvailableBlockNumber  uint64
+	retrieveBlocksStub         func(startNum uint64) (cl.ResultsIterator, error)
 }
 
 func (mbs *mockBlockStore) AddBlock(block *cb.Block) error {
@@ -75,7 +77,14 @@ func (mbs *mockBlockStore) GetBlockchainInfo() (*cb.BlockchainInfo, error) {
 }
 
 func (mbs *mockBlockStore) RetrieveBlocks(startNum uint64) (cl.ResultsIterator, error) {
+	if mbs.retrieveBlocksStub != nil {
+		return mbs.retrieveBlocksStub(startNum)
+	}
 	return mbs.resultsIterator, mbs.defaultError
+}
+
+func (mbs *mockBlockStore) FirstAvailableBlockNumber() uint64 {
+	return mbs.firstAvailableBlockNumber
 }
 
 func (mbs *mockBlockStore) RetrieveBlockByNumber(blockNum uint64) (*cb.Block, error) {
@@ -349,4 +358,83 @@ func TestPruneBeforeError(t *testing.T) {
 
 	require.ErrorContains(t, fl.PruneBefore(7), "no pruning today")
 	require.Equal(t, uint64(7), store.prunedBefore)
+}
+
+// Scenario:
+//  1. Append a block to a ledger holding a genesis block, and prune below block 1.
+//  2. Expect an Oldest iterator to start at block 1 and return it.
+//  3. Expect a Specified iterator for block 0 to report BAD_REQUEST.
+//  4. Expect a Specified iterator for block 1 to return it.
+func TestIteratorOnAPrunedLedger(t *testing.T) {
+	tev, fl := initialize(t)
+	defer tev.tearDown()
+
+	require.NoError(t, fl.Append(blockledger.CreateNextBlock(fl, []*cb.Envelope{getSampleEnvelopeWithSignatureHeader()})))
+	require.NoError(t, fl.PruneBefore(1))
+
+	oldest, num := fl.Iterator(&ab.SeekPosition{Type: &ab.SeekPosition_Oldest{}})
+	defer oldest.Close()
+	require.Equal(t, uint64(1), num)
+	block, status := oldest.Next()
+	require.Equal(t, cb.Status_SUCCESS, status)
+	require.Equal(t, uint64(1), block.Header.Number)
+
+	pruned, num := fl.Iterator(&ab.SeekPosition{Type: &ab.SeekPosition_Specified{Specified: &ab.SeekSpecified{Number: 0}}})
+	defer pruned.Close()
+	require.Zero(t, num)
+	_, status = pruned.Next()
+	require.Equal(t, cb.Status_BAD_REQUEST, status)
+
+	available, num := fl.Iterator(&ab.SeekPosition{Type: &ab.SeekPosition_Specified{Specified: &ab.SeekSpecified{Number: 1}}})
+	defer available.Close()
+	require.Equal(t, uint64(1), num)
+	block, status = available.Next()
+	require.Equal(t, cb.Status_SUCCESS, status)
+	require.Equal(t, uint64(1), block.Header.Number)
+}
+
+// Scenario:
+//  1. Build a ledger whose first available block is 0, and whose store moves it to 5 when asked for block 0,
+//     as a prune that lands between the two calls does.
+//  2. Ask for an Oldest iterator.
+//  3. Expect it to start at block 5 instead of being refused.
+func TestIteratorOldestFollowsAPruneThatMovesTheBound(t *testing.T) {
+	resultsIterator := &mockBlockStoreIterator{}
+	resultsIterator.On("Close").Return()
+	store := &mockBlockStore{blockchainInfo: &cb.BlockchainInfo{Height: 10}}
+	store.retrieveBlocksStub = func(startNum uint64) (cl.ResultsIterator, error) {
+		if startNum < 5 {
+			store.firstAvailableBlockNumber = 5
+			return nil, fmt.Errorf("cannot serve block [%d]: %w", startNum, blkstorage.ErrPruned)
+		}
+		return resultsIterator, nil
+	}
+	fl := &FileLedger{blockStore: store, signal: make(chan struct{})}
+
+	it, num := fl.Iterator(&ab.SeekPosition{Type: &ab.SeekPosition_Oldest{}})
+	defer it.Close()
+
+	require.Equal(t, uint64(5), num)
+	require.IsType(t, &fileLedgerIterator{}, it)
+}
+
+// Scenario:
+//  1. Build a ledger whose iterator fails with ErrPruned, as it does when a prune overtakes it.
+//  2. Read from that iterator.
+//  3. Expect BAD_REQUEST, not SERVICE_UNAVAILABLE.
+func TestIteratorNextOnAPrunedBlockIsTerminal(t *testing.T) {
+	resultsIterator := &mockBlockStoreIterator{}
+	resultsIterator.On("Next").Return(nil, fmt.Errorf("cannot serve block [7]: %w", blkstorage.ErrPruned))
+	resultsIterator.On("Close").Return()
+	fl := &FileLedger{
+		blockStore: &mockBlockStore{blockchainInfo: &cb.BlockchainInfo{Height: 8}, resultsIterator: resultsIterator},
+		signal:     make(chan struct{}),
+	}
+
+	it, _ := fl.Iterator(&ab.SeekPosition{Type: &ab.SeekPosition_Oldest{}})
+	defer it.Close()
+
+	block, status := it.Next()
+	require.Nil(t, block)
+	require.Equal(t, cb.Status_BAD_REQUEST, status)
 }
