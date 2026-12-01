@@ -291,6 +291,12 @@ func (h *Handler) deliverBlocks(ctx context.Context, srv *Server, envelope *cb.E
 	case *ab.SeekPosition_Specified:
 		stopNum = stop.Specified.Number
 		if stopNum < number {
+			// Oldest starts at the first block the ledger still holds, so a stop below it asks only for blocks
+			// that were pruned. Any other start beyond its stop is the request's own fault.
+			if _, oldest := seekInfo.Start.Type.(*ab.SeekPosition_Oldest); oldest {
+				logger.Warningf("[channel: %s] Received seekInfo message from %s whose stop %d is below the oldest block %d: the requested blocks were pruned", chdr.ChannelId, addr, stopNum, number)
+				return blockledger.StatusGone, nil
+			}
 			logger.Warningf("[channel: %s] Received invalid seekInfo message from %s: start number %d greater than stop number %d", chdr.ChannelId, addr, number, stopNum)
 			return cb.Status_BAD_REQUEST, nil
 		}

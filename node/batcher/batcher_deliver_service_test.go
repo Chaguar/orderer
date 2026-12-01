@@ -14,6 +14,7 @@ import (
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/common/protoutil/identity"
 	"github.com/Chaguar/orderer/common/deliver"
+	"github.com/Chaguar/orderer/common/ledger/blockledger"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/batcher"
 	"github.com/Chaguar/orderer/node/delivery"
@@ -216,19 +217,86 @@ func TestBatcherDeliverServiceRefusesAnExpiredIdentitySentByCertificateID(t *tes
 	})
 }
 
+// Scenario:
+//  1. Let the policy of the configuration admit the assembler of one party.
+//  2. Serve the batcher deliver service of shard 1 over a batch ledger holding two batches, with batch 0
+//     pruned.
+//  3. Pull batch 0 with a request the assembler signed, and expect it to be refused as gone, with no
+//     batch delivered.
+//  4. Pull from the oldest batch to batch 0, and expect it to be refused as gone: the oldest batch is 1,
+//     so every batch it asks for was pruned.
+//  5. Pull from batch 1 to batch 0, and expect it to be refused as a bad request: that stop is below its
+//     own start.
+//  6. Pull batch 1 with a request the assembler signed, and expect it to be delivered.
+func TestBatcherDeliverServiceAnswersGoneForAPrunedBatch(t *testing.T) {
+	shardID := types.ShardID(1)
+	partyID := types.PartyID(1)
+	channelID := "arma"
+
+	assemblerSigner, assemblerCert := signutil.NewSelfSignedSigner(t, "org")
+
+	bundle := &mocks.FakeConfigResources{}
+	configutil.AdmitSigners(bundle, assemblerCert)
+
+	accessControl, err := deliver.NewAccessControl(bundle, policies.ChannelOrdererReaders)
+	require.NoError(t, err)
+
+	ca, err := tlsgen.NewCA()
+	require.NoError(t, err)
+
+	ledgerArray := newBatchLedgerArray(t, shardID, partyID, channelID, 2)
+	require.NoError(t, ledgerArray.PruneBefore(partyID, 1))
+
+	endpoint := serveBatcherDeliverServiceOver(t, ledgerArray, partyID, accessControl, ca)
+	channelName := node_ledger.ShardPartyChannelIDToChannelName(shardID, partyID, channelID)
+
+	response, err := pullBatchAt(t, endpoint, channelName, assemblerSigner, tlsutil.NewClient(t, ca), 0)
+	require.NoError(t, err)
+	require.Equal(t, blockledger.StatusGone, response.GetStatus())
+	require.Nil(t, response.GetBlock())
+
+	response, err = pullBatches(t, endpoint, channelName, assemblerSigner, tlsutil.NewClient(t, ca), seekInfo(oldest(), specified(0)))
+	require.NoError(t, err)
+	require.Equal(t, blockledger.StatusGone, response.GetStatus())
+	require.Nil(t, response.GetBlock())
+
+	response, err = pullBatches(t, endpoint, channelName, assemblerSigner, tlsutil.NewClient(t, ca), seekInfo(specified(1), specified(0)))
+	require.NoError(t, err)
+	require.Equal(t, common.Status_BAD_REQUEST, response.GetStatus())
+	require.Nil(t, response.GetBlock())
+
+	response, err = pullBatchAt(t, endpoint, channelName, assemblerSigner, tlsutil.NewClient(t, ca), 1)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), response.GetBlock().GetHeader().GetNumber())
+}
+
 // serveBatcherDeliverService serves a batcher deliver service over a ledger holding a single batch,
 // and returns the endpoint it listens on.
 func serveBatcherDeliverService(t *testing.T, shardID types.ShardID, partyID types.PartyID, channelID string, accessControl *deliver.AccessControl, ca tlsgen.CA) string {
-	logger := testutil.CreateLogger(t, int(partyID))
+	ledgerArray := newBatchLedgerArray(t, shardID, partyID, channelID, 1)
+	return serveBatcherDeliverServiceOver(t, ledgerArray, partyID, accessControl, ca)
+}
 
+// newBatchLedgerArray creates a batch ledger array whose only part, that of partyID, holds batches 0 to
+// batches-1.
+func newBatchLedgerArray(t *testing.T, shardID types.ShardID, partyID types.PartyID, channelID string, batches int) *node_ledger.BatchLedgerArray {
 	ledgerMetrics := &node_ledger.BatchLedgerMetrics{}
 	ledgerMetrics.NewBatchLedgerMetrics(&disabled.Provider{}, "1", "1")
-	ledgerArray, err := node_ledger.NewBatchLedgerArray(shardID, partyID, []types.PartyID{partyID}, channelID, t.TempDir(), logger, ledgerMetrics)
+	ledgerArray, err := node_ledger.NewBatchLedgerArray(shardID, partyID, []types.PartyID{partyID}, channelID, t.TempDir(), testutil.CreateLogger(t, int(partyID)), ledgerMetrics)
 	require.NoError(t, err)
 	t.Cleanup(ledgerArray.Close)
 
 	requests := types.BatchedRequests{[]byte("tx")}
-	ledgerArray.Append(partyID, types.BatchSequence(0), types.ConfigSequence(0), requests, requests.Digest(), nil)
+	for seq := range batches {
+		ledgerArray.Append(partyID, types.BatchSequence(seq), types.ConfigSequence(0), requests, requests.Digest(), nil)
+	}
+	return ledgerArray
+}
+
+// serveBatcherDeliverServiceOver serves a batcher deliver service over ledgerArray, and returns the endpoint
+// it listens on.
+func serveBatcherDeliverServiceOver(t *testing.T, ledgerArray *node_ledger.BatchLedgerArray, partyID types.PartyID, accessControl *deliver.AccessControl, ca tlsgen.CA) string {
+	logger := testutil.CreateLogger(t, int(partyID))
 
 	serverKeyPair, err := ca.NewServerCertKeyPair(localhost)
 	require.NoError(t, err)
@@ -254,6 +322,16 @@ func serveBatcherDeliverService(t *testing.T, shardID types.ShardID, partyID typ
 
 // pullBatch pulls batches over the mutual TLS connection of client, and returns the first response.
 func pullBatch(t *testing.T, endpoint string, channelName string, signer identity.SignerSerializer, client *tlsutil.Client) (*orderer.DeliverResponse, error) {
+	return pullBatchAt(t, endpoint, channelName, signer, client, 0)
+}
+
+// pullBatchAt pulls the batch at seq over the mutual TLS connection of client, and returns the first response.
+func pullBatchAt(t *testing.T, endpoint string, channelName string, signer identity.SignerSerializer, client *tlsutil.Client, seq uint64) (*orderer.DeliverResponse, error) {
+	return pullBatches(t, endpoint, channelName, signer, client, delivery.SingleSpecifiedSeekInfo(seq))
+}
+
+// pullBatches sends request over the mutual TLS connection of client, and returns the first response.
+func pullBatches(t *testing.T, endpoint string, channelName string, signer identity.SignerSerializer, client *tlsutil.Client, request *orderer.SeekInfo) (*orderer.DeliverResponse, error) {
 	connection, err := client.Dial(endpoint)
 	require.NoError(t, err)
 	t.Cleanup(func() { connection.Close() })
@@ -264,19 +342,32 @@ func pullBatch(t *testing.T, endpoint string, channelName string, signer identit
 	stream, err := orderer.NewAtomicBroadcastClient(connection).Deliver(ctx)
 	require.NoError(t, err)
 
-	request, err := protoutil.CreateSignedEnvelopeWithTLSBinding(
+	envelope, err := protoutil.CreateSignedEnvelopeWithTLSBinding(
 		common.HeaderType_DELIVER_SEEK_INFO,
 		channelName,
 		signer,
-		delivery.SingleSpecifiedSeekInfo(0),
+		request,
 		int32(0),
 		uint64(0),
 		client.TLSCertHash,
 	)
 	require.NoError(t, err)
-	require.NoError(t, stream.Send(request))
+	require.NoError(t, stream.Send(envelope))
 
 	return stream.Recv()
+}
+
+// seekInfo is a request for the batches from start to stop, that waits for batches not written yet.
+func seekInfo(start, stop *orderer.SeekPosition) *orderer.SeekInfo {
+	return &orderer.SeekInfo{Start: start, Stop: stop, Behavior: orderer.SeekInfo_BLOCK_UNTIL_READY}
+}
+
+func oldest() *orderer.SeekPosition {
+	return &orderer.SeekPosition{Type: &orderer.SeekPosition_Oldest{Oldest: &orderer.SeekOldest{}}}
+}
+
+func specified(seq uint64) *orderer.SeekPosition {
+	return &orderer.SeekPosition{Type: &orderer.SeekPosition_Specified{Specified: &orderer.SeekSpecified{Number: seq}}}
 }
 
 // mismatchedSigner presents the certificate of one node and signs with the key of another.

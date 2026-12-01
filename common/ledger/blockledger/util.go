@@ -40,6 +40,28 @@ func (nfei *NotFoundErrorIterator) ReadyChan() <-chan struct{} {
 // Close does nothing
 func (nfei *NotFoundErrorIterator) Close() {}
 
+// StatusGone answers a request for blocks a ledger no longer holds, because they were pruned. It is HTTP's 410
+// Gone. Fabric's cb.Status has no such value, but its enum is open, so 410 goes over the wire as is, and a client
+// that doesn't know it sees an unknown non-success status. Unlike cb.Status_NOT_FOUND, whose block may yet be
+// written, these blocks never arrive, so retrying the same position cannot succeed.
+const StatusGone cb.Status = 410
+
+// GoneErrorIterator always returns StatusGone, for a request that starts below the first block a ledger can serve.
+type GoneErrorIterator struct{}
+
+// Next returns nil, StatusGone
+func (*GoneErrorIterator) Next() (*cb.Block, cb.Status) {
+	return nil, StatusGone
+}
+
+// ReadyChan returns a closed channel
+func (*GoneErrorIterator) ReadyChan() <-chan struct{} {
+	return closedChan
+}
+
+// Close does nothing
+func (*GoneErrorIterator) Close() {}
+
 // CreateNextBlock provides a utility way to construct the next block from
 // contents and metadata for a given ledger
 // XXX This will need to be modified to accept marshaled envelopes
