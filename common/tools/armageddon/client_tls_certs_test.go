@@ -9,6 +9,7 @@ package armageddon_test
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -94,6 +95,29 @@ func TestGenerateSeparateClientTLSCerts(t *testing.T) {
 				require.Equal(t, clientCertPEM, consenter.GetClientTlsCert())
 			}
 		})
+	}
+}
+
+// TestGenerateSeparateClientTLSCertsWithPatternCharactersInOutputDir checks that --separateClientTLSCerts gives every
+// node its client TLS certificate also when the name of the output directory holds characters of a file name pattern.
+func TestGenerateSeparateClientTLSCertsWithPatternCharactersInOutputDir(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	netInfo := testutil.CreateNetwork(t, configPath, 4, 2, "TLS", "TLS")
+	defer netInfo.CleanUp()
+	dir := filepath.Join(t.TempDir(), "out[1]")
+	armageddon.NewCLI().Run([]string{
+		"generate", "--config", configPath, "--output", dir, "--sampleConfigPath", fabric.GetDevConfigDir(),
+		"--separateClientTLSCerts",
+	})
+
+	for partyID := 1; partyID <= 4; partyID++ {
+		for _, node := range []string{"router", "batcher1", "batcher2", "consenter", "assembler"} {
+			localConfigPath := filepath.Join(dir, "config", fmt.Sprintf("party%d", partyID), "local_config_"+node+".yaml")
+			general := readLocalConfig(t, localConfigPath).GeneralConfig
+			require.Equal(t, filepath.Join(filepath.Dir(general.TLSConfig.Certificate), "client.crt"),
+				general.Cluster.ClientCertificate, "party %d %s", partyID, node)
+			requireKeyPair(t, general.Cluster.ClientCertificate, general.Cluster.ClientPrivateKey)
+		}
 	}
 }
 

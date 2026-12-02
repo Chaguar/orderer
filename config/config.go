@@ -824,7 +824,8 @@ func (config *Configuration) CheckIfRouterNodeExistsInSharedConfig(localSignCert
 				}
 				return fmt.Errorf("certificate mismatch: the router of party %d is attempting to load with TLS certificate: %v that differs from the shared configuration TLS certificate: %v", localPartyID, localTLSCertString, sharedTLSCertString)
 			}
-			return nil
+			return config.checkLocalClientTLSCert(fmt.Sprintf("the router of party %d", localPartyID),
+				sharedPartyConfig.RouterConfig.GetNodeConfig())
 		}
 	}
 
@@ -873,6 +874,11 @@ func (config *Configuration) CheckIfBatcherNodeExistsInSharedConfig(localSignCer
 			return fmt.Errorf("error converting shared TLS cert of batcher in shard%d of party%d to string: %w", localShardID, localPartyID, err)
 		}
 		return fmt.Errorf("certificate mismatch: the batcher of party %d shard %d is attempting to load with TLS certificate: %v that differs from the shared configuration TLS certificate: %v", localPartyID, localShardID, localTLSCertString, sharedTLSCertString)
+	}
+
+	if err := config.checkLocalClientTLSCert(fmt.Sprintf("the batcher of party %d shard %d", localPartyID, localShardID),
+		sharedBatcherConfig.GetNodeConfig()); err != nil {
+		return err
 	}
 
 	equal, err = utils.AreCertificatesEqual(localSignCert, sharedBatcherConfig.GetNodeConfig().GetSignCert())
@@ -939,7 +945,8 @@ func (config *Configuration) CheckIfConsenterNodeExistsInSharedConfig(localSignC
 			return fmt.Errorf("certificate mismatch: the consenter of party %d is attempting to load with TLS certificate: %v that differs from the shared configuration TLS certificate: %v", localPartyID, localTLSCertString, sharedTLSCertString)
 		}
 
-		return nil
+		return config.checkLocalClientTLSCert(fmt.Sprintf("the consenter of party %d", localPartyID),
+			sharedPartyConfig.ConsenterConfig.GetNodeConfig())
 	}
 	return fmt.Errorf("partyID %d is not present in the shared configuration's party list", localPartyID)
 }
@@ -984,10 +991,42 @@ func (config *Configuration) CheckIfAssemblerNodeExistsInSharedConfig(localSignC
 				}
 				return fmt.Errorf("certificate mismatch: the assembler of party %d is attempting to load with TLS certificate: %v that differs from the shared configuration TLS certificate: %v", localPartyID, localTLSCertString, sharedTLSCertString)
 			}
-			return nil
+			return config.checkLocalClientTLSCert(fmt.Sprintf("the assembler of party %d", localPartyID),
+				sharedPartyConfig.AssemblerConfig.GetNodeConfig())
 		}
 	}
 	return fmt.Errorf("partyID %d is not present in the shared configuration's party list", localPartyID)
+}
+
+// checkLocalClientTLSCert checks that the client TLS certificate of the local config, which the node presents when it
+// connects to other nodes, is its client TLS certificate in the shared config, nodeConfig, against which the other
+// nodes check it. node names the node in the errors, for example "the router of party 1".
+func (config *Configuration) checkLocalClientTLSCert(node string, nodeConfig *ordererpb.NodeConfig) error {
+	if config.LocalConfig.ClusterConfig == nil {
+		return fmt.Errorf("the local configuration of %s has no client TLS certificate", node)
+	}
+	localClientTLSCert := config.LocalConfig.ClusterConfig.ClientCertificate
+	sharedClientTLSCert := nodeConfig.GetClientTlsCert()
+
+	equal, err := utils.AreCertificatesEqual(localClientTLSCert, sharedClientTLSCert)
+	if err != nil {
+		return fmt.Errorf("error comparing the client TLS cert of %s to the shared configuration: %w", node, err)
+	}
+	if equal {
+		return nil
+	}
+
+	localClientTLSCertString, err := utils.CertificateBytesToString(localClientTLSCert)
+	if err != nil {
+		return fmt.Errorf("error converting the local client TLS cert of %s to string: %w", node, err)
+	}
+	sharedClientTLSCertString, err := utils.CertificateBytesToString(sharedClientTLSCert)
+	if err != nil {
+		return fmt.Errorf("error converting the shared client TLS cert of %s to string: %w", node, err)
+	}
+	return fmt.Errorf("client certificate mismatch: %s is attempting to load with client TLS certificate: %v "+
+		"that differs from the shared configuration client TLS certificate: %v",
+		node, localClientTLSCertString, sharedClientTLSCertString)
 }
 
 // NewUpdatedConfigurationFromBlock builds a new configuration based on current configuration and block

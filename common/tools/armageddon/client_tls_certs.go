@@ -9,7 +9,9 @@ package armageddon
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Chaguar/common/tools/configtxgen"
 	"github.com/Chaguar/orderer/common/utils"
@@ -31,7 +33,7 @@ func generateSeparateClientTLSCerts(outputDir string, profile *configtxgen.Profi
 		return errors.New("the profile has no orderer section")
 	}
 
-	localConfigPaths, err := filepath.Glob(filepath.Join(outputDir, "config", "party*", "local_config_*.yaml"))
+	localConfigPaths, err := localConfigFiles(filepath.Join(outputDir, "config"))
 	if err != nil {
 		return fmt.Errorf("failed listing the local config files: %w", err)
 	}
@@ -54,6 +56,35 @@ func generateSeparateClientTLSCerts(outputDir string, profile *configtxgen.Profi
 		consenter.ClientTLSCert, _ = clientTLSCertPaths(consenter.ServerTLSCert)
 	}
 	return nil
+}
+
+// localConfigFiles returns the paths of the local config files in configDir, configDir/party*/local_config_*.yaml.
+// It matches the patterns against the names in configDir only, so configDir may hold characters of a pattern.
+func localConfigFiles(configDir string) ([]string, error) {
+	partyDirs, err := os.ReadDir(configDir)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, partyDir := range partyDirs {
+		if !partyDir.IsDir() || !strings.HasPrefix(partyDir.Name(), "party") {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(configDir, partyDir.Name()))
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			matched, err := filepath.Match("local_config_*.yaml", file.Name())
+			if err != nil {
+				return nil, err
+			}
+			if matched && !file.IsDir() {
+				paths = append(paths, filepath.Join(configDir, partyDir.Name(), file.Name()))
+			}
+		}
+	}
+	return paths, nil
 }
 
 // separateNodeClientTLSCert re-issues the server certificate of the node whose local config is in localConfigPath,
