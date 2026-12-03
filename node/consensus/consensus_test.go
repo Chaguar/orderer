@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"encoding/asn1"
 	"errors"
+	"io"
 	"math"
 	"math/big"
 	"os"
@@ -45,10 +46,13 @@ import (
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/SmartBFT/pkg/wal"
 	"github.com/hyperledger/SmartBFT/smartbftprotos"
+	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/hyperledger/fabric-protos-go-apiv2/orderer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -1202,11 +1206,19 @@ func TestVerifyProposalRejectsMalformedRequest(t *testing.T) {
 	garbage := []byte{0xff, 0xff, 0xff}
 
 	for _, tc := range []struct {
-		name    string
-		reqs    [][]byte
-		wantErr string
+		name      string
+		reqs      [][]byte
+		timestamp time.Time
+		wantErr   string
 	}{
 		{name: "garbage bytes", reqs: [][]byte{garbage}, wantErr: "invalid request"},
+		// The time is checked against the clock before the requests are verified.
+		{
+			name:      "garbage bytes with a time too far ahead",
+			reqs:      [][]byte{garbage},
+			timestamp: time.Now().Add(2*node_consensus.MaxClockSkew + time.Minute).UTC(),
+			wantErr:   "ahead of this node's clock",
+		},
 		{name: "report with zero party", reqs: [][]byte{reportWithParty(0)}, wantErr: "invalid request"},
 		{name: "report with party above uint16", reqs: [][]byte{reportWithParty(math.MaxUint16 + 1)}, wantErr: "invalid request"},
 		{name: "valid BAF followed by garbage bytes", reqs: [][]byte{validReq, garbage}, wantErr: "invalid request"},
@@ -1223,9 +1235,16 @@ func TestVerifyProposalRejectsMalformedRequest(t *testing.T) {
 				Config:      &nodeconfig.ConsenterNodeConfig{Consenters: testConsenters(4), Bundle: bundle},
 			}
 
+			proposedState := *initialState
+			proposedState.Timestamp = tc.timestamp
+			if proposedState.Timestamp.IsZero() {
+				proposedState.Timestamp = time.Now().UTC()
+			}
+			proposedHeader := header
+			proposedHeader.State = &proposedState
 			brs := arma_types.BatchedRequests(tc.reqs)
 			proposal := smartbft_types.Proposal{
-				Header:   header.Serialize(),
+				Header:   proposedHeader.Serialize(),
 				Payload:  brs.Serialize(),
 				Metadata: mBytes,
 			}
@@ -1281,7 +1300,7 @@ func TestVerifyProposalReleasesLockWhenApplyingConfigFails(t *testing.T) {
 	require.NoError(t, err)
 
 	proposedState := *initialState
-	proposedState.Timestamp = time.Unix(1, 0).UTC()
+	proposedState.Timestamp = time.Now().UTC()
 	header := state.Header{Num: 0, State: &proposedState}
 	proposal := smartbft_types.Proposal{
 		Header:   header.Serialize(),
@@ -1307,9 +1326,20 @@ func TestVerifyProposalReleasesLockWhenApplyingConfigFails(t *testing.T) {
 }
 
 // TestAssembleProposalBumpsTimestampPastAFutureOne verifies that a leader whose clock is not ahead of the
-// previous decision's time proposes one nanosecond after it, so decision times still increase.
+// previous decision's time proposes one nanosecond after it, so decision times still increase, and warns when
+// that time is more than MaxClockSkew ahead of its own clock.
 func TestAssembleProposalBumpsTimestampPastAFutureOne(t *testing.T) {
-	logger := testutil.CreateLogger(t, 1)
+	var lock sync.Mutex
+	var warnings []string
+	recordWarnings := zap.Hooks(func(entry zapcore.Entry) error {
+		lock.Lock()
+		defer lock.Unlock()
+		warnings = append(warnings, entry.Message)
+		return nil
+	})
+	encoder := zapcore.NewConsoleEncoder(zap.NewDevelopmentEncoderConfig())
+	core := zapcore.NewCore(encoder, zapcore.AddSync(io.Discard), zapcore.WarnLevel)
+	logger := flogging.NewFabricLogger(zap.New(core, recordWarnings))
 
 	db, err := badb.NewBatchAttestationDB(t.TempDir(), logger)
 	require.NoError(t, err)
@@ -1340,6 +1370,11 @@ func TestAssembleProposalBumpsTimestampPastAFutureOne(t *testing.T) {
 	header := &state.Header{}
 	require.NoError(t, header.Deserialize(proposal.Header))
 	require.Equal(t, prev.Add(time.Nanosecond), header.State.Timestamp)
+
+	lock.Lock()
+	defer lock.Unlock()
+	require.Len(t, warnings, 1)
+	require.Contains(t, warnings[0], "ahead of this node's clock")
 }
 
 // configReqEnvelopeWithID builds a config request envelope whose config envelope carries the given
@@ -1539,7 +1574,7 @@ func TestVerifyProposal(t *testing.T) {
 
 	newState := initialState
 	newState.AppContext = protoutil.MarshalOrPanic(latestBlockHeader)
-	newState.Timestamp = time.Unix(1, 0).UTC()
+	newState.Timestamp = time.Now().UTC()
 
 	header.State = &newState
 
@@ -1691,16 +1726,34 @@ func TestVerifyProposal(t *testing.T) {
 	require.ErrorContains(t, err, "proposed prev hash  isn't equal to the hash of the last decision 010203")
 	c.PrevHash = nil
 
-	// 1i. validators require the proposed time to be after the previous decision's, so an unset, equal, or
-	// earlier time is rejected.
-	t.Log("proposal with a time not after the previous decision's")
+	// 1i. validators require the proposed time to be after the previous decision's and within twice
+	// MaxClockSkew of their own clock, so an unset, equal, earlier, too far ahead, or too far behind time is
+	// rejected.
+	t.Log("proposal with a time not after the previous decision's, or too far from this node's clock")
+	recent := time.Now().UTC().Round(0)
 	for _, tst := range []struct {
 		name           string
 		prev, proposed time.Time
+		err            string
 	}{
-		{name: "unset", prev: time.Time{}, proposed: time.Time{}},
-		{name: "equal", prev: time.Unix(1, 0).UTC(), proposed: time.Unix(1, 0).UTC()},
-		{name: "earlier", prev: time.Unix(1, 0).UTC(), proposed: time.Unix(0, 1).UTC()},
+		{name: "unset", prev: time.Time{}, proposed: time.Time{}, err: "behind this node's clock"},
+		{name: "equal", prev: recent, proposed: recent, err: "is not after the previous decision's"},
+		{name: "earlier", prev: recent, proposed: recent.Add(-time.Second), err: "is not after the previous decision's"},
+		{
+			name:     "too far ahead",
+			proposed: time.Now().Add(2*node_consensus.MaxClockSkew + time.Minute).UTC(),
+			err:      "ahead of this node's clock",
+		},
+		{
+			name:     "too far behind",
+			proposed: time.Now().Add(-2*node_consensus.MaxClockSkew - time.Minute).UTC(),
+			err:      "behind this node's clock",
+		},
+		{
+			name:     "maximum timestamp",
+			proposed: time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC),
+			err:      "ahead of this node's clock",
+		},
 	} {
 		t.Run(tst.name, func(t *testing.T) {
 			c.State.Timestamp = tst.prev
@@ -1712,8 +1765,20 @@ func TestVerifyProposal(t *testing.T) {
 			stale.State = &staleState
 			proposal := smartbft_types.Proposal{Header: stale.Serialize(), Payload: brs.Serialize(), Metadata: mBytes}
 			_, err := c.VerifyProposal(proposal)
-			require.ErrorContains(t, err, "is not after the previous decision's")
+			require.ErrorContains(t, err, tst.err)
 		})
+	}
+
+	// 1j. a time ahead of or behind the validator's clock, but within twice MaxClockSkew, is accepted.
+	t.Log("proposal with a time within twice the skew of this node's clock")
+	for _, offset := range []time.Duration{node_consensus.MaxClockSkew, -node_consensus.MaxClockSkew} {
+		withinState := newState
+		withinState.Timestamp = time.Now().Add(offset).UTC()
+		within := header
+		within.State = &withinState
+		withinProposal := smartbft_types.Proposal{Header: within.Serialize(), Payload: brs.Serialize(), Metadata: mBytes}
+		_, err = c.VerifyProposal(withinProposal)
+		require.NoError(t, err, "offset %s", offset)
 	}
 
 	// 2. nil header
