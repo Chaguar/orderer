@@ -281,7 +281,8 @@ A rule marked **no** is not enforced: the TX is accepted, so you must keep the c
 | A consenter's `sign_cert`                      | `consenter_mapping` (`identity`) **and** the `Orderer.policies.BlockValidation` policy                                           | yes       |
 | The set of parties (add / remove)              | `consenter_mapping`, the orderer org under `Orderer.groups`, **and** the `BlockValidation` policy (BFT quorum over the consenters) | yes       |
 | A party's `TLSCACerts`                         | The org MSP `tls_root_certs` under `Orderer.groups.<org>`                                                                        | yes       |
-| A party's `CACerts`                            | The org MSP `root_certs` under `Orderer.groups.<org>`                                                                            | **no**    |
+| A party's `CACerts`                            | Each party signing CA must appear in the org MSP `root_certs` or `intermediate_certs`. The MSP may contain additional CAs. The party uses `CACerts` as roots when validating node signing certificates. | yes |
+| MSP `fabric_node_ous` / node `sign_cert`s      | Every node's `sign_cert` must be valid under the org MSP, even when Node OUs are disabled. When Node OUs are enabled, any CA configured for the orderer OU must appear in the party's `CACerts`. | yes |
 | A router `host`/`port` or assembler `host`/`port` | The org `Endpoints` (`broadcast` = router, `deliver` = assembler) under `Orderer.groups.<org>`, unless clients reach the node at a different (external) address; see below | **no** (a mismatch is only logged as a warning) |
 | `BatchingConfig.BatchSize.AbsoluteMaxBytes`    | `Orderer.values.BatchSize.value.absolute_max_bytes` must be equal. If you lower it, `Orderer.values.BatchSize.value.preferred_max_bytes` must stay `<=` it | yes |
 | `BatchingConfig.RequestMaxBytes`               | `ConsensusConfig.SmartBFTConfig.RequestMaxBytes` must stay `>=` it                                                               | yes       |
@@ -585,6 +586,8 @@ Transactions are processed.
 Replacing a party's signing CA and/or TLS CA takes **three config TXs**. Every step keeps the
 network running, because each step only removes trust in a CA once nothing depends on it.
 
+This example assumes all four Node OU roles use the same signing CA.
+
 **Prepare:** create the new CAs (signing CA and TLS CA) for party 1. From them, issue a new set of
 node certificates (TLS and signing for every node of the party), and new admin and client certificates.
 
@@ -779,8 +782,13 @@ The router returns these errors to the submitter. The network is unchanged; fix 
 | `attempted to set the ... to a non-positive value`                                                | Batching timeouts must be positive durations                                                      |
 | `smartbft config validation failed`                                                               | An invalid SmartBFT value (for example `LeaderHeartbeatCount = 0`)                                |
 | `missing broadcast endpoint` / `missing deliver endpoint`                                         | Every orderer org's `Endpoints` must list a `broadcast` (router) and a `deliver` (assembler) address |
-| `x509: certificate signed by unknown authority`, `certificate validation failed for ... party ID N` | A certificate does not chain to the party's CAs, or a CA was removed while still in use ([5.5](#55-rotate-a-partys-ca-certificates)) |
-| `Failed adding OU`                                                                                | The org's `fabric_node_ous` point at a CA that is no longer in `root_certs` ([5.5](#55-rotate-a-partys-ca-certificates), Step 2) |
+| `x509: certificate signed by unknown authority`                                                   | Check that the signing certificate chains to the party's `CACerts`, or the TLS certificate to the party's `TLSCACerts`. For CA rotation, see [5.5](#55-rotate-a-partys-ca-certificates). |
+| `signing CA certificate ... is not among the orderer organization MSP root or intermediate certificates` | Every party `CACerts` entry must also appear in the org MSP `root_certs` or `intermediate_certs` (the MSP may keep extra CAs) |
+| `the certificate of node OU "orderer" is not one of the party's signing CA certificates`           | When Node OUs are enabled, a configured orderer OU CA must be in the party's `CACerts`            |
+| `failed to deserialize signing certificate of` / `failed to validate signing certificate of`      | Check that the org MSP can read the node's `sign_cert` and validate the node's identity. This check also runs with Node OUs disabled. |
+| `certifiersIdentifier does not match`                                                             | The certificate's signing chain does not match the CA configured for its OU                       |
+| `does not have an OU that resolves to client, peer, orderer, or admin role`                       | The node's `sign_cert` has no valid MSP node OU role                                              |
+| `Failed adding OU`                                                                                | Check that the CA configured for the OU appears in the org MSP `root_certs` or `intermediate_certs`. See [5.5](#55-rotate-a-partys-ca-certificates), Step 2. |
 | `channel ID cannot change in the proposed config`                                                 | Do not change the channel ID                                                                       |
 
 ## 7. Further Reading
