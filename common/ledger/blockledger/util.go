@@ -40,6 +40,24 @@ func (nfei *NotFoundErrorIterator) ReadyChan() <-chan struct{} {
 // Close does nothing
 func (nfei *NotFoundErrorIterator) Close() {}
 
+// UnavailableErrorIterator always returns cb.Status_BAD_REQUEST, for a request that starts below the first block
+// a ledger can serve. Unlike NotFoundErrorIterator, whose block may yet be written, these blocks never arrive, so
+// retrying the same position cannot succeed.
+type UnavailableErrorIterator struct{}
+
+// Next returns nil, cb.Status_BAD_REQUEST
+func (*UnavailableErrorIterator) Next() (*cb.Block, cb.Status) {
+	return nil, cb.Status_BAD_REQUEST
+}
+
+// ReadyChan returns a closed channel
+func (*UnavailableErrorIterator) ReadyChan() <-chan struct{} {
+	return closedChan
+}
+
+// Close does nothing
+func (*UnavailableErrorIterator) Close() {}
+
 // CreateNextBlock provides a utility way to construct the next block from
 // contents and metadata for a given ledger
 // XXX This will need to be modified to accept marshaled envelopes
