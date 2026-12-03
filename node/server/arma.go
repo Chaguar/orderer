@@ -67,6 +67,10 @@ func launchAssembler(stop chan struct{}) func(configFile *os.File) {
 			panic(fmt.Sprintf("error launching assembler, err: %s", err))
 		}
 
+		if err := activateLogSpec(configuration.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
+			panic(fmt.Sprintf("error launching assembler, err: %s", err))
+		}
+
 		conf := configuration.ExtractAssemblerConfig(lastConfigBlock)
 
 		localmsp := msp.BuildLocalMSP(configuration.LocalConfig.NodeLocalConfig.GeneralConfig.LocalMSPDir, configuration.LocalConfig.NodeLocalConfig.GeneralConfig.LocalMSPID, configuration.LocalConfig.NodeLocalConfig.GeneralConfig.BCCSP)
@@ -104,6 +108,10 @@ func launchConsensus(stop chan struct{}) func(configFile *os.File) {
 	return func(configFile *os.File) {
 		config, lastConfigBlock, err := config.ReadConfig(configFile.Name(), flogging.MustGetLogger("ReadConfigConsensus"))
 		if err != nil {
+			panic(fmt.Sprintf("error launching consensus, err: %s", err))
+		}
+
+		if err := activateLogSpec(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
 			panic(fmt.Sprintf("error launching consensus, err: %s", err))
 		}
 
@@ -148,6 +156,10 @@ func launchBatcher(stop chan struct{}) func(configFile *os.File) {
 			panic(fmt.Sprintf("error launching batcher, err: %s", err))
 		}
 
+		if err := activateLogSpec(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
+			panic(fmt.Sprintf("error launching batcher, err: %s", err))
+		}
+
 		nodeConfig := config.ExtractBatcherConfig(lastConfigBlock)
 
 		localmsp := msp.BuildLocalMSP(config.LocalConfig.NodeLocalConfig.GeneralConfig.LocalMSPDir, config.LocalConfig.NodeLocalConfig.GeneralConfig.LocalMSPID, config.LocalConfig.NodeLocalConfig.GeneralConfig.BCCSP)
@@ -189,6 +201,10 @@ func launchRouter(stop chan struct{}) func(configFile *os.File) {
 			panic(fmt.Sprintf("error launching router, err: %s", err))
 		}
 
+		if err := activateLogSpec(conf.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
+			panic(fmt.Sprintf("error launching router, err: %s", err))
+		}
+
 		routerConf := conf.ExtractRouterConfig(lastConfigBlock)
 
 		localmsp := msp.BuildLocalMSP(conf.LocalConfig.NodeLocalConfig.GeneralConfig.LocalMSPDir, conf.LocalConfig.NodeLocalConfig.GeneralConfig.LocalMSPID, conf.LocalConfig.NodeLocalConfig.GeneralConfig.BCCSP)
@@ -219,6 +235,13 @@ func launchRouter(stop chan struct{}) func(configFile *os.File) {
 
 		routerLogger.Infof("Router listening on %s", r.Address())
 	}
+}
+
+func activateLogSpec(logSpec string) error {
+	if err := flogging.Global.ActivateSpec(logSpec); err != nil {
+		return fmt.Errorf("failed to activate General.LogSpec: %w", err)
+	}
+	return nil
 }
 
 func (cli *CLI) Run(args []string) <-chan struct{} {
