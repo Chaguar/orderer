@@ -587,6 +587,7 @@ func createSourceAssemblerWithStubs(
 		testutil.CreateLogger(t, int(partyID)),
 		signer,
 	)
+	asm.Start()
 	asm.StartAssemblerService()
 	// lastConfigBlock is the armageddon genesis block; return it so callers can initialise the
 	// OBA creator with the correct header hash.
@@ -597,7 +598,7 @@ func createSourceAssemblerWithStubs(
 // from running source assemblers before it can start. syncConfigBlock must be a real config block
 // (Number > 0) whose data contains a valid config envelope so the BFT synchronizer can extract
 // peer addresses and TLS credentials.
-// Callers should call StartAssemblerService() on the returned assembler.
+// It calls Start, so the sync runs before it returns; callers should call StartAssemblerService() on it.
 func createJoiningAssembler(
 	t *testing.T,
 	partyID types.PartyID,
@@ -660,7 +661,7 @@ func createJoiningAssembler(
 	blockVerifier.CloneReturns(blockVerifier)
 	verifierFactory := &commonsyncmocks.VerifierFactory{}
 	verifierFactory.CreateBlockVerifierReturns(blockVerifier, nil)
-	return assembler.NewDefaultAssembler(
+	asm := assembler.NewDefaultAssembler(
 		testutil.CreateLogger(t, int(partyID)),
 		nil,
 		assemblerNodeConfig,
@@ -676,6 +677,8 @@ func createJoiningAssembler(
 		&synchronizer.SynchronizerCreator{},
 		verifierFactory,
 	)
+	asm.Start()
+	return asm
 }
 
 // bundleFromBlock creates a channelconfig.Resources bundle directly from a config block,

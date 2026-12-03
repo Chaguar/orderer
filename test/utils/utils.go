@@ -217,6 +217,7 @@ func CreateAssemblers(t *testing.T, num int, ca tlsgen.CA, shards []node_config.
 		configuration := testutil.ConfigurationWithDefaultCluster()
 		configuration.LocalConfig.ClusterConfig.ReplicationPolicy = config.ReplicationPolicyAssembler
 		assembler := assembler.NewAssembler(assemblerConf, configuration, genesisBlock, make(chan struct{}), logger, &mocks.SignerSerializer{})
+		assembler.Start()
 		assembler.StartAssemblerService()
 		assemblers = append(assemblers, assembler)
 
@@ -547,6 +548,7 @@ func RecoverAssembler(t *testing.T, conf *node_config.AssemblerNodeConfig, logge
 	configuration := testutil.ConfigurationWithDefaultCluster()
 	configuration.LocalConfig.ClusterConfig.ReplicationPolicy = config.ReplicationPolicyAssembler
 	assembler := assembler.NewAssembler(conf, configuration, lastConfigBlock, make(chan struct{}), logger, &mocks.SignerSerializer{})
+	assembler.Start()
 	assembler.StartAssemblerService()
 	return assembler
 }
