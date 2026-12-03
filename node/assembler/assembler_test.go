@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package assembler_test
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"testing"
@@ -93,7 +94,7 @@ func setupAssemblerTest(t *testing.T, shards []types.ShardID, parties []types.Pa
 		consensusBringerMock:           &delivery_mocks.FakeConsensusBringer{},
 		synchronizerFactoryMock:        &synchronizer_mocks.FakeSynchronizerFactory{},
 	}
-	test.synchronizerFactoryMock.CreateSynchronizerReturns(&synchronizer_mocks.FakeSynchronizerWithStop{})
+	test.synchronizerFactoryMock.CreateSynchronizerReturns(&synchronizer_mocks.FakeSynchronizer{})
 	assemblerEndpoint := ""
 	consenterEndpoint := "consenter"
 
@@ -433,10 +434,10 @@ func TestAssembler_InitLedgerSyncsWhenConfigBlockAheadOfLedger(t *testing.T) {
 
 	// The fake synchronizer simulates pulling and committing the missing blocks (0..configBlockNumber)
 	// to the ledger via the support adapter, so that after Sync() the ledger reaches the target height.
-	var fakeSync *synchronizer_mocks.FakeSynchronizerWithStop
-	test.synchronizerFactoryMock.CreateSynchronizerCalls(func(_ *flogging.FabricLogger, _ uint64, _ orderer_config.Cluster, support synchronizer.AssemblerSupport, _ bccsp.BCCSP, _ uint64, bootConfigBlock *common.Block, _ commonsync.VerifierFactory) synchronizer.SynchronizerWithStop {
-		fakeSync = &synchronizer_mocks.FakeSynchronizerWithStop{}
-		fakeSync.SyncCalls(func() error {
+	var fakeSync *synchronizer_mocks.FakeSynchronizer
+	test.synchronizerFactoryMock.CreateSynchronizerCalls(func(_ *flogging.FabricLogger, _ uint64, _ orderer_config.Cluster, support synchronizer.AssemblerSupport, _ bccsp.BCCSP, _ uint64, bootConfigBlock *common.Block, _ commonsync.VerifierFactory) synchronizer.Synchronizer {
+		fakeSync = &synchronizer_mocks.FakeSynchronizer{}
+		fakeSync.SyncCalls(func(context.Context) error {
 			genesis := utils.EmptyGenesisBlock("arma")
 			support.WriteConfigBlock(genesis)
 			// chain the config block to the genesis block so the ledger accepts it.
@@ -488,7 +489,7 @@ func TestAssembler_InitLedgerPanicsWhenSyncFails(t *testing.T) {
 	configBlock := tx.CreateConfigBlock(7, []byte("config block data"))
 	test := setupAssemblerTest(t, shards, parties, parties[0], configBlock)
 
-	fakeSync := &synchronizer_mocks.FakeSynchronizerWithStop{}
+	fakeSync := &synchronizer_mocks.FakeSynchronizer{}
 	fakeSync.SyncReturns(errors.New("failed to reach quorum"))
 	test.synchronizerFactoryMock.CreateSynchronizerReturns(fakeSync)
 
@@ -632,9 +633,9 @@ func TestAssembler_InitLedgerGetTxCount(t *testing.T) {
 			func(_ *flogging.FabricLogger, _ uint64, _ orderer_config.Cluster,
 				support synchronizer.AssemblerSupport, _ bccsp.BCCSP, _ uint64,
 				bootConfigBlock *common.Block, _ commonsync.VerifierFactory,
-			) synchronizer.SynchronizerWithStop {
-				fakeSync := &synchronizer_mocks.FakeSynchronizerWithStop{}
-				fakeSync.SyncCalls(func() error {
+			) synchronizer.Synchronizer {
+				fakeSync := &synchronizer_mocks.FakeSynchronizer{}
+				fakeSync.SyncCalls(func(context.Context) error {
 					bootConfigBlock.Header.PreviousHash = protoutil.BlockHeaderHash(block.Header)
 					support.WriteConfigBlock(bootConfigBlock)
 					return nil
