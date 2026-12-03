@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package verify
 
 import (
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"maps"
@@ -19,6 +20,7 @@ import (
 	"github.com/Chaguar/common/api/types"
 	"github.com/Chaguar/common/common/channelconfig"
 	"github.com/Chaguar/common/common/policies"
+	fabmsp "github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
 	arma_types "github.com/Chaguar/orderer/common/types"
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
@@ -73,6 +75,10 @@ type DefaultOrdererRules struct{}
 //     certificates that chain to their MSP's root or intermediate CA certificates, and must be neither
 //     expired nor not yet valid. Checked only for genesis configs, whose known certificates are all new.
 //     For a later config update, ValidateTransition checks only the known certificates it adds or changes.
+//  15. Party signing CAs and node signing certificates must be consistent with the orderer organization MSP.
+//     Each party signing CA must appear among the MSP's root or intermediate CAs.
+//     The MSP must validate each node's signing certificate even when Node OUs are disabled.
+//     When Node OUs are enabled, any configured orderer OU CA must also appear in party.CACerts.
 func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccsp bccsp.BCCSP, partyID arma_types.PartyID) error {
 	bundle, err := channelconfig.NewBundleFromEnvelope(envelope, bccsp)
 	if err != nil {
@@ -203,6 +209,11 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 		if err := validateKnownCerts(config, nil); err != nil {
 			return err
 		}
+	}
+
+	// 15.
+	if err := validateSigningCAConsistency(sharedConfig.PartiesConfig, partyOrgMap, ordererGroup); err != nil {
+		return err
 	}
 
 	return nil
@@ -694,6 +705,106 @@ func validateTLSCACertsConsistency(parties []*ordererpb.PartyConfig, partyOrgMap
 	}
 
 	return nil
+}
+
+func validateSigningCAConsistency(parties []*ordererpb.PartyConfig, partyOrgMap map[uint32]channelconfig.OrdererOrg, ordererGroup *common.ConfigGroup) error {
+	orgMSPByName := make(map[string]*msppb.FabricMSPConfig)
+
+	for _, party := range parties {
+		if party == nil {
+			return errors.New("party config is nil in shared config")
+		}
+
+		org, exists := partyOrgMap[party.PartyID]
+		if !exists {
+			return fmt.Errorf("missing orderer organization for party %d", party.PartyID)
+		}
+
+		orgName := org.Name()
+		mspConfig, exists := orgMSPByName[orgName]
+		if !exists {
+			var err error
+			mspConfig, err = orgMSPConfig(ordererGroup, orgName)
+			if err != nil {
+				return fmt.Errorf("party %d: %w", party.PartyID, err)
+			}
+			orgMSPByName[orgName] = mspConfig
+		}
+
+		partyCAs := make([]*x509.Certificate, 0, len(party.CACerts))
+		for _, raw := range party.CACerts {
+			ca, err := parseCertificateFromBytes(raw)
+			if err != nil {
+				return fmt.Errorf("party %d: invalid signing CA certificate: %w", party.PartyID, err)
+			}
+			partyCAs = append(partyCAs, ca)
+		}
+
+		// The orderer OU's CA, if set, must be one of the party's signing CAs.
+		nodeOUs := mspConfig.GetFabricNodeOus()
+		ou := nodeOUs.GetOrdererOuIdentifier()
+		if nodeOUs.GetEnable() && len(ou.GetCertificate()) > 0 {
+			pin, err := parseCertificateFromBytes(ou.Certificate)
+			if err != nil {
+				return fmt.Errorf("party %d: invalid orderer node OU certificate: %w", party.PartyID, err)
+			}
+			if !slices.ContainsFunc(partyCAs, pin.Equal) {
+				return fmt.Errorf("party %d: the certificate of node OU %q is not one of the party's signing CA certificates", party.PartyID, ou.OrganizationalUnitIdentifier)
+			}
+		}
+
+		// Validate each node's signing certificate against the org MSP, even with Node OUs disabled.
+		for _, sc := range partySignCerts(party) {
+			id, err := org.MSP().DeserializeIdentity(msppb.NewIdentity(org.MSPID(), sc.cert))
+			if err != nil {
+				return fmt.Errorf("failed to deserialize signing certificate of %s for organization %s: %w", sc.node, orgName, err)
+			}
+			if err := id.Validate(); err != nil {
+				return fmt.Errorf("failed to validate signing certificate of %s for organization %s: %w", sc.node, orgName, err)
+			}
+		}
+
+		// Every party signing CA must appear in the org MSP's root or intermediate CAs.
+		rawMSPCAs := slices.Concat(mspConfig.RootCerts, mspConfig.IntermediateCerts)
+		mspCAs := make([]*x509.Certificate, 0, len(rawMSPCAs))
+		for _, raw := range rawMSPCAs {
+			ca, err := parseCertificateFromBytes(raw)
+			if err != nil {
+				return fmt.Errorf("party %d: invalid orderer organization MSP CA certificate: %w", party.PartyID, err)
+			}
+			mspCAs = append(mspCAs, ca)
+		}
+
+		for _, ca := range partyCAs {
+			if !slices.ContainsFunc(mspCAs, ca.Equal) {
+				return fmt.Errorf("party %d: signing CA certificate %q is not among the orderer organization MSP root or intermediate certificates", party.PartyID, ca.Subject)
+			}
+		}
+	}
+
+	return nil
+}
+
+func orgMSPConfig(ordererGroup *common.ConfigGroup, orgName string) (*msppb.FabricMSPConfig, error) {
+	value := ordererGroup.GetGroups()[orgName].GetValues()[channelconfig.MSPKey]
+	if value == nil {
+		return nil, fmt.Errorf("MSP of orderer organization %s not found", orgName)
+	}
+
+	mspConfig := &msp.MSPConfig{}
+	if err := proto.Unmarshal(value.Value, mspConfig); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal MSP config of orderer organization %s: %w", orgName, err)
+	}
+	if mspConfig.Type != int32(fabmsp.FABRIC) {
+		return nil, fmt.Errorf("MSP of orderer organization %s is not a Fabric MSP", orgName)
+	}
+
+	fabricConfig := &msppb.FabricMSPConfig{}
+	if err := proto.Unmarshal(mspConfig.Config, fabricConfig); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal Fabric MSP config of orderer organization %s: %w", orgName, err)
+	}
+
+	return fabricConfig, nil
 }
 
 func certificateSetsEqual(sharedConfigCerts, orgCerts [][]byte) error {

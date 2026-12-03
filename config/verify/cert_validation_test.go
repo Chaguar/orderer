@@ -705,22 +705,23 @@ func generateTestTLSCert(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.Pr
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
 }
 
-func generateTestSigningCert(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, notBefore, notAfter time.Time) []byte {
+func generateTestSigningCert(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, notBefore, notAfter time.Time, ous ...string) []byte {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
-	return generateTestSigningCertWithKey(t, caCert, caKey, &priv.PublicKey, notBefore, notAfter)
+	return generateTestSigningCertWithKey(t, caCert, caKey, &priv.PublicKey, notBefore, notAfter, ous...)
 }
 
-func generateTestSigningCertWithKey(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey, notBefore, notAfter time.Time) []byte {
+func generateTestSigningCertWithKey(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey, notBefore, notAfter time.Time, ous ...string) []byte {
 	serialNumber, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
 
 	template := x509.Certificate{
 		SerialNumber: serialNumber,
 		Subject: pkix.Name{
-			Organization: []string{"Test Signing"},
-			CommonName:   "Test Signing",
+			Organization:       []string{"Test Signing"},
+			CommonName:         "Test Signing",
+			OrganizationalUnit: ous,
 		},
 		NotBefore:             notBefore,
 		NotAfter:              notAfter,
