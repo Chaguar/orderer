@@ -296,5 +296,6 @@ func createRealAssemblerFromConfig(t *testing.T, partyID types.PartyID, fileStor
 	assemblerLogger := testutil.CreateLogger(t, int(partyID))
 
 	assembler := assembler.NewAssembler(assemblerNodeConfig, configuration, lastConfigBlock, make(chan struct{}), assemblerLogger, signer)
+	assembler.Start()
 	return assembler, lastConfigBlock, assemblerNodeConfig.Bundle, signer
 }

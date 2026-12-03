@@ -13,7 +13,7 @@ import (
 )
 
 type FakeSynchronizerFactory struct {
-	CreateSynchronizerStub        func(*flogging.FabricLogger, uint64, config.Cluster, synchronizer.AssemblerSupport, bccsp.BCCSP, uint64, *common.Block, synchronizera.VerifierFactory) synchronizer.SynchronizerWithStop
+	CreateSynchronizerStub        func(*flogging.FabricLogger, uint64, config.Cluster, synchronizer.AssemblerSupport, bccsp.BCCSP, uint64, *common.Block, synchronizera.VerifierFactory) synchronizer.Synchronizer
 	createSynchronizerMutex       sync.RWMutex
 	createSynchronizerArgsForCall []struct {
 		arg1 *flogging.FabricLogger
@@ -26,16 +26,16 @@ type FakeSynchronizerFactory struct {
 		arg8 synchronizera.VerifierFactory
 	}
 	createSynchronizerReturns struct {
-		result1 synchronizer.SynchronizerWithStop
+		result1 synchronizer.Synchronizer
 	}
 	createSynchronizerReturnsOnCall map[int]struct {
-		result1 synchronizer.SynchronizerWithStop
+		result1 synchronizer.Synchronizer
 	}
 	invocations      map[string][][]interface{}
 	invocationsMutex sync.RWMutex
 }
 
-func (fake *FakeSynchronizerFactory) CreateSynchronizer(arg1 *flogging.FabricLogger, arg2 uint64, arg3 config.Cluster, arg4 synchronizer.AssemblerSupport, arg5 bccsp.BCCSP, arg6 uint64, arg7 *common.Block, arg8 synchronizera.VerifierFactory) synchronizer.SynchronizerWithStop {
+func (fake *FakeSynchronizerFactory) CreateSynchronizer(arg1 *flogging.FabricLogger, arg2 uint64, arg3 config.Cluster, arg4 synchronizer.AssemblerSupport, arg5 bccsp.BCCSP, arg6 uint64, arg7 *common.Block, arg8 synchronizera.VerifierFactory) synchronizer.Synchronizer {
 	fake.createSynchronizerMutex.Lock()
 	ret, specificReturn := fake.createSynchronizerReturnsOnCall[len(fake.createSynchronizerArgsForCall)]
 	fake.createSynchronizerArgsForCall = append(fake.createSynchronizerArgsForCall, struct {
@@ -67,7 +67,7 @@ func (fake *FakeSynchronizerFactory) CreateSynchronizerCallCount() int {
 	return len(fake.createSynchronizerArgsForCall)
 }
 
-func (fake *FakeSynchronizerFactory) CreateSynchronizerCalls(stub func(*flogging.FabricLogger, uint64, config.Cluster, synchronizer.AssemblerSupport, bccsp.BCCSP, uint64, *common.Block, synchronizera.VerifierFactory) synchronizer.SynchronizerWithStop) {
+func (fake *FakeSynchronizerFactory) CreateSynchronizerCalls(stub func(*flogging.FabricLogger, uint64, config.Cluster, synchronizer.AssemblerSupport, bccsp.BCCSP, uint64, *common.Block, synchronizera.VerifierFactory) synchronizer.Synchronizer) {
 	fake.createSynchronizerMutex.Lock()
 	defer fake.createSynchronizerMutex.Unlock()
 	fake.CreateSynchronizerStub = stub
@@ -80,32 +80,34 @@ func (fake *FakeSynchronizerFactory) CreateSynchronizerArgsForCall(i int) (*flog
 	return argsForCall.arg1, argsForCall.arg2, argsForCall.arg3, argsForCall.arg4, argsForCall.arg5, argsForCall.arg6, argsForCall.arg7, argsForCall.arg8
 }
 
-func (fake *FakeSynchronizerFactory) CreateSynchronizerReturns(result1 synchronizer.SynchronizerWithStop) {
+func (fake *FakeSynchronizerFactory) CreateSynchronizerReturns(result1 synchronizer.Synchronizer) {
 	fake.createSynchronizerMutex.Lock()
 	defer fake.createSynchronizerMutex.Unlock()
 	fake.CreateSynchronizerStub = nil
 	fake.createSynchronizerReturns = struct {
-		result1 synchronizer.SynchronizerWithStop
+		result1 synchronizer.Synchronizer
 	}{result1}
 }
 
-func (fake *FakeSynchronizerFactory) CreateSynchronizerReturnsOnCall(i int, result1 synchronizer.SynchronizerWithStop) {
+func (fake *FakeSynchronizerFactory) CreateSynchronizerReturnsOnCall(i int, result1 synchronizer.Synchronizer) {
 	fake.createSynchronizerMutex.Lock()
 	defer fake.createSynchronizerMutex.Unlock()
 	fake.CreateSynchronizerStub = nil
 	if fake.createSynchronizerReturnsOnCall == nil {
 		fake.createSynchronizerReturnsOnCall = make(map[int]struct {
-			result1 synchronizer.SynchronizerWithStop
+			result1 synchronizer.Synchronizer
 		})
 	}
 	fake.createSynchronizerReturnsOnCall[i] = struct {
-		result1 synchronizer.SynchronizerWithStop
+		result1 synchronizer.Synchronizer
 	}{result1}
 }
 
 func (fake *FakeSynchronizerFactory) Invocations() map[string][][]interface{} {
 	fake.invocationsMutex.RLock()
 	defer fake.invocationsMutex.RUnlock()
+	fake.createSynchronizerMutex.RLock()
+	defer fake.createSynchronizerMutex.RUnlock()
 	copiedInvocations := map[string][][]interface{}{}
 	for key, value := range fake.invocations {
 		copiedInvocations[key] = value

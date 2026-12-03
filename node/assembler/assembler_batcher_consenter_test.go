@@ -344,6 +344,7 @@ func newAssemblerTestWithBundle(t *testing.T, partyID types.PartyID, ca tlsgen.C
 	configuration := testutil.ConfigurationWithDefaultCluster()
 	configuration.LocalConfig.ClusterConfig.ReplicationPolicy = orderer_config.ReplicationPolicyAssembler
 	a := assembler.NewAssembler(nodeConfig, configuration, genesisBlock, make(chan struct{}), testutil.CreateLogger(t, int(partyID)), &mocks.SignerSerializer{})
+	a.Start()
 	a.StartAssemblerService()
 	return a, a.Address()
 }
