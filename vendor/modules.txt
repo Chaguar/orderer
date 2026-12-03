@@ -1,4 +1,4 @@
-# github.com/Chaguar/common v0.2.14
+# github.com/Chaguar/common v0.2.16
 ## explicit; go 1.27.3
 github.com/Chaguar/common/api/msppb
 github.com/Chaguar/common/api/ordererpb
@@ -41,8 +41,8 @@ github.com/Chaguar/common/utils/certificate
 # github.com/DataDog/zstd v1.5.7
 ## explicit; go 1.14
 github.com/DataDog/zstd
-# github.com/IBM/idemix v0.3.1
-## explicit; go 1.26.3
+# github.com/IBM/idemix v0.4.0
+## explicit; go 1.27.3
 github.com/IBM/idemix/bbs
 github.com/IBM/idemix/bccsp
 github.com/IBM/idemix/bccsp/handlers
@@ -51,11 +51,12 @@ github.com/IBM/idemix/bccsp/schemes/aries
 github.com/IBM/idemix/bccsp/schemes/dlog/bridge
 github.com/IBM/idemix/bccsp/schemes/dlog/crypto
 github.com/IBM/idemix/bccsp/schemes/dlog/crypto/translator/amcl
+github.com/IBM/idemix/bccsp/schemes/internal/epochcache
 github.com/IBM/idemix/bccsp/schemes/weak-bb
 github.com/IBM/idemix/bccsp/types
 github.com/IBM/idemix/msp
 github.com/IBM/idemix/msp/config
-# github.com/IBM/mathlib v0.3.2
+# github.com/IBM/mathlib v0.4.0
 ## explicit; go 1.26.3
 github.com/IBM/mathlib
 github.com/IBM/mathlib/driver
@@ -327,8 +328,8 @@ github.com/hyperledger/fabric-config/protolator/protoext/ledger/rwsetext
 github.com/hyperledger/fabric-config/protolator/protoext/mspext
 github.com/hyperledger/fabric-config/protolator/protoext/ordererext
 github.com/hyperledger/fabric-config/protolator/protoext/peerext
-# github.com/hyperledger/fabric-lib-go v1.1.5
-## explicit; go 1.25.10
+# github.com/hyperledger/fabric-lib-go v1.1.6
+## explicit; go 1.27.3
 github.com/hyperledger/fabric-lib-go/bccsp
 github.com/hyperledger/fabric-lib-go/bccsp/factory
 github.com/hyperledger/fabric-lib-go/bccsp/pkcs11
