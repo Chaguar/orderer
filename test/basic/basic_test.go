@@ -686,3 +686,50 @@ func TestSecuredTLSOperationsService(t *testing.T) {
 		return testutil.FetchPrometheusMetricValue(t, re, assemblerPrometheusURL, tlsOpts...) == 1
 	}, 30*time.Second, 100*time.Millisecond)
 }
+
+func TestNodesApplyLocalLogSpecAtStartup(t *testing.T) {
+	armaBinaryPath, err := gexec.BuildWithEnvironment("github.com/Chaguar/orderer/cmd/arma", []string{"GOPRIVATE=" + os.Getenv("GOPRIVATE")})
+	t.Cleanup(gexec.CleanupBuildArtifacts)
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	netInfo := testutil.CreateNetwork(t, configPath, 1, 1, "none", "none")
+	t.Cleanup(func() {
+		netInfo.CleanUp()
+	})
+
+	armageddon.NewCLI().Run([]string{"generate", "--config", configPath, "--output", dir})
+
+	// Use distinct specs that keep the startup INFO messages visible.
+	logSpecs := map[string]string{
+		"local_config_router.yaml":    "Router1=info:info",
+		"local_config_batcher1.yaml":  "Batcher1Shard1=info:info",
+		"local_config_consenter.yaml": "Consensus1=info:info",
+		"local_config_assembler.yaml": "Assembler1=info:info",
+	}
+	require.Len(t, netInfo, len(logSpecs))
+	for file, spec := range logSpecs {
+		configPath := filepath.Join(dir, "config", "party1", file)
+		nodeConfig := testutil.ReadNodeConfigFromYaml(t, configPath)
+		nodeConfig.GeneralConfig.LogSpec = spec
+		require.NoError(t, test_utils.WriteToYAML(nodeConfig, configPath))
+	}
+
+	readyChan := make(chan string, len(netInfo))
+	armaNetwork := testutil.RunArmaNodes(t, dir, armaBinaryPath, readyChan, netInfo)
+	t.Cleanup(func() {
+		armaNetwork.Stop()
+	})
+	testutil.WaitReady(t, readyChan, len(netInfo), 10)
+
+	logSpecRe := regexp.MustCompile(`^\{\s*"spec"\s*:\s*"([^"]*)"\s*\}`)
+	for _, node := range netInfo {
+		file := filepath.Base(node.RunInfo.NodeConfigPath)
+		url := testutil.CaptureArmaNodeLogSpecServiceURL(t, node)
+		spec := testutil.FetchLogSpecValue(t, logSpecRe, url)
+
+		require.NotNil(t, spec)
+		assert.Equal(t, logSpecs[file], spec.Spec)
+	}
+}
