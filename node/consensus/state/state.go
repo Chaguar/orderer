@@ -302,6 +302,9 @@ func (s *State) deserialize(rawBytes []byte) error {
 				return fmt.Errorf("failed loading prune point at index %d: %w", i, err)
 			}
 		}
+		if err := validatePrunePoints(s.PrunePoints); err != nil {
+			return fmt.Errorf("failed loading prune points: %w", err)
+		}
 	}
 
 	s.DurableWatermark = types.DecisionNum(ps.GetDurableWatermark())
@@ -362,7 +365,6 @@ func (s *State) Process(
 	// After applying the rules above, extract all batch attestations for which enough fragments have been collected.
 	extracted := ExtractBatchAttestationsFromPending(nextState, l, threshold)
 	nextState.UpdateDurableWatermark(l, f)
-	nextState.UpdatePrunePoints()
 	configRequests := ExtractConfigRequests(filteredCEs)
 	return nextState, extracted, configRequests
 }
@@ -607,22 +609,87 @@ func (s *State) UpdateDurableWatermark(l *flogging.FabricLogger, f uint16) {
 	}
 }
 
-// UpdatePrunePoints computes the prune points of the next state. The pruning algorithm is not
-// implemented yet, so every prune point stays 0 (absent) and published prune points are carried
-// over unchanged.
-func (s *State) UpdatePrunePoints() {
-	// TODO implement pruning algorithm: compute the agreed prune point for each <shard, primary>
+// RaisePrunePoints raises the prune point of each <shard, primary> in points to its seq; a lower seq leaves
+// it unchanged. If a prune point rose, it then drops the pending and the stale-config BAFs below the prune
+// points. Batchers may already have dropped those batches, so neither a term change nor a stale-config BAF
+// may make a batcher look for one.
+//
+// Dropping a stale-config BAF also loses the revival of its batch's requests. A prune point only passes
+// committed seqs, so the batch of such a BAF is a second digest of a committed seq, which only an
+// equivocating primary produces; losing the revival is accepted then.
+func (s *State) RaisePrunePoints(l *flogging.FabricLogger, points []PrunePoint) {
+	raised := false
+	for _, p := range points {
+		if s.raisePrunePoint(p.Shard, p.Primary, p.Seq) {
+			raised = true
+		}
+	}
+	if !raised {
+		return
+	}
+	s.Pending = s.dropBelowPrunePoints(l, "pending", s.Pending)
+	s.StaleConfigBAFs = s.dropBelowPrunePoints(l, "stale-config", s.StaleConfigBAFs)
+}
+
+// dropBelowPrunePoints returns bafs without those below the prune point of their <shard, primary>, and logs
+// each one it drops as a BAF of the given kind.
+func (s *State) dropBelowPrunePoints(
+	l *flogging.FabricLogger, kind string, bafs []types.BatchAttestationFragment,
+) []types.BatchAttestationFragment {
+	return slices.DeleteFunc(bafs, func(baf types.BatchAttestationFragment) bool {
+		prunePoint := s.PrunePoint(baf.Shard(), baf.Primary())
+		if baf.Seq() >= prunePoint {
+			return false
+		}
+		l.Debugf("Dropping %s BAF below the prune point %d; %s", kind, prunePoint, baf.String())
+		return true
+	})
+}
+
+// raisePrunePoint raises the prune point of <shard, primary> to seq, and reports whether it rose. A seq that
+// is not higher leaves it unchanged, and a new <shard, primary> is inserted in order. A prune point of 0 is
+// never added, as a pair with no entry already has prune point 0.
+func (s *State) raisePrunePoint(shard types.ShardID, primary types.PartyID, seq types.BatchSequence) bool {
+	i, found := slices.BinarySearchFunc(s.PrunePoints, PrunePoint{Shard: shard, Primary: primary}, comparePrunePointKeys)
+	switch {
+	case found && seq > s.PrunePoints[i].Seq:
+		s.PrunePoints[i].Seq = seq
+		return true
+	case !found && seq > 0:
+		s.PrunePoints = slices.Insert(s.PrunePoints, i, PrunePoint{Shard: shard, Primary: primary, Seq: seq})
+		return true
+	default:
+		return false
+	}
 }
 
 // PrunePoint returns the agreed prune point of <shard, primary>: batchers may drop every batch of
 // that ledger whose sequence is below it. It returns 0 when no prune point was published.
 func (s *State) PrunePoint(shard types.ShardID, primary types.PartyID) types.BatchSequence {
-	for _, p := range s.PrunePoints {
-		if p.Shard == shard && p.Primary == primary {
-			return p.Seq
+	i, found := slices.BinarySearchFunc(s.PrunePoints, PrunePoint{Shard: shard, Primary: primary}, comparePrunePointKeys)
+	if !found {
+		return 0
+	}
+	return s.PrunePoints[i].Seq
+}
+
+// validatePrunePoints returns an error unless prunePoints are sorted by shard and then primary, with at most
+// one entry per pair, as the binary searches over them rely on.
+func validatePrunePoints(prunePoints []PrunePoint) error {
+	for i := 1; i < len(prunePoints); i++ {
+		if comparePrunePointKeys(prunePoints[i-1], prunePoints[i]) >= 0 {
+			return errors.New("prune points are not sorted by shard and then primary, or hold a pair twice")
 		}
 	}
-	return 0
+	return nil
+}
+
+// comparePrunePointKeys orders prune points by shard and then primary.
+func comparePrunePointKeys(a, b PrunePoint) int {
+	if c := cmp.Compare(a.Shard, b.Shard); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Primary, b.Primary)
 }
 
 // RetainAssemblerHeights drops the recorded heights of parties not in parties, so that a party removed
