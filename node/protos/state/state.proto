@@ -87,4 +87,5 @@ message State {
   repeated PrunePoint prune_points = 8; // Agreed prune point per <shard, primary>, sorted by (shard, primary); an absent pair means 0
   uint64 durable_watermark = 9; // Highest decision committed by at least 2f+1 assemblers, as they reported; never decreases
   google.protobuf.Timestamp timestamp = 10; // Agreed wall-clock time of the decision this state belongs to; absent while unset
+  uint64 prune_decision = 11; // Every batch committed in a decision at or below it is pruned; the batches not pruned yet are all in the decisions after it
 }

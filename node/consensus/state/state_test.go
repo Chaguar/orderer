@@ -238,6 +238,7 @@ func TestStateSerializeDeserialize(t *testing.T) {
 				},
 				DurableWatermark: 7,
 				Timestamp:        time.Unix(1_700_000_000, 123_456_789).UTC(),
+				PruneDecision:    42,
 				AppContext:       []byte{1},
 			},
 		},
@@ -1344,4 +1345,17 @@ func TestStateDeserializeRejectsUnsortedPrunePoints(t *testing.T) {
 			require.ErrorContains(t, s.Deserialize(raw), "prune points are not sorted")
 		})
 	}
+}
+
+// TestRaisePruneDecision verifies that RaisePruneDecision raises the prune decision and never lowers it.
+func TestRaisePruneDecision(t *testing.T) {
+	var s consensus_state.State
+	s.RaisePruneDecision(5)
+	require.Equal(t, types.DecisionNum(5), s.PruneDecision)
+
+	s.RaisePruneDecision(3)
+	require.Equal(t, types.DecisionNum(5), s.PruneDecision)
+
+	s.RaisePruneDecision(7)
+	require.Equal(t, types.DecisionNum(7), s.PruneDecision)
 }

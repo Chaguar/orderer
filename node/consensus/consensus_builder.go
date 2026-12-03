@@ -113,10 +113,14 @@ func (c *Consensus) configureConsensus(nodeConfig *node_config.ConsenterNodeConf
 	}
 	c.DeliverService = deliverService
 	c.Config = nodeConfig
-	c.Arma = &Consenter{
+	consenter := &Consenter{
 		DB:     badb,
 		Logger: c.Logger,
 	}
+	// A dynamic reconfiguration also rebuilds the tracker, from the same ledger. Keeping the tracker of the
+	// previous configuration would avoid that replay.
+	rebuildBatchPruningTracker(consenter, consLedger, initialState)
+	c.Arma = consenter
 	c.BADB = badb
 	c.State = initialState
 	c.lastConfigBlockNum = lastConfigBlock.Header.Number
