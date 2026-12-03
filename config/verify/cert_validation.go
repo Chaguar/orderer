@@ -61,8 +61,10 @@ func validatePartyCertificates(party *ordererpb.PartyConfig, ignoreExpiration bo
 	}
 
 	signOpts := x509.VerifyOptions{
-		Roots:         signPool,
-		Intermediates: nil, // TODO: add intermediate CA certs when added to the party config
+		Roots: signPool,
+		// TODO: When the party config supports signing intermediates, use them here
+		// and allow them as orderer OU pins in validateSigningCAConsistency.
+		Intermediates: nil,
 		KeyUsages: []x509.ExtKeyUsage{
 			x509.ExtKeyUsageAny,
 		},
@@ -118,33 +120,37 @@ func validatePartyCertificates(party *ordererpb.PartyConfig, ignoreExpiration bo
 	return nil
 }
 
+type nodeSignCert struct {
+	node arma_types.NodeIdentity
+	cert []byte
+}
+
+// partySignCerts returns each node's identity and signing certificate.
+func partySignCerts(party *ordererpb.PartyConfig) []nodeSignCert {
+	partyID := arma_types.PartyID(party.PartyID)
+	signCerts := []nodeSignCert{
+		{node: arma_types.NewRouterIdentity(partyID), cert: party.GetRouterConfig().GetNodeConfig().GetSignCert()},
+		{node: arma_types.NewAssemblerIdentity(partyID), cert: party.GetAssemblerConfig().GetNodeConfig().GetSignCert()},
+		{node: arma_types.NewConsenterIdentity(partyID), cert: party.GetConsenterConfig().GetNodeConfig().GetSignCert()},
+	}
+	for _, b := range party.BatchersConfig {
+		signCerts = append(signCerts, nodeSignCert{
+			node: arma_types.NewBatcherIdentity(partyID, arma_types.ShardID(b.GetShardId())),
+			cert: b.GetNodeConfig().GetSignCert(),
+		})
+	}
+	return signCerts
+}
+
 // validateUniqueSigningCerts verifies that signing certificates have unique public keys across all nodes.
 func validateUniqueSigningCerts(parties []*ordererpb.PartyConfig) error {
-	type nodeSignCert struct {
-		node arma_types.NodeIdentity
-		cert []byte
-	}
-
 	signCertOwners := make(map[string]arma_types.NodeIdentity)
 	for _, party := range parties {
 		if party == nil {
 			return errors.New("party config is nil")
 		}
 
-		partyID := arma_types.PartyID(party.PartyID)
-		signCerts := []nodeSignCert{
-			{node: arma_types.NewRouterIdentity(partyID), cert: party.GetRouterConfig().GetNodeConfig().GetSignCert()},
-			{node: arma_types.NewAssemblerIdentity(partyID), cert: party.GetAssemblerConfig().GetNodeConfig().GetSignCert()},
-			{node: arma_types.NewConsenterIdentity(partyID), cert: party.GetConsenterConfig().GetNodeConfig().GetSignCert()},
-		}
-		for _, b := range party.BatchersConfig {
-			signCerts = append(signCerts, nodeSignCert{
-				node: arma_types.NewBatcherIdentity(partyID, arma_types.ShardID(b.GetShardId())),
-				cert: b.GetNodeConfig().GetSignCert(),
-			})
-		}
-
-		for _, sc := range signCerts {
+		for _, sc := range partySignCerts(party) {
 			cert, err := parseCertificateFromBytes(sc.cert)
 			if err != nil {
 				return fmt.Errorf("invalid signing certificate of %s: %w", sc.node, err)
