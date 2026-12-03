@@ -98,6 +98,11 @@ type State struct {
 	// Timestamp is the agreed wall-clock time of the decision this state belongs to. The zero time means
 	// unset, and is not encoded.
 	Timestamp time.Time
+	// PruneDecision is the decision at or below which every committed batch is pruned: the prune point of
+	// each <shard, primary> is above every seq it committed in those decisions. It never decreases. The
+	// committed batches that are not pruned yet are all in the decisions after it, so a restarting consenter
+	// only needs to replay those.
+	PruneDecision types.DecisionNum
 }
 
 func (s *State) String() string {
@@ -132,9 +137,9 @@ func (s *State) String() string {
 	}
 
 	return fmt.Sprintf("State{ShardCount: %d, AssemblerHeights: %d, PrunePoints: %d, DurableWatermark: %d, "+
-		"Timestamp: %s, \nPending: %s, \nComplaints: %s}",
+		"Timestamp: %s, PruneDecision: %d, \nPending: %s, \nComplaints: %s}",
 		len(s.Shards), len(s.AssemblerHeights), len(s.PrunePoints), s.DurableWatermark,
-		s.Timestamp.Format(time.RFC3339Nano), pendingStr, complaintsStr)
+		s.Timestamp.Format(time.RFC3339Nano), s.PruneDecision, pendingStr, complaintsStr)
 }
 
 func (s *State) Serialize() []byte {
@@ -196,6 +201,7 @@ func (s *State) Serialize() []byte {
 		AssemblerHeights: protoAssemblerHeights,
 		PrunePoints:      protoPrunePoints,
 		DurableWatermark: uint64(s.DurableWatermark),
+		PruneDecision:    uint64(s.PruneDecision),
 	}
 	if !s.Timestamp.IsZero() {
 		ts := timestamppb.New(s.Timestamp)
@@ -308,6 +314,7 @@ func (s *State) deserialize(rawBytes []byte) error {
 	}
 
 	s.DurableWatermark = types.DecisionNum(ps.GetDurableWatermark())
+	s.PruneDecision = types.DecisionNum(ps.GetPruneDecision())
 	s.Timestamp = time.Time{}
 	if ts := ps.GetTimestamp(); ts != nil {
 		if err := ts.CheckValid(); err != nil {
@@ -607,6 +614,12 @@ func (s *State) UpdateDurableWatermark(l *flogging.FabricLogger, f uint16) {
 		l.Debugf("Durable watermark advanced from decision %d to %d", s.DurableWatermark, watermark)
 		s.DurableWatermark = watermark
 	}
+}
+
+// RaisePruneDecision raises the prune decision to num. A lower num leaves it unchanged, so the prune decision
+// never decreases.
+func (s *State) RaisePruneDecision(num types.DecisionNum) {
+	s.PruneDecision = max(s.PruneDecision, num)
 }
 
 // RaisePrunePoints raises the prune point of each <shard, primary> in points to its seq; a lower seq leaves
