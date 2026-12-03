@@ -42,11 +42,11 @@ import (
 //     WriteConfigBlock for config blocks, WriteBlockSync otherwise) up to and including
 //     TargetHeight-1.
 //
-// Lifecycle: call Sync() once to run synchronization to completion (or until an error/timeout).
-// Stop() may be called concurrently from another goroutine to abort an in-progress Sync(); it
-// signals the SyncBuffer to stop, which unblocks the pulling loop.
+// Lifecycle: call Sync() once to run synchronization to completion (or until an error).
+// Stop() may be called concurrently from another goroutine, before or during Sync(), to abort it;
+// Sync() then returns an error.
 //
-// All fields other than the unexported mutex/syncBuffer are expected to be set before Sync() is
+// All fields other than the unexported mutex/syncBuffer/stopped are expected to be set before Sync() is
 // called and are treated as immutable thereafter.
 type AssemblerBFTSynchronizer struct {
 	Logger      *flogging.FabricLogger
@@ -73,6 +73,7 @@ type AssemblerBFTSynchronizer struct {
 
 	mutex      sync.Mutex
 	syncBuffer *commonsync.SyncBuffer
+	stopped    bool // set by Stop and never cleared
 }
 
 func (a *AssemblerBFTSynchronizer) Sync() error {
@@ -80,11 +81,13 @@ func (a *AssemblerBFTSynchronizer) Sync() error {
 	return a.synchronize()
 }
 
+// Stop stops the sync, whether it is running or not started yet.
 func (a *AssemblerBFTSynchronizer) Stop() {
 	a.Logger.Infof("Stopping Assembler Synchronizer")
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
 
+	a.stopped = true
 	if a.syncBuffer != nil {
 		a.syncBuffer.Stop()
 	}
@@ -140,26 +143,30 @@ func (a *AssemblerBFTSynchronizer) synchronize() error {
 		return fmt.Errorf("cannot create BFT block deliverer: %w", err)
 	}
 
-	// Start a go-routine that fetches block and inserts them into the syncBuffer.
-	go bftDeliverer.DeliverBlocks()
+	// Start a go-routine that fetches blocks and inserts them into the syncBuffer. The deliverer retries until it is
+	// stopped, so it returns early only on an error it cannot recover from; stopping the buffer then ends the sync,
+	// once the blocks already buffered are written, instead of leaving it waiting for blocks that never come.
+	syncBuffer := a.syncBuffer
+	go func() {
+		bftDeliverer.DeliverBlocks()
+		syncBuffer.Stop()
+	}()
 	defer bftDeliverer.Stop()
 
-	_, err = a.getBlocksFromSyncBuffer(startHeight, a.TargetHeight)
-	if err != nil {
-		return fmt.Errorf("failed to get any blocks from SyncBuffer: %w", err)
+	if err := a.getBlocksFromSyncBuffer(startHeight, a.TargetHeight); err != nil {
+		return fmt.Errorf("error synchronizing assembler: %w", err)
 	}
 
 	return nil
 }
 
-func (a *AssemblerBFTSynchronizer) getBlocksFromSyncBuffer(startHeight, targetHeight uint64) (*common.Block, error) {
+func (a *AssemblerBFTSynchronizer) getBlocksFromSyncBuffer(startHeight, targetHeight uint64) error {
 	targetSeq := targetHeight - 1
 	seq := startHeight
-	var blocksFetched int
 	a.Logger.Debugf("Will fetch sequences [%d-%d]", seq, targetSeq)
 
-	var lastPulledBlock *common.Block
-	for seq <= targetSeq {
+	// PullBlock still returns buffered blocks after Stop, so check the flag too.
+	for seq <= targetSeq && !a.isStopped() {
 		block := a.syncBuffer.PullBlock(seq)
 		if block == nil {
 			a.Logger.Debugf("Failed to fetch block [%d] from cluster", seq)
@@ -172,22 +179,29 @@ func (a *AssemblerBFTSynchronizer) getBlocksFromSyncBuffer(startHeight, targetHe
 			a.Support.WriteBlockSync(block)
 			a.Logger.Debugf("Fetched and committed block [%d] from cluster", seq)
 		}
-		lastPulledBlock = block
-
 		seq++
-		blocksFetched++
 	}
 
 	a.syncBuffer.Stop()
 
-	if lastPulledBlock == nil {
-		return nil, fmt.Errorf("failed pulling block %d", seq)
+	if seq <= targetSeq {
+		if a.isStopped() {
+			return fmt.Errorf("sync stopped at height %d, short of target height %d", seq, targetHeight)
+		}
+		return fmt.Errorf("sync ended at height %d, short of target height %d", seq, targetHeight)
 	}
 
 	a.Logger.Infof("Finished synchronizing with cluster, fetched %d blocks, starting from block [%d], up until and including block [%d]",
-		blocksFetched, startHeight, lastPulledBlock.Header.Number)
+		seq-startHeight, startHeight, targetSeq)
 
-	return lastPulledBlock, nil
+	return nil
+}
+
+func (a *AssemblerBFTSynchronizer) isStopped() bool {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+
+	return a.stopped
 }
 
 // createBFTDeliverer creates and initializes the BFT block deliverer.
@@ -241,7 +255,7 @@ func (a *AssemblerBFTSynchronizer) createBFTDeliverer(startHeight uint64, myPart
 	maxRetryInterval := a.LocalConfigCluster.ReplicationMaxRetryInterval
 	// The minimal amount of time to wait before retrying. The retry interval doubles after every unsuccessful attempt.
 	minRetryInterval := a.LocalConfigCluster.ReplicationMinRetryInterval
-	// The maximal duration of a Sync. After this time Sync returns with whatever it had pulled until that point.
+	// The retry time after which the deliverer asks the handler below whether to give up; it never does.
 	maxRetryDuration := a.LocalConfigCluster.ReplicationMaxRetryDuration
 	// If a remote orderer does not deliver blocks for this amount of time, even though it can do so, it is replaced as the block deliverer.
 	blockCensorshipTimeOut := maxRetryDuration / 3
@@ -265,8 +279,9 @@ func (a *AssemblerBFTSynchronizer) createBFTDeliverer(startHeight uint64, myPart
 		blockCensorshipTimeOut,
 		maxRetryDuration,
 		func() (stopRetries bool) {
-			a.syncBuffer.Stop()
-			return true // In the orderer we must limit the time we try to do Synch()
+			// The assembler syncs once, at start, and cannot start correctly short of its target:
+			// keep retrying until the target is reached or Stop is called.
+			return false
 		},
 		tlsCertHash,
 	)
