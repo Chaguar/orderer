@@ -3,14 +3,14 @@ module github.com/Chaguar/orderer
 go 1.27.3
 
 require (
-	github.com/Chaguar/common v0.2.14
+	github.com/Chaguar/common v0.2.16
 	github.com/alecthomas/kingpin v2.2.6+incompatible
 	github.com/cockroachdb/errors v1.14.0
 	github.com/cockroachdb/pebble/v2 v2.1.7
 	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0
 	github.com/hyperledger/SmartBFT v1.0.3
 	github.com/hyperledger/fabric-config v0.3.0
-	github.com/hyperledger/fabric-lib-go v1.1.5
+	github.com/hyperledger/fabric-lib-go v1.1.6
 	github.com/hyperledger/fabric-protos-go-apiv2 v0.3.7
 	github.com/onsi/ginkgo/v2 v2.32.2
 	github.com/onsi/gomega v1.43.0
@@ -28,8 +28,8 @@ require (
 
 require (
 	github.com/DataDog/zstd v1.5.7 // indirect
-	github.com/IBM/idemix v0.3.1 // indirect
-	github.com/IBM/mathlib v0.3.2 // indirect
+	github.com/IBM/idemix v0.4.0 // indirect
+	github.com/IBM/mathlib v0.4.0 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/RaduBerinde/axisds v0.1.0 // indirect
 	github.com/RaduBerinde/btreemap v0.0.0-20250419174037-3d62b7205d54 // indirect

@@ -691,6 +691,7 @@ func (msp *bccspmsp) setupV3(conf *msppb.FabricMSPConfig) error {
 	}
 
 	msp.supportedPublicKeyAlgorithms[x509.Ed25519] = true
+	msp.supportedPublicKeyAlgorithms[x509.MLDSA] = true
 
 	err = msp.postSetupV142(conf)
 	if err != nil {
