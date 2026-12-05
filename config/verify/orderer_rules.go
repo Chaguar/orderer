@@ -9,6 +9,7 @@ package verify
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -142,18 +143,19 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 		orgMap[org.MSPID()] = org
 	}
 
-	partyOrgMap := make(map[uint32]channelconfig.OrdererOrg, len(ordererConfig.Consenters()))
-	for _, consenter := range ordererConfig.Consenters() {
-		if consenter == nil {
-			return errors.New("consenter config is nil")
-		}
+	partyMSPIDs, err := PartyMSPIDs(ordererConfig.Consenters())
+	if err != nil {
+		return err
+	}
 
-		org, exists := orgMap[consenter.MspId]
+	partyOrgMap := make(map[uint32]channelconfig.OrdererOrg, len(partyMSPIDs))
+	for _, partyID := range slices.Sorted(maps.Keys(partyMSPIDs)) {
+		org, exists := orgMap[partyMSPIDs[partyID]]
 		if !exists {
-			return fmt.Errorf("missing orderer organization for party %d", consenter.Id)
+			return fmt.Errorf("missing orderer organization for party %d", partyID)
 		}
 
-		partyOrgMap[consenter.Id] = org
+		partyOrgMap[uint32(partyID)] = org
 	}
 
 	// 8.

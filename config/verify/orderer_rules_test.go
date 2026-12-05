@@ -256,6 +256,27 @@ func TestValidateNewConfig_ConsenterConsistency(t *testing.T) {
 	require.Contains(t, err.Error(), "TLS certificate mismatch for party 1")
 }
 
+func TestValidateNewConfig_ConsenterWithoutOrdererOrganization(t *testing.T) {
+	_, env, _, _, _, _, _ := setupOrdererRulesTest(t, 1)
+
+	payload, err := protoutil.UnmarshalPayload(env.Payload)
+	require.NoError(t, err)
+	cfgEnv := &common.ConfigEnvelope{}
+	require.NoError(t, proto.Unmarshal(payload.Data, cfgEnv))
+
+	orderersVal := cfgEnv.Config.ChannelGroup.Groups["Orderer"].Values["Orderers"]
+	orderers := &common.Orderers{}
+	require.NoError(t, proto.Unmarshal(orderersVal.Value, orderers))
+	orderers.ConsenterMapping[0].MspId = "unknown-msp"
+	orderersVal.Value = protoutil.MarshalOrPanic(orderers)
+
+	payload.Data = protoutil.MarshalOrPanic(cfgEnv)
+	env.Payload = protoutil.MarshalOrPanic(payload)
+
+	err = (&verify.DefaultOrdererRules{}).ValidateNewConfig(env, factory.GetDefault(), types.PartyID(1))
+	require.EqualError(t, err, fmt.Sprintf("missing orderer organization for party %d", orderers.ConsenterMapping[0].Id))
+}
+
 func TestValidateNewConfig_CertificateExpiration(t *testing.T) {
 	dir, env, _, _, _, _, _ := setupOrdererRulesTest(t, 1)
 	or := verify.DefaultOrdererRules{}

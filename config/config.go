@@ -595,6 +595,7 @@ func (config *Configuration) ExtractShards() []nodeconfig.ShardInfo {
 				Endpoint:   net.JoinHostPort(nodeCfg.GetHost(), strconv.Itoa(int(nodeCfg.GetPort()))),
 				TLSCACerts: tlsCACertsCollection,
 				PublicKey:  pemPublicKey,
+				SignCert:   nodeCfg.GetSignCert(),
 				TLSCert:    nodeCfg.GetServerTlsCert(),
 			}
 			shardToBatchers[shardId] = append(shardToBatchers[shardId], batcher)
@@ -632,6 +633,7 @@ func (config *Configuration) ExtractConsenters() []nodeconfig.ConsenterInfo {
 			PartyID:    types.PartyID(party.PartyID),
 			Endpoint:   net.JoinHostPort(party.ConsenterConfig.GetNodeConfig().GetHost(), strconv.Itoa(int(party.ConsenterConfig.GetNodeConfig().GetPort()))),
 			PublicKey:  pemPublicKey,
+			SignCert:   party.ConsenterConfig.GetNodeConfig().GetSignCert(),
 			TLSCACerts: tlsCACertsCollection,
 		}
 		consenters = append(consenters, consenterInfo)
@@ -657,6 +659,7 @@ func (config *Configuration) ExtractAssemblers() []nodeconfig.AssemblerInfo {
 			Endpoint:   net.JoinHostPort(party.AssemblerConfig.GetNodeConfig().GetHost(), strconv.Itoa(int(party.AssemblerConfig.GetNodeConfig().GetPort()))),
 			TLSCACerts: tlsCACertsCollection,
 			PublicKey:  utils.GetPublicKeyFromCertificate(party.AssemblerConfig.GetNodeConfig().GetSignCert()),
+			SignCert:   party.AssemblerConfig.GetNodeConfig().GetSignCert(),
 			TLSCert:    party.AssemblerConfig.GetNodeConfig().GetServerTlsCert(),
 		}
 		assemblers = append(assemblers, assemblerInfo)

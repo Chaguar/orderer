@@ -7,7 +7,6 @@ SPDX-License-Identifier: Apache-2.0
 package utils
 
 import (
-	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -50,12 +49,9 @@ func blockToPublicKey(block *pem.Block) []byte {
 		panic(fmt.Sprintf("Failed parsing consenter signing certificate: %v", err))
 	}
 
-	pubKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
-	if !ok {
-		panic(fmt.Sprintf("Failed parsing consenter public key: %v", err))
-	}
-
-	publicKeyBytes, err := x509.MarshalPKIXPublicKey(pubKey)
+	// MarshalPKIXPublicKey accepts every key type a certificate can carry, so the signing certificate may use any
+	// signature scheme.
+	publicKeyBytes, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
 	if err != nil {
 		panic(fmt.Sprintf("Failed marshaling consenter public key: %v", err))
 	}
