@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/cockroachdb/errors"
 	"golang.org/x/sync/errgroup"
@@ -121,7 +122,35 @@ func prepareAllCryptoSpecs(rootDir string, config *Config) (*cryptoTree, error) 
 		}
 		c.GenericOrgs[i] = newOrgCryptoTree(path.Join(rootDir, GenericOrganizationsDir), s)
 	}
+	for _, orgTree := range allTrees(c) {
+		err := validateKeyAlgorithms(orgTree.OrgSpec)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return c, nil
+}
+
+// validateKeyAlgorithms checks every key algorithm of a rendered organization spec, so that an unsupported
+// one is rejected before anything is written. Generating an organization with it would fail only after
+// creating the organization's folder, which a later call would then take for an existing organization.
+func validateKeyAlgorithms(s *OrgSpec) error {
+	algs := make([]string, 0, len(s.Specs)+len(s.Users.Specs)+2)
+	algs = append(algs, s.CA.PublicKeyAlgorithm, s.Users.PublicKeyAlgorithm)
+	for i := range s.Specs {
+		algs = append(algs, s.Specs[i].PublicKeyAlgorithm)
+	}
+	for _, u := range s.Users.Specs {
+		algs = append(algs, u.PublicKeyAlgorithm)
+	}
+	for _, alg := range algs {
+		// An empty users' algorithm falls back to a default; node specs are already rendered with one.
+		if alg != "" && !slices.Contains(keyAlgorithms, alg) {
+			return errors.Newf("organization %s: unsupported key algorithm %q, supported: %s",
+				s.Name, alg, strings.Join(keyAlgorithms, ", "))
+		}
+	}
+	return nil
 }
 
 func allTrees(c *cryptoTree) []*orgCryptoTree {
@@ -199,7 +228,7 @@ func (c *orgCryptoTree) generateOrg() error {
 	}
 
 	// generate users with the admin user.
-	users := append(c.generateUsers(), adminUser(orgName))
+	users := append(c.generateUsers(), c.adminUser())
 	err = c.generateNodes(users, p)
 	if err != nil {
 		return err
@@ -224,6 +253,15 @@ func (c *orgCryptoTree) extendOrg() error {
 	if err != nil {
 		return err
 	}
+	// The organization keeps its CAs, so extending it with another CA algorithm would issue the new
+	// keys under CAs of the old one.
+	for _, ca := range []*caParams{signCA, tlsCA} {
+		alg := publicKeyAlgorithm(ca.SignCert.PublicKey)
+		if alg != s.CA.PublicKeyAlgorithm {
+			return errors.Newf("organization %s: CA %s has key algorithm %q, but the config sets %q",
+				s.Name, ca.Name, alg, s.CA.PublicKeyAlgorithm)
+		}
+	}
 
 	p := nodeParameters{
 		SignCa:    signCA,
@@ -236,7 +274,7 @@ func (c *orgCryptoTree) extendOrg() error {
 		return err
 	}
 
-	users := append(c.generateUsers(), adminUser(s.Domain))
+	users := append(c.generateUsers(), c.adminUser())
 	err = c.generateNodes(users, p)
 	if err != nil {
 		return err
@@ -380,10 +418,13 @@ func copyFile(src, dst string) error {
 	return nil
 }
 
-func adminUser(orgName string) NodeSpec {
+// adminUser returns the spec of the organization's Admin user. Its key algorithm is the org-wide
+// users' algorithm, so that an organization generated with a single algorithm has no key of another one.
+// Upstream Fabric generates it with ECDSA regardless.
+func (c *orgCryptoTree) adminUser() NodeSpec {
 	return NodeSpec{
-		CommonName:         adminUserName(orgName),
-		PublicKeyAlgorithm: ECDSA,
+		CommonName:         adminUserName(c.OrgSpec.Domain),
+		PublicKeyAlgorithm: getPublicKeyAlg(c.OrgSpec.Users.PublicKeyAlgorithm),
 		OrganizationalUnit: AdminOU,
 	}
 }

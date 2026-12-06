@@ -43,6 +43,33 @@ const (
 	CertSuffix       = "-cert" + CertFileExt
 )
 
+// keyAlgorithms lists the key algorithms that generatePrivateKey supports.
+var keyAlgorithms = []string{ECDSA, ED25519, MLDSA44, MLDSA65, MLDSA87}
+
+// publicKeyAlgorithm returns the key algorithm of a public key, one of keyAlgorithms, or an empty
+// string for an unsupported key.
+func publicKeyAlgorithm(pub crypto.PublicKey) string {
+	switch k := pub.(type) {
+	case *ecdsa.PublicKey:
+		return ECDSA
+	case ed25519.PublicKey:
+		return ED25519
+	case *mldsa.PublicKey:
+		switch k.Parameters() {
+		case mldsa.MLDSA44():
+			return MLDSA44
+		case mldsa.MLDSA65():
+			return MLDSA65
+		case mldsa.MLDSA87():
+			return MLDSA87
+		default:
+			return ""
+		}
+	default:
+		return ""
+	}
+}
+
 // generatePrivateKey creates an ecdsa private key using a P-256 curve, an ed25519 key,
 // or an ML-DSA key, and stores it in keystorePath.
 func generatePrivateKey(keystorePath, keyAlg string) (priv crypto.PrivateKey, err error) {
