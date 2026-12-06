@@ -274,7 +274,8 @@ func TestStateString(t *testing.T) {
 		Complaints: []consensus_state.Complaint{
 			{ShardTerm: consensus_state.ShardTerm{Shard: 1, Term: 1}, Signer: 2},
 		},
-		Timestamp: time.Unix(42, 0).UTC(),
+		Timestamp:     time.Unix(42, 0).UTC(),
+		PruneDecision: 7,
 	}
 
 	// Test that String() returns a non-empty string
@@ -287,6 +288,7 @@ func TestStateString(t *testing.T) {
 	assert.Contains(t, str, "PrunePoints: 0")
 	assert.Contains(t, str, "DurableWatermark: 0")
 	assert.Contains(t, str, "Timestamp: 1970-01-01T00:00:42Z")
+	assert.Contains(t, str, "PruneDecision: 7")
 	assert.Contains(t, str, "Pending: none")
 	assert.Contains(t, str, "Complaints: 1")
 	assert.Contains(t, str, "Complaint: Signer: 2")

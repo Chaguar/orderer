@@ -617,7 +617,9 @@ func (s *State) UpdateDurableWatermark(l *flogging.FabricLogger, f uint16) {
 }
 
 // RaisePruneDecision raises the prune decision to num. A lower num leaves it unchanged, so the prune decision
-// never decreases.
+// never decreases. The caller must make sure that num is at most the durable watermark, and that every batch
+// committed in a decision at or below num is below the prune point of its <shard, primary>: a restarting
+// consenter replays only the decisions after the prune decision.
 func (s *State) RaisePruneDecision(num types.DecisionNum) {
 	s.PruneDecision = max(s.PruneDecision, num)
 }
