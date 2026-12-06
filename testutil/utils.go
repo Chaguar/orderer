@@ -28,7 +28,6 @@ import (
 	"github.com/Chaguar/orderer/config"
 	genconfig "github.com/Chaguar/orderer/config/generate"
 	nodeconfig "github.com/Chaguar/orderer/node/config"
-	"github.com/Chaguar/orderer/node/crypto"
 	configMocks "github.com/Chaguar/orderer/test/mocks"
 	"github.com/Chaguar/orderer/testutil/signutil"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
@@ -735,7 +734,7 @@ func sortArmaNodeInfo(infos []*ArmaNodeInfo) func(i, j int) bool {
 	}
 }
 
-func LoadCryptoMaterialsFromDir(t *testing.T, mspDir string) (*crypto.ECDSASigner, []byte, error) {
+func LoadCryptoMaterialsFromDir(t *testing.T, mspDir string) (*signutil.TestSigner, []byte, error) {
 	signer, certBytes, err := signutil.LoadCryptoMaterialForSigner(mspDir)
 	require.NoError(t, err)
 	return signer, certBytes, nil

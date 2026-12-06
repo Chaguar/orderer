@@ -67,7 +67,9 @@ func TestPrepareSignedEnvelopeSize(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// the smallest envelope a request can always be met with: the minimum data, and the largest signature.
 			minEnv := prepare(0, 0)
-			minSize := proto.Size(minEnv) - len(minEnv.Signature) + maxECDSASignatureSize(signer)
+			sigSize, err := maxSignatureSize(certBytes)
+			require.NoError(t, err)
+			minSize := proto.Size(minEnv) - len(minEnv.Signature) + sigSize
 			for _, envSize := range envSizesToTest(minSize) {
 				size := proto.Size(prepare(envSize, envSize))
 				// a shorter signature and a varint length that cannot grow leave it a few bytes short.

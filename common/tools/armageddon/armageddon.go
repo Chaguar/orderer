@@ -25,6 +25,7 @@ import (
 	"github.com/Chaguar/common/api/ordererpb"
 	"github.com/Chaguar/common/common/util"
 	"github.com/Chaguar/common/protoutil"
+	"github.com/Chaguar/common/protoutil/identity"
 	"github.com/Chaguar/common/tools/configtxgen"
 	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/metadata"
@@ -32,7 +33,6 @@ import (
 	"github.com/Chaguar/orderer/config"
 	genconfig "github.com/Chaguar/orderer/config/generate"
 	"github.com/Chaguar/orderer/node/comm"
-	"github.com/Chaguar/orderer/node/crypto"
 	"github.com/Chaguar/orderer/testutil/fabric"
 	"github.com/Chaguar/orderer/testutil/signutil"
 	"github.com/Chaguar/orderer/testutil/tx"
@@ -611,7 +611,7 @@ func SendTxsToAllAvailableRouters(userConfig *UserConfig, numOfTxs int, rate int
 		go ReceiveResponseFromRouter(userConfig, streamInfo)
 	}
 
-	var signer *crypto.ECDSASigner
+	var signer identity.Signer
 	var certBytes []byte
 	var org string
 	var env *common.Envelope
