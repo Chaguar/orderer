@@ -17,6 +17,7 @@ import (
 	"github.com/Chaguar/common/api/msppb"
 	"github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
+	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/testutil"
@@ -31,7 +32,7 @@ func TestGenerateCryptoConfig(t *testing.T) {
 	defer os.RemoveAll(dir)
 
 	networkConfig := testutil.GenerateNetworkConfig(t, "none", "none")
-	_, err = armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+	_, err = armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true, cryptogen.ECDSA)
 	require.NoError(t, err)
 }
 
@@ -49,7 +50,7 @@ func TestCreateNewSignCertificateFromCAIsValidOrgIdentity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			networkConfig := testutil.GenerateNetworkConfig(t, "none", "none")
-			_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, tc.enableNodeOUs)
+			_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, tc.enableNodeOUs, cryptogen.ECDSA)
 			require.NoError(t, err)
 
 			orgDir := filepath.Join(dir, "crypto", "ordererOrganizations", "org1")
@@ -78,7 +79,7 @@ func TestCreateNewSignCertificateFromCAIsValidOrgIdentity(t *testing.T) {
 func TestCreateNewTLSCertificateFromCAKeyUsages(t *testing.T) {
 	dir := t.TempDir()
 	networkConfig := testutil.GenerateNetworkConfig(t, "none", "none")
-	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true, cryptogen.ECDSA)
 	require.NoError(t, err)
 	tlsCACertPath := filepath.Join(dir, "crypto", "ordererOrganizations", "org1", "tlsca", "tlsorg1-CA-cert.pem")
 	tlsCAKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", "org1", "tlsca", "priv_sk")
@@ -123,7 +124,7 @@ func TestCreateNewTLSCertificateFromCAKeyUsages(t *testing.T) {
 func TestGenerateCryptoConfigAssignsRoleOUs(t *testing.T) {
 	dir := t.TempDir()
 	networkConfig := testutil.GenerateNetworkConfig(t, "none", "none")
-	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true, cryptogen.ECDSA)
 	require.NoError(t, err)
 
 	for _, party := range networkConfig.Parties {

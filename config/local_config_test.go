@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/config"
@@ -42,7 +43,7 @@ func TestLoadARMALocalConfigAndCrypto(t *testing.T) {
 
 	// 1.
 	networkConfig := testutil.GenerateNetworkConfig(t, "mTLS", "mTLS")
-	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true, cryptogen.ECDSA)
 	require.NoError(t, err)
 
 	// 2.
@@ -118,7 +119,7 @@ func TestLoadLocalConfigYaml_MultipleOrMissingRoles(t *testing.T) {
 
 	// Create local config files
 	networkConfig := testutil.GenerateNetworkConfig(t, "mTLS", "mTLS")
-	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true, cryptogen.ECDSA)
 	require.NoError(t, err)
 
 	networkLocalConfig, err := generate.CreateArmaLocalConfig(networkConfig, dir, dir, false)
@@ -177,7 +178,7 @@ func TestLoadLocalConfigAppliesGeneralDefaults(t *testing.T) {
 	require.DirExists(t, dir)
 
 	networkConfig := testutil.GenerateNetworkConfig(t, "mTLS", "mTLS")
-	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true, cryptogen.ECDSA)
 	require.NoError(t, err)
 
 	networkLocalConfig, err := generate.CreateArmaLocalConfig(networkConfig, dir, dir, false)
@@ -219,7 +220,7 @@ func TestLoadLocalConfigFillsOperationsProfileDefault(t *testing.T) {
 	require.DirExists(t, dir)
 
 	networkConfig := testutil.GenerateNetworkConfig(t, "mTLS", "mTLS")
-	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true, cryptogen.ECDSA)
 	require.NoError(t, err)
 
 	networkLocalConfig, err := generate.CreateArmaLocalConfig(networkConfig, dir, dir, false)

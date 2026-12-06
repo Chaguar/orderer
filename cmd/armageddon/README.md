@@ -41,7 +41,8 @@ This command enables to create configuration files for ARMA nodes.
 | ` output`             | The absolute or relative path to which the configuration files will be saved. If missing configuration files will be saved under `arma-config`                        |
 | ` sampleConfigPath`   | The absolute or relative path to the sample config directory that includes the msp and the `configtx.yaml` file. For example, see `ARMA/testutil/fabric/sampleconfig` |
 | ` noOUs`              | Express admin roles with admincerts instead of node OUs, which are the default. For more details see [admin identities](#admin-identities)                           |
-| ` separateClientTLSCerts` | Give every node a client TLS certificate (`tls/client.crt`, client auth only) separate from its server TLS certificate (`tls/server.crt`, re-issued for server auth only). Without it, a node uses its server TLS certificate as its client certificate too. The nodes do not connect with the client certificate yet, so a network generated with it does not run until they do |
+| ` separateClientTLSCerts` | Give every node a client TLS certificate (`tls/client.crt`, client auth only) separate from its server TLS certificate (`tls/server.crt`, re-issued for server auth only). Without it, a node uses its server TLS certificate as its client certificate too. It needs the default `keyAlgorithm` |
+| ` keyAlgorithm`       | The algorithm of every generated key, CAs and TLS keys included: `ecdsa` (the default), `ed25519`, `mldsa44`, `mldsa65` or `mldsa87` |
 
 ###
 ##### Example:

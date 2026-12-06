@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Chaguar/common/api/ordererpb"
+	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/config"
@@ -28,7 +29,7 @@ func TestSharedConfigLoading(t *testing.T) {
 
 	// 1.
 	networkConfig := testutil.GenerateNetworkConfig(t, "none", "none")
-	_, err = armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+	_, err = armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true, cryptogen.ECDSA)
 	require.NoError(t, err)
 
 	// 2.
@@ -94,7 +95,7 @@ func TestSharedConfigLoading(t *testing.T) {
 func TestSharedConfigLoadingClientTLSCert(t *testing.T) {
 	dir := t.TempDir()
 	networkConfig := testutil.GenerateNetworkConfig(t, "none", "none")
-	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true, cryptogen.ECDSA)
 	require.NoError(t, err)
 	networkLocalConfig, err := generate.CreateArmaLocalConfig(networkConfig, dir, dir, false)
 	require.NoError(t, err)
@@ -154,7 +155,7 @@ func TestSharedConfigLoadingRequiresTLSCertPaths(t *testing.T) {
 	writeSharedConfig := func(t *testing.T, edit func(*config.SharedConfigYaml)) string {
 		dir := t.TempDir()
 		networkConfig := testutil.GenerateNetworkConfig(t, "none", "none")
-		_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+		_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true, cryptogen.ECDSA)
 		require.NoError(t, err)
 		networkLocalConfig, err := generate.CreateArmaLocalConfig(networkConfig, dir, dir, false)
 		require.NoError(t, err)

@@ -66,9 +66,11 @@ Flags:
   --noOUs                   Convey admin authority through admincerts instead of
                             node-OU based identity classification (the default)
   --separateClientTLSCerts  Give every node a client TLS certificate separate
-                            from its server TLS certificate (a network generated
-                            with it does not run until the nodes connect with
-                            their client certificate)
+                            from its server TLS certificate (it needs
+                            --keyAlgorithm=ecdsa)
+  --keyAlgorithm="ecdsa"    The algorithm of every generated key, CAs and TLS
+                            keys included: ecdsa, ed25519, mldsa44, mldsa65 or
+                            mldsa87
 ```
 
 

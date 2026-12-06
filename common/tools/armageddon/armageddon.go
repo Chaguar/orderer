@@ -26,6 +26,7 @@ import (
 	"github.com/Chaguar/common/common/util"
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/common/tools/configtxgen"
+	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/metadata"
 	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/config"
@@ -122,6 +123,7 @@ type CLI struct {
 	clientSignatureVerificationRequired *bool
 	noNodeOUs                           *bool
 	separateClientTLSCerts              *bool
+	keyAlgorithm                        *string
 	// submit command flags
 	userConfigFile **os.File
 	transactions   *int // transactions is the number of txs to be sent
@@ -165,8 +167,9 @@ func (cli *CLI) configureCommands() {
 	cli.clientSignatureVerificationRequired = gen.Flag("clientSignatureVerificationRequired", "Specify if client signature verification is required").Bool()
 	cli.noNodeOUs = gen.Flag("noOUs", "Convey admin authority through admincerts instead of node-OU based identity classification (the default)").Bool()
 	cli.separateClientTLSCerts = gen.Flag("separateClientTLSCerts", "Give every node a client TLS certificate "+
-		"separate from its server TLS certificate (a network generated with it does not run until the nodes "+
-		"connect with their client certificate)").Bool()
+		"separate from its server TLS certificate (it needs --keyAlgorithm=ecdsa)").Bool()
+	cli.keyAlgorithm = gen.Flag("keyAlgorithm", "The algorithm of every generated key, CAs and TLS keys included: "+
+		"ecdsa, ed25519, mldsa44, mldsa65 or mldsa87").Default(cryptogen.ECDSA).String()
 	commands["generate"] = gen
 
 	showtemplate := cli.app.Command("showtemplate", "Show the default configuration template needed to build Arma config material")
@@ -218,7 +221,7 @@ func (cli *CLI) Run(args []string) {
 	// "generate" command
 	case cli.commands["generate"].FullCommand():
 		generateConfigAndCrypto(cli.genConfigFile, cli.outputDir, cli.sampleConfigPath,
-			cli.clientSignatureVerificationRequired, cli.noNodeOUs, cli.separateClientTLSCerts)
+			cli.clientSignatureVerificationRequired, cli.noNodeOUs, cli.separateClientTLSCerts, cli.keyAlgorithm)
 		logger.Infof("Configuration material was created successfully in %s", *cli.outputDir)
 
 	// "showtemplate" command
@@ -314,8 +317,14 @@ func sharedConfigToBlock(sharedConfig *ordererpb.SharedConfig, sharedConfigYaml 
 
 // generateConfigAndCrypto is generating the crypto material and the configuration files in the new format.
 func generateConfigAndCrypto(genConfigFile **os.File, outputDir *string, sampleConfigPath *string,
-	clientSignatureVerificationRequired *bool, noNodeOUs *bool, separateClientTLSCerts *bool,
+	clientSignatureVerificationRequired *bool, noNodeOUs *bool, separateClientTLSCerts *bool, keyAlgorithm *string,
 ) {
+	// The separate client TLS certificates are issued with ECDSA keys, by a CA whose key must be ECDSA as well.
+	if *separateClientTLSCerts && *keyAlgorithm != cryptogen.ECDSA {
+		fmt.Fprintf(os.Stderr, "--separateClientTLSCerts supports only --keyAlgorithm=%s, got %q",
+			cryptogen.ECDSA, *keyAlgorithm)
+		os.Exit(-1)
+	}
 	if *sampleConfigPath == "" {
 		if path, err := fabric.SafeGetDevConfigDir(); err == nil && path != "" {
 			*sampleConfigPath = path
@@ -334,7 +343,7 @@ func generateConfigAndCrypto(genConfigFile **os.File, outputDir *string, sampleC
 
 	// generate crypto material and profile for the config block; node OUs are the default and the --noOUs flag
 	// switches the generated crypto to admincerts.
-	profile, err := GenerateCryptoConfigWithProfile(networkConfig, *outputDir, !*noNodeOUs)
+	profile, err := GenerateCryptoConfigWithProfile(networkConfig, *outputDir, !*noNodeOUs, *keyAlgorithm)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error generating crypto config: %s", err)
 		os.Exit(-1)
