@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Chaguar/common/common/channelconfig"
+	"github.com/Chaguar/common/tools/cryptogen"
 	policyMocks "github.com/Chaguar/orderer/common/policy/mocks"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/types"
@@ -267,7 +268,7 @@ func ExtendConfigAndCrypto(
 	enableNodeOUs bool,
 ) {
 	// generate crypto material
-	_, err := armageddon.GenerateCryptoConfigWithProfile(networkConfig, outputDir, enableNodeOUs)
+	_, err := armageddon.GenerateCryptoConfigWithProfile(networkConfig, outputDir, enableNodeOUs, cryptogen.ECDSA)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error generating crypto config: %s", err)
 		os.Exit(-1)
@@ -356,7 +357,7 @@ func PrepareSharedConfigBinary(t *testing.T, dir string) (*config.SharedConfigYa
 // The function returns the path to the file and the shared config in the yaml format.
 // This function is used in testing only.
 func PrepareSharedConfigBinaryFromNetwork(t *testing.T, networkConfig genconfig.Network, dir string) (*config.SharedConfigYaml, string) {
-	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true)
+	_, err := armageddon.GenerateCryptoConfigWithProfile(&networkConfig, dir, true, cryptogen.ECDSA)
 	require.NoError(t, err)
 
 	networkLocalConfig, err := genconfig.CreateArmaLocalConfig(networkConfig, dir, dir, false)

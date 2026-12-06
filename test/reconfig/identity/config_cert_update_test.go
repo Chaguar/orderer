@@ -19,6 +19,7 @@ import (
 
 	"github.com/Chaguar/common/api/ordererpb"
 	"github.com/Chaguar/common/tools/configtxgen"
+	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/common/utils"
@@ -465,7 +466,7 @@ func TestChangePartyCACertificates(t *testing.T) {
 	require.NoError(t, err, "failed to create config update directory")
 	defer os.RemoveAll(configUpdateDir)
 
-	_, err = armageddon.GenerateCryptoConfigWithProfile(networkConfig, configUpdateDir, true)
+	_, err = armageddon.GenerateCryptoConfigWithProfile(networkConfig, configUpdateDir, true, cryptogen.ECDSA)
 	require.NoError(t, err, "failed to regenerate crypto config with Armageddon")
 
 	// merge the new crypto config for the updated party to the existing crypto config directory so that the config update builder can pick up the new certs

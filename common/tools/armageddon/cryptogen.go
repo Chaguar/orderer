@@ -73,10 +73,15 @@ import (
 //
 // enableNodeOUs selects how the role of an identity is expressed: when true, every MSP gets a NodeOUs
 // config.yaml and admin authority is conveyed by the admin OU; when false, it is conveyed by admincerts.
+//
+// keyAlgorithm is the algorithm of every generated key, CAs and TLS keys included: one of the cryptogen key
+// algorithms (cryptogen.ECDSA, cryptogen.ED25519, cryptogen.MLDSA44, cryptogen.MLDSA65, cryptogen.MLDSA87). An empty
+// keyAlgorithm means ECDSA.
 func GenerateCryptoConfigWithProfile(
 	networkConfig *generate.Network,
 	outputDir string,
 	enableNodeOUs bool,
+	keyAlgorithm string,
 ) (*configtxgen.Profile, error) {
 	orgs := make([]cryptogen.OrganizationParameters, 0, len(networkConfig.Parties)+len(networkConfig.Peers))
 
@@ -156,11 +161,12 @@ func GenerateCryptoConfigWithProfile(
 	}
 
 	return cryptogen.CreateOrExtendProfileWithCrypto(&cryptogen.ConfigBlockParameters{
-		TargetPath:    targetPath,
-		BaseProfile:   configtxgen.SampleChaguar,
-		ChannelID:     "arma",
-		Organizations: orgs,
-		EnableNodeOUs: enableNodeOUs,
+		TargetPath:         targetPath,
+		BaseProfile:        configtxgen.SampleChaguar,
+		ChannelID:          "arma",
+		Organizations:      orgs,
+		EnableNodeOUs:      enableNodeOUs,
+		PublicKeyAlgorithm: keyAlgorithm,
 	})
 }
 

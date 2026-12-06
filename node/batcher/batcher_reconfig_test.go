@@ -20,6 +20,7 @@ import (
 	"github.com/Chaguar/common/api/ordererpb"
 	"github.com/Chaguar/common/common/channelconfig"
 	"github.com/Chaguar/common/protoutil"
+	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/controlevent"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/types"
@@ -1145,7 +1146,7 @@ func TestBatcherReconfigCACerts(t *testing.T) {
 	configUpdateDir := filepath.Join(dir, "config_update")
 	require.NoError(t, os.MkdirAll(configUpdateDir, 0o755))
 	_, err := armageddon.GenerateCryptoConfigWithProfile(
-		&generate.Network{Parties: []generate.Party{*partyNetworkConfig}}, configUpdateDir, true,
+		&generate.Network{Parties: []generate.Party{*partyNetworkConfig}}, configUpdateDir, true, cryptogen.ECDSA,
 	)
 	require.NoError(t, err)
 
