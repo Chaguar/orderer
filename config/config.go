@@ -588,13 +588,17 @@ func (config *Configuration) ExtractShards() []nodeconfig.ShardInfo {
 			shardId := types.ShardID(batcher.GetShardId())
 			nodeCfg := batcher.GetNodeConfig()
 
-			pemPublicKey := utils.GetPublicKeyFromCertificate(nodeCfg.GetSignCert())
+			pemPublicKey, err := utils.GetPublicKeyFromCertificate(nodeCfg.GetSignCert())
+			if err != nil {
+				panic(fmt.Sprintf("failed extracting the public key of the %s: %v", types.NewBatcherIdentity(types.PartyID(party.PartyID), shardId), err))
+			}
 
 			batcher := nodeconfig.BatcherInfo{
 				PartyID:    types.PartyID(party.PartyID),
 				Endpoint:   net.JoinHostPort(nodeCfg.GetHost(), strconv.Itoa(int(nodeCfg.GetPort()))),
 				TLSCACerts: tlsCACertsCollection,
 				PublicKey:  pemPublicKey,
+				SignCert:   nodeCfg.GetSignCert(),
 				TLSCert:    nodeCfg.GetServerTlsCert(),
 			}
 			shardToBatchers[shardId] = append(shardToBatchers[shardId], batcher)
@@ -626,12 +630,16 @@ func (config *Configuration) ExtractConsenters() []nodeconfig.ConsenterInfo {
 			tlsCACertsCollection = append(tlsCACertsCollection, ca)
 		}
 
-		pemPublicKey := utils.GetPublicKeyFromCertificate(party.ConsenterConfig.GetNodeConfig().GetSignCert())
+		pemPublicKey, err := utils.GetPublicKeyFromCertificate(party.ConsenterConfig.GetNodeConfig().GetSignCert())
+		if err != nil {
+			panic(fmt.Sprintf("failed extracting the public key of the %s: %v", types.NewConsenterIdentity(types.PartyID(party.PartyID)), err))
+		}
 
 		consenterInfo := nodeconfig.ConsenterInfo{
 			PartyID:    types.PartyID(party.PartyID),
 			Endpoint:   net.JoinHostPort(party.ConsenterConfig.GetNodeConfig().GetHost(), strconv.Itoa(int(party.ConsenterConfig.GetNodeConfig().GetPort()))),
 			PublicKey:  pemPublicKey,
+			SignCert:   party.ConsenterConfig.GetNodeConfig().GetSignCert(),
 			TLSCACerts: tlsCACertsCollection,
 		}
 		consenters = append(consenters, consenterInfo)
@@ -652,11 +660,17 @@ func (config *Configuration) ExtractAssemblers() []nodeconfig.AssemblerInfo {
 			tlsCACertsCollection = append(tlsCACertsCollection, ca)
 		}
 
+		pemPublicKey, err := utils.GetPublicKeyFromCertificate(party.AssemblerConfig.GetNodeConfig().GetSignCert())
+		if err != nil {
+			panic(fmt.Sprintf("failed extracting the public key of the %s: %v", types.NewAssemblerIdentity(types.PartyID(party.PartyID)), err))
+		}
+
 		assemblerInfo := nodeconfig.AssemblerInfo{
 			PartyID:    types.PartyID(party.PartyID),
 			Endpoint:   net.JoinHostPort(party.AssemblerConfig.GetNodeConfig().GetHost(), strconv.Itoa(int(party.AssemblerConfig.GetNodeConfig().GetPort()))),
 			TLSCACerts: tlsCACertsCollection,
-			PublicKey:  utils.GetPublicKeyFromCertificate(party.AssemblerConfig.GetNodeConfig().GetSignCert()),
+			PublicKey:  pemPublicKey,
+			SignCert:   party.AssemblerConfig.GetNodeConfig().GetSignCert(),
 			TLSCert:    party.AssemblerConfig.GetNodeConfig().GetServerTlsCert(),
 		}
 		assemblers = append(assemblers, assemblerInfo)

@@ -7,7 +7,6 @@ SPDX-License-Identifier: Apache-2.0
 package utils
 
 import (
-	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -44,49 +43,31 @@ func WritePEMToFile(path string, pemType string, bytes []byte) error {
 	return nil
 }
 
-func blockToPublicKey(block *pem.Block) []byte {
-	cert, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		panic(fmt.Sprintf("Failed parsing consenter signing certificate: %v", err))
-	}
-
-	pubKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
-	if !ok {
-		panic(fmt.Sprintf("Failed parsing consenter public key: %v", err))
-	}
-
-	publicKeyBytes, err := x509.MarshalPKIXPublicKey(pubKey)
-	if err != nil {
-		panic(fmt.Sprintf("Failed marshaling consenter public key: %v", err))
-	}
-
-	pemPublicKey := pem.EncodeToMemory(&pem.Block{
-		Type:  "PUBLIC KEY",
-		Bytes: publicKeyBytes,
-	})
-
-	return pemPublicKey
-}
-
-func GetPublicKeyFromCertificate(nodeCert []byte) []byte {
-	// Fetch public key from signing certificate
-	// NOTE: ARMA's new configuration now uses certificates, which inherently contain the public key, instead of a separate public key field.
-	// To ensure backward compatibility until the full new config integration, the public key it enabled.
+// GetPublicKeyFromCertificate returns the PEM-encoded public key of a PEM-encoded signing certificate. A PEM public
+// key is returned as is.
+func GetPublicKeyFromCertificate(nodeCert []byte) ([]byte, error) {
 	block, _ := pem.Decode(nodeCert)
-	if block == nil || block.Bytes == nil {
-		panic("Failed decoding consenter signing certificate")
+	if block == nil {
+		return nil, errors.New("the signing certificate is not PEM-encoded")
 	}
 
-	var pemPublicKey []byte
-	if block.Type == "CERTIFICATE" {
-		pemPublicKey = blockToPublicKey(block)
+	switch block.Type {
+	case "PUBLIC KEY":
+		return nodeCert, nil
+	case "CERTIFICATE":
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("failed parsing the signing certificate: %w", err)
+		}
+		// MarshalPKIXPublicKey accepts every key type x509 parses, so the certificate may use any signature scheme.
+		der, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
+		if err != nil {
+			return nil, fmt.Errorf("failed marshaling the public key of the signing certificate: %w", err)
+		}
+		return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), nil
+	default:
+		return nil, fmt.Errorf("unexpected PEM block %q in the signing certificate", block.Type)
 	}
-
-	if block.Type == "PUBLIC KEY" {
-		pemPublicKey = nodeCert
-	}
-
-	return pemPublicKey
 }
 
 func Parsex509Cert(certBytes []byte) (*x509.Certificate, error) {

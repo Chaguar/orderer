@@ -21,11 +21,11 @@ func TestRouterNodeConfigToYaml(t *testing.T) {
 	defer os.RemoveAll(dir)
 
 	batchers := []BatcherInfo{
-		{1, "127.0.0.1:7050", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-1"), RawBytes("TLS CERT")},
-		{2, "127.0.0.1:7051", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-2"), RawBytes("TLS CERT")},
+		{1, "127.0.0.1:7050", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-1"), RawBytes("BatcherSignCert-1"), RawBytes("TLS CERT")},
+		{2, "127.0.0.1:7051", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-2"), RawBytes("BatcherSignCert-2"), RawBytes("TLS CERT")},
 	}
 
-	consenter := ConsenterInfo{1, "127.0.0.1:7050", RawBytes("ConsenterPubKey-1"), []RawBytes{{1, 2, 3}, {4, 5, 6}}}
+	consenter := ConsenterInfo{1, "127.0.0.1:7050", RawBytes("ConsenterPubKey-1"), RawBytes("ConsenterSignCert-1"), []RawBytes{{1, 2, 3}, {4, 5, 6}}}
 
 	shards := []ShardInfo{{ShardId: 1, Batchers: batchers}}
 	rnc := &RouterNodeConfig{
@@ -55,11 +55,11 @@ func TestBatcherNodeConfigToYaml(t *testing.T) {
 	defer os.RemoveAll(dir)
 
 	batchers := []BatcherInfo{
-		{1, "127.0.0.1:7050", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-1"), RawBytes("TLS CERT")},
-		{2, "127.0.0.1:7051", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-2"), RawBytes("TLS CERT")},
+		{1, "127.0.0.1:7050", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-1"), RawBytes("BatcherSignCert-1"), RawBytes("TLS CERT")},
+		{2, "127.0.0.1:7051", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-2"), RawBytes("BatcherSignCert-2"), RawBytes("TLS CERT")},
 	}
 	shards := []ShardInfo{{ShardId: 1, Batchers: batchers}}
-	consenters := []ConsenterInfo{{1, "127.0.0.1:7050", RawBytes("ConsenterPubKey-1"), []RawBytes{{1, 2, 3}, {4, 5, 6}}}}
+	consenters := []ConsenterInfo{{1, "127.0.0.1:7050", RawBytes("ConsenterPubKey-1"), RawBytes("ConsenterSignCert-1"), []RawBytes{{1, 2, 3}, {4, 5, 6}}}}
 
 	bnc := &BatcherNodeConfig{
 		Shards:             shards,
@@ -87,12 +87,12 @@ func TestConsenterNodeConfigToYaml(t *testing.T) {
 	defer os.RemoveAll(dir)
 
 	batchers := []BatcherInfo{
-		{1, "127.0.0.1:7050", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-1"), RawBytes("TLS CERT")},
-		{2, "127.0.0.1:7051", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-2"), RawBytes("TLS CERT")},
+		{1, "127.0.0.1:7050", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-1"), RawBytes("BatcherSignCert-1"), RawBytes("TLS CERT")},
+		{2, "127.0.0.1:7051", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-2"), RawBytes("BatcherSignCert-2"), RawBytes("TLS CERT")},
 	}
 	shards := []ShardInfo{{ShardId: 1, Batchers: batchers}}
-	consenters := []ConsenterInfo{{1, "127.0.0.1:7050", RawBytes("ConsenterPubKey-1"), []RawBytes{{1, 2, 3}, {4, 5, 6}}}}
-	assemblers := []AssemblerInfo{{1, "127.0.0.1:7050", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("AssemblerPubKey-1"), RawBytes("TLS CERT")}}
+	consenters := []ConsenterInfo{{1, "127.0.0.1:7050", RawBytes("ConsenterPubKey-1"), RawBytes("ConsenterSignCert-1"), []RawBytes{{1, 2, 3}, {4, 5, 6}}}}
+	assemblers := []AssemblerInfo{{1, "127.0.0.1:7050", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("AssemblerPubKey-1"), RawBytes("AssemblerSignCert-1"), RawBytes("TLS CERT")}}
 	router := RouterInfo{1, "127.0.0.1:7050", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("ConsenterPubKey-1")}
 
 	cnc := &ConsenterNodeConfig{
@@ -123,13 +123,13 @@ func TestAssemblerNodeConfigToYaml(t *testing.T) {
 	defer os.RemoveAll(dir)
 
 	batchers := []BatcherInfo{
-		{1, "127.0.0.1:7050", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-1"), RawBytes("TLS CERT")},
-		{2, "127.0.0.1:7051", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-2"), RawBytes("TLS CERT")},
+		{1, "127.0.0.1:7050", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-1"), RawBytes("BatcherSignCert-1"), RawBytes("TLS CERT")},
+		{2, "127.0.0.1:7051", []RawBytes{{1, 2, 3}, {4, 5, 6}}, RawBytes("BatcherPubKey-2"), RawBytes("BatcherSignCert-2"), RawBytes("TLS CERT")},
 	}
 	shards := []ShardInfo{{ShardId: 1, Batchers: batchers}}
 	consenters := []ConsenterInfo{
-		{1, "127.0.0.1:7050", RawBytes("ConsenterPubKey-1"), []RawBytes{{1, 2, 3}, {4, 5, 6}}},
-		{2, "127.0.0.1:7051", RawBytes("ConsenterPubKey-2"), []RawBytes{{1, 2, 3}, {4, 5, 6}}},
+		{1, "127.0.0.1:7050", RawBytes("ConsenterPubKey-1"), RawBytes("ConsenterSignCert-1"), []RawBytes{{1, 2, 3}, {4, 5, 6}}},
+		{2, "127.0.0.1:7051", RawBytes("ConsenterPubKey-2"), RawBytes("ConsenterSignCert-2"), []RawBytes{{1, 2, 3}, {4, 5, 6}}},
 	}
 
 	anc := &AssemblerNodeConfig{

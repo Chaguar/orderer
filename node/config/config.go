@@ -40,7 +40,9 @@ type BatcherInfo struct {
 	Endpoint   string
 	TLSCACerts []RawBytes
 	PublicKey  RawBytes
-	TLSCert    RawBytes
+	// SignCert is the node's PEM-encoded signing certificate.
+	SignCert RawBytes
+	TLSCert  RawBytes
 }
 
 type ShardInfo struct {
@@ -61,9 +63,11 @@ type Party struct {
 }
 
 type ConsenterInfo struct {
-	PartyID    types.PartyID
-	Endpoint   string
-	PublicKey  RawBytes
+	PartyID   types.PartyID
+	Endpoint  string
+	PublicKey RawBytes
+	// SignCert is the node's PEM-encoded signing certificate.
+	SignCert   RawBytes
 	TLSCACerts []RawBytes
 }
 
@@ -72,7 +76,9 @@ type AssemblerInfo struct {
 	Endpoint   string
 	TLSCACerts []RawBytes
 	PublicKey  RawBytes
-	TLSCert    RawBytes
+	// SignCert is the node's PEM-encoded signing certificate.
+	SignCert RawBytes
+	TLSCert  RawBytes
 }
 
 type RouterInfo struct {

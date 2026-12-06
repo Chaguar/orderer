@@ -29,6 +29,7 @@ import (
 	"github.com/Chaguar/common/common/policies"
 	"github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
+	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/configstore"
 	"github.com/Chaguar/orderer/common/deliver"
 	"github.com/Chaguar/orderer/common/monitoring"
@@ -38,10 +39,12 @@ import (
 	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/config"
 	"github.com/Chaguar/orderer/config/generate"
+	nodeconfig "github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	node_ledger "github.com/Chaguar/orderer/node/ledger"
 	"github.com/Chaguar/orderer/test/mocks"
 	"github.com/Chaguar/orderer/testutil"
+	"github.com/Chaguar/orderer/testutil/cryptogenutil"
 	"github.com/Chaguar/orderer/testutil/signutil"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
@@ -531,6 +534,69 @@ func TestExtractAssemblers(t *testing.T) {
 		require.NotEmpty(t, assembler.TLSCert)
 		require.Equal(t, len(assembler.TLSCert), len(sharedPartyConfig.AssemblerConfig.NodeConfig.ServerTlsCert))
 	}
+}
+
+// TestExtractNodeInfosCarrySignCerts verifies that the batcher, consenter and assembler infos extracted from the
+// shared config carry each node's signing certificate, also when its key is not an ECDSA key.
+func TestExtractNodeInfosCarrySignCerts(t *testing.T) {
+	for _, keyAlg := range []string{cryptogen.ED25519, cryptogen.MLDSA65} {
+		t.Run(keyAlg, func(t *testing.T) {
+			const numParties = 2
+			signCerts := cryptogenutil.SignCerts(t, keyAlg, 3*numParties)
+
+			var parties []*ordererpb.PartyConfig
+			for i := range numParties {
+				parties = append(parties, &ordererpb.PartyConfig{
+					PartyID: uint32(i + 1),
+					ConsenterConfig: &ordererpb.ConsenterNodeConfig{
+						NodeConfig: &ordererpb.NodeConfig{Host: "127.0.0.1", Port: 7050, SignCert: signCerts[3*i]},
+					},
+					AssemblerConfig: &ordererpb.AssemblerNodeConfig{
+						NodeConfig: &ordererpb.NodeConfig{Host: "127.0.0.1", Port: 7060, SignCert: signCerts[3*i+1]},
+					},
+					BatchersConfig: []*ordererpb.BatcherNodeConfig{{
+						ShardId:    1,
+						NodeConfig: &ordererpb.NodeConfig{Host: "127.0.0.1", Port: 7070, SignCert: signCerts[3*i+2]},
+					}},
+				})
+			}
+			conf := &config.Configuration{SharedConfig: &ordererpb.SharedConfig{PartiesConfig: parties}}
+
+			shards := conf.ExtractShards()
+			require.Len(t, shards, 1)
+			require.Len(t, shards[0].Batchers, len(parties))
+			for i, batcher := range shards[0].Batchers {
+				requireNodeSignCert(t, parties[i].BatchersConfig[0].NodeConfig.SignCert, batcher.SignCert, batcher.PublicKey)
+			}
+
+			consenters := conf.ExtractConsenters()
+			require.Len(t, consenters, len(parties))
+			for i, consenter := range consenters {
+				requireNodeSignCert(t, parties[i].ConsenterConfig.NodeConfig.SignCert, consenter.SignCert, consenter.PublicKey)
+			}
+
+			assemblers := conf.ExtractAssemblers()
+			require.Len(t, assemblers, len(parties))
+			for i, assembler := range assemblers {
+				requireNodeSignCert(t, parties[i].AssemblerConfig.NodeConfig.SignCert, assembler.SignCert, assembler.PublicKey)
+			}
+		})
+	}
+}
+
+// requireNodeSignCert checks that a node info carries the expected signing certificate, and the public key of that
+// certificate.
+func requireNodeSignCert(t *testing.T, expectedSignCert []byte, signCert, publicKey nodeconfig.RawBytes) {
+	t.Helper()
+	require.Equal(t, expectedSignCert, []byte(signCert))
+
+	cert, err := utils.Parsex509Cert(expectedSignCert)
+	require.NoError(t, err)
+	block, _ := pem.Decode(publicKey)
+	require.NotNil(t, block)
+	extractedPublicKey, err := x509.ParsePKIXPublicKey(block.Bytes)
+	require.NoError(t, err)
+	require.Equal(t, cert.PublicKey, extractedPublicKey)
 }
 
 func TestExtractAssemblerAddresses(t *testing.T) {

@@ -1304,7 +1304,8 @@ func createStubConsenters(t *testing.T, dir string, parties []types.PartyID) []*
 		sk, err := tx.CreateECDSAPrivateKey(consenterConfig.SigningPrivateKey)
 		require.NoError(t, err)
 		require.NotNil(t, sk)
-		pk := utils.GetPublicKeyFromCertificate(partyConfig.ConsenterConfig.NodeConfig.SignCert)
+		pk, err := utils.GetPublicKeyFromCertificate(partyConfig.ConsenterConfig.NodeConfig.SignCert)
+		require.NoError(t, err)
 		stubConsenter := NewStubConsenter(t, i, &node{
 			GRPCServer: srv,
 			TLSCert:    consenterConfig.TLSCertificateFile,

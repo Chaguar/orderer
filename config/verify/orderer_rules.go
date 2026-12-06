@@ -9,6 +9,7 @@ package verify
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -57,7 +58,8 @@ type DefaultOrdererRules struct{}
 //  5. OrdererEndpoints for each organization must be defined, non-empty,
 //     and include both "broadcast" and "deliver" roles.
 //  6. ConsenterMapping must be consistent with the consenters defined in the shared config.
-//  7. Each consenter in the ConsenterMapping must have a matching organization.
+//  7. Consenter IDs in the ConsenterMapping must be unique and within the uint16 range, and each consenter
+//     must have a matching organization.
 //  8. Party TLS CA certificates in SharedConfig must match the orderer organization MSP.
 //  9. BlockValidationPolicy must be consistent with the current consenters.
 //  10. Party certificates must be valid, with expiration enforced for genesis
@@ -142,18 +144,19 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 		orgMap[org.MSPID()] = org
 	}
 
-	partyOrgMap := make(map[uint32]channelconfig.OrdererOrg, len(ordererConfig.Consenters()))
-	for _, consenter := range ordererConfig.Consenters() {
-		if consenter == nil {
-			return errors.New("consenter config is nil")
-		}
+	partyMSPIDs, err := PartyMSPIDs(ordererConfig.Consenters())
+	if err != nil {
+		return fmt.Errorf("invalid consenter mapping: %w", err)
+	}
 
-		org, exists := orgMap[consenter.MspId]
+	partyOrgMap := make(map[uint32]channelconfig.OrdererOrg, len(partyMSPIDs))
+	for _, partyID := range slices.Sorted(maps.Keys(partyMSPIDs)) {
+		org, exists := orgMap[partyMSPIDs[partyID]]
 		if !exists {
-			return fmt.Errorf("missing orderer organization for party %d", consenter.Id)
+			return fmt.Errorf("missing orderer organization for party %d", partyID)
 		}
 
-		partyOrgMap[consenter.Id] = org
+		partyOrgMap[uint32(partyID)] = org
 	}
 
 	// 8.
