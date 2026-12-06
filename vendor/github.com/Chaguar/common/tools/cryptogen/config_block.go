@@ -36,7 +36,13 @@ type ConfigBlockParameters struct {
 	// organization: each MSP gets a NodeOUs-enabled config.yaml and admin authority is
 	// conveyed by the admin OU instead of by admincerts. Defaults to false.
 	EnableNodeOUs bool
-	ArmaMetaBytes []byte
+	// PublicKeyAlgorithm is the key algorithm of every generated key: the signing and TLS CAs,
+	// the nodes, the users, and the admin. It is one of ECDSA ("ecdsa"), ED25519 ("ed25519"),
+	// MLDSA44 ("mldsa44"), MLDSA65 ("mldsa65"), or MLDSA87 ("mldsa87"), and empty means ECDSA.
+	// An organization that already exists keeps its CAs, so extending it with another algorithm
+	// is an error.
+	PublicKeyAlgorithm string
+	ArmaMetaBytes      []byte
 }
 
 // OrganizationParameters represents the properties of an organization.
@@ -159,7 +165,7 @@ func CreateOrExtendProfileWithCrypto(conf *ConfigBlockParameters) (*configtxgen.
 		}
 		profile.Orderer.ConsenterMapping = append(profile.Orderer.ConsenterMapping, allConsenters...)
 
-		spec := createOrgSpec(&o)
+		spec := createOrgSpec(&o, conf.PublicKeyAlgorithm)
 		spec.EnableNodeOUs = conf.EnableNodeOUs
 		switch orgOU(&o) {
 		case PeerOU:
@@ -202,7 +208,7 @@ func orgOU(o *OrganizationParameters) string {
 	}
 }
 
-func createOrgSpec(o *OrganizationParameters) OrgSpec {
+func createOrgSpec(o *OrganizationParameters, keyAlg string) OrgSpec {
 	ordererNodeCount := len(o.ConsenterNodes) + len(o.OrdererNodes)
 	peerNodeCount := len(o.PeerNodes)
 	nodeSpecs := make([]NodeSpec, 0, ordererNodeCount+peerNodeCount)
@@ -213,6 +219,7 @@ func createOrgSpec(o *OrganizationParameters) OrgSpec {
 			SANS:               n.SANS,
 			Party:              n.PartyName,
 			OrganizationalUnit: OrdererOU,
+			PublicKeyAlgorithm: keyAlg,
 		})
 	}
 	for _, n := range o.OrdererNodes {
@@ -222,6 +229,7 @@ func createOrgSpec(o *OrganizationParameters) OrgSpec {
 			SANS:               n.SANS,
 			Party:              n.PartyName,
 			OrganizationalUnit: OrdererOU,
+			PublicKeyAlgorithm: keyAlg,
 		})
 	}
 	for _, n := range o.PeerNodes {
@@ -231,6 +239,7 @@ func createOrgSpec(o *OrganizationParameters) OrgSpec {
 			SANS:               n.SANS,
 			Party:              n.PartyName,
 			OrganizationalUnit: PeerOU,
+			PublicKeyAlgorithm: keyAlg,
 		})
 	}
 
@@ -238,10 +247,12 @@ func createOrgSpec(o *OrganizationParameters) OrgSpec {
 		Name:   o.Name,
 		Domain: o.Domain,
 		CA: NodeSpec{
-			Hostname:   "ca." + o.Domain,
-			CommonName: o.Name + "-CA",
+			Hostname:           "ca." + o.Domain,
+			CommonName:         o.Name + "-CA",
+			PublicKeyAlgorithm: keyAlg,
 		},
 		Users: UsersSpec{
+			PublicKeyAlgorithm: keyAlg,
 			Specs: []UserSpec{
 				{Name: "client"},
 			},

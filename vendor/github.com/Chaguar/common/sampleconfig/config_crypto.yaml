@@ -129,7 +129,8 @@ PeerOrgs:
     # "Users"
     # ---------------------------------------------------------------------------
     # Count: The number of user accounts _in addition_ to Admin
-    # PublicKeyAlgorithm: Users' key algorithm ("ecdsa", "ed25519", "mldsa44", "mldsa65", or "mldsa87")
+    # PublicKeyAlgorithm: Users' key algorithm ("ecdsa", "ed25519", "mldsa44", "mldsa65", or "mldsa87").
+    #                     The pregenerated Admin user uses it too.
     # Specs: Explicit user definitions. Each Spec entry may set:
     #   - Name: (Required) the user's name; the credential is placed at
     #           users/<Name>@<Domain>, same as any other user.
