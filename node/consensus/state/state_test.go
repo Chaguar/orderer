@@ -238,6 +238,7 @@ func TestStateSerializeDeserialize(t *testing.T) {
 				},
 				DurableWatermark: 7,
 				Timestamp:        time.Unix(1_700_000_000, 123_456_789).UTC(),
+				PruneDecision:    42,
 				AppContext:       []byte{1},
 			},
 		},
@@ -273,7 +274,8 @@ func TestStateString(t *testing.T) {
 		Complaints: []consensus_state.Complaint{
 			{ShardTerm: consensus_state.ShardTerm{Shard: 1, Term: 1}, Signer: 2},
 		},
-		Timestamp: time.Unix(42, 0).UTC(),
+		Timestamp:     time.Unix(42, 0).UTC(),
+		PruneDecision: 7,
 	}
 
 	// Test that String() returns a non-empty string
@@ -286,6 +288,7 @@ func TestStateString(t *testing.T) {
 	assert.Contains(t, str, "PrunePoints: 0")
 	assert.Contains(t, str, "DurableWatermark: 0")
 	assert.Contains(t, str, "Timestamp: 1970-01-01T00:00:42Z")
+	assert.Contains(t, str, "PruneDecision: 7")
 	assert.Contains(t, str, "Pending: none")
 	assert.Contains(t, str, "Complaints: 1")
 	assert.Contains(t, str, "Complaint: Signer: 2")
@@ -1344,4 +1347,17 @@ func TestStateDeserializeRejectsUnsortedPrunePoints(t *testing.T) {
 			require.ErrorContains(t, s.Deserialize(raw), "prune points are not sorted")
 		})
 	}
+}
+
+// TestRaisePruneDecision verifies that RaisePruneDecision raises the prune decision and never lowers it.
+func TestRaisePruneDecision(t *testing.T) {
+	var s consensus_state.State
+	s.RaisePruneDecision(5)
+	require.Equal(t, types.DecisionNum(5), s.PruneDecision)
+
+	s.RaisePruneDecision(3)
+	require.Equal(t, types.DecisionNum(5), s.PruneDecision)
+
+	s.RaisePruneDecision(7)
+	require.Equal(t, types.DecisionNum(7), s.PruneDecision)
 }
