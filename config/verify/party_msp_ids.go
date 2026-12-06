@@ -16,8 +16,9 @@ import (
 )
 
 // PartyMSPIDs maps each party to the MSP ID of its organization, as the consenter mapping of the orderer config
-// declares it. All the nodes of a party belong to that organization, so the MSP ID identifies the MSP of every
-// node of the party, not only of its consenter. A party that is not in the consenter mapping is not in the map.
+// declares it. Every node of a party is expected to have an identity of that organization's MSP, so the MSP ID is
+// used for all of the party's nodes, not only its consenter. A party that is not in the consenter mapping is not in
+// the map.
 func PartyMSPIDs(consenters []*common.Consenter) (map[arma_types.PartyID]string, error) {
 	partyMSPIDs := make(map[arma_types.PartyID]string, len(consenters))
 	for _, consenter := range consenters {

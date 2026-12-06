@@ -7,20 +7,14 @@ SPDX-License-Identifier: Apache-2.0
 package utils
 
 import (
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
-	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
+	"github.com/Chaguar/common/tools/cryptogen"
+	"github.com/Chaguar/orderer/testutil/cryptogenutil"
 	"github.com/Chaguar/orderer/testutil/tlsgen"
 
 	"github.com/stretchr/testify/require"
@@ -53,41 +47,55 @@ func TestReadPemFile(t *testing.T) {
 }
 
 func TestGetPublicKeyFromCertificate(t *testing.T) {
-	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	_, ed25519Key, err := ed25519.GenerateKey(rand.Reader)
-	require.NoError(t, err)
+	for _, keyAlg := range []string{cryptogen.ECDSA, cryptogen.ED25519, cryptogen.MLDSA65} {
+		t.Run(keyAlg, func(t *testing.T) {
+			signCert := cryptogenutil.SignCerts(t, keyAlg, 1)[0]
+			cert, err := Parsex509Cert(signCert)
+			require.NoError(t, err)
 
-	for _, tc := range []struct {
-		name string
-		key  crypto.Signer
-	}{
-		{name: "ECDSA", key: ecdsaKey},
-		{name: "Ed25519", key: ed25519Key},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			pemPublicKey := GetPublicKeyFromCertificate(selfSignedCertPEM(t, tc.key))
+			pemPublicKey, err := GetPublicKeyFromCertificate(signCert)
+			require.NoError(t, err)
 
 			block, _ := pem.Decode(pemPublicKey)
 			require.NotNil(t, block)
 			require.Equal(t, "PUBLIC KEY", block.Type)
 			publicKey, err := x509.ParsePKIXPublicKey(block.Bytes)
 			require.NoError(t, err)
-			require.Equal(t, tc.key.Public(), publicKey)
+			require.Equal(t, cert.PublicKey, publicKey)
+
+			// A PEM public key is returned as is.
+			samePublicKey, err := GetPublicKeyFromCertificate(pemPublicKey)
+			require.NoError(t, err)
+			require.Equal(t, pemPublicKey, samePublicKey)
 		})
 	}
 }
 
-// selfSignedCertPEM returns a PEM-encoded certificate of key, signed by key itself.
-func selfSignedCertPEM(t *testing.T, key crypto.Signer) []byte {
-	t.Helper()
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "node"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
+func TestGetPublicKeyFromCertificateErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		signCert []byte
+		errMsg   string
+	}{
+		{
+			name:     "not PEM-encoded",
+			signCert: []byte("not a PEM block"),
+			errMsg:   "the signing certificate is not PEM-encoded",
+		},
+		{
+			name:     "unexpected PEM block",
+			signCert: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{1, 2, 3}}),
+			errMsg:   `unexpected PEM block "PRIVATE KEY" in the signing certificate`,
+		},
+		{
+			name:     "certificate that does not parse",
+			signCert: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte{1, 2, 3}}),
+			errMsg:   "failed parsing the signing certificate",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := GetPublicKeyFromCertificate(tc.signCert)
+			require.ErrorContains(t, err, tc.errMsg)
+		})
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
-	require.NoError(t, err)
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }

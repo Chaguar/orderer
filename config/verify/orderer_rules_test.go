@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -257,8 +258,38 @@ func TestValidateNewConfig_ConsenterConsistency(t *testing.T) {
 }
 
 func TestValidateNewConfig_ConsenterWithoutOrdererOrganization(t *testing.T) {
-	_, env, _, _, _, _, _ := setupOrdererRulesTest(t, 1)
+	_, env, _, _, _, _, _ := setupOrdererRulesTest(t, 2)
 
+	// Both consenters have an MSP ID without an orderer organization, and the consenter mapping lists party 2 first.
+	// Rule 7 names the lowest party ID, not the first consenter of the mapping.
+	env = updateConsenterMapping(t, env, func(orderers *common.Orderers) {
+		slices.Reverse(orderers.ConsenterMapping)
+		for _, consenter := range orderers.ConsenterMapping {
+			consenter.MspId = "unknown-msp"
+		}
+	})
+
+	err := (&verify.DefaultOrdererRules{}).ValidateNewConfig(env, factory.GetDefault(), types.PartyID(1))
+	require.EqualError(t, err, "missing orderer organization for party 1")
+}
+
+func TestValidateNewConfig_DuplicateConsenterID(t *testing.T) {
+	_, env, _, _, _, _, _ := setupOrdererRulesTest(t, 2)
+
+	// Replace the consenter of party 2 with a second copy of the consenter of party 1. Rule 6 matches both to party
+	// 1, so rule 7 is the first rule to reject the mapping.
+	env = updateConsenterMapping(t, env, func(orderers *common.Orderers) {
+		require.Equal(t, uint32(1), orderers.ConsenterMapping[0].Id)
+		orderers.ConsenterMapping[1] = proto.Clone(orderers.ConsenterMapping[0]).(*common.Consenter)
+	})
+
+	err := (&verify.DefaultOrdererRules{}).ValidateNewConfig(env, factory.GetDefault(), types.PartyID(1))
+	require.EqualError(t, err, "invalid consenter mapping: duplicate consenter ID 1")
+}
+
+// updateConsenterMapping applies update to the consenter mapping of the config in env.
+func updateConsenterMapping(t *testing.T, env *common.Envelope, update func(*common.Orderers)) *common.Envelope {
+	t.Helper()
 	payload, err := protoutil.UnmarshalPayload(env.Payload)
 	require.NoError(t, err)
 	cfgEnv := &common.ConfigEnvelope{}
@@ -267,14 +298,11 @@ func TestValidateNewConfig_ConsenterWithoutOrdererOrganization(t *testing.T) {
 	orderersVal := cfgEnv.Config.ChannelGroup.Groups["Orderer"].Values["Orderers"]
 	orderers := &common.Orderers{}
 	require.NoError(t, proto.Unmarshal(orderersVal.Value, orderers))
-	orderers.ConsenterMapping[0].MspId = "unknown-msp"
+	update(orderers)
 	orderersVal.Value = protoutil.MarshalOrPanic(orderers)
-
 	payload.Data = protoutil.MarshalOrPanic(cfgEnv)
-	env.Payload = protoutil.MarshalOrPanic(payload)
 
-	err = (&verify.DefaultOrdererRules{}).ValidateNewConfig(env, factory.GetDefault(), types.PartyID(1))
-	require.EqualError(t, err, fmt.Sprintf("missing orderer organization for party %d", orderers.ConsenterMapping[0].Id))
+	return &common.Envelope{Payload: protoutil.MarshalOrPanic(payload), Signature: env.Signature}
 }
 
 func TestValidateNewConfig_CertificateExpiration(t *testing.T) {

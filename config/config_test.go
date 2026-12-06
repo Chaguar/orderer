@@ -7,13 +7,10 @@ SPDX-License-Identifier: Apache-2.0
 package config_test
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
-	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -32,6 +29,7 @@ import (
 	"github.com/Chaguar/common/common/policies"
 	"github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
+	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/configstore"
 	"github.com/Chaguar/orderer/common/deliver"
 	"github.com/Chaguar/orderer/common/monitoring"
@@ -46,6 +44,7 @@ import (
 	node_ledger "github.com/Chaguar/orderer/node/ledger"
 	"github.com/Chaguar/orderer/test/mocks"
 	"github.com/Chaguar/orderer/testutil"
+	"github.com/Chaguar/orderer/testutil/cryptogenutil"
 	"github.com/Chaguar/orderer/testutil/signutil"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
@@ -540,41 +539,48 @@ func TestExtractAssemblers(t *testing.T) {
 // TestExtractNodeInfosCarrySignCerts verifies that the batcher, consenter and assembler infos extracted from the
 // shared config carry each node's signing certificate, also when its key is not an ECDSA key.
 func TestExtractNodeInfosCarrySignCerts(t *testing.T) {
-	var parties []*ordererpb.PartyConfig
-	for partyID := uint32(1); partyID <= 2; partyID++ {
-		parties = append(parties, &ordererpb.PartyConfig{
-			PartyID: partyID,
-			ConsenterConfig: &ordererpb.ConsenterNodeConfig{
-				NodeConfig: &ordererpb.NodeConfig{Host: "127.0.0.1", Port: 7050, SignCert: ed25519SignCertPEM(t)},
-			},
-			AssemblerConfig: &ordererpb.AssemblerNodeConfig{
-				NodeConfig: &ordererpb.NodeConfig{Host: "127.0.0.1", Port: 7060, SignCert: ed25519SignCertPEM(t)},
-			},
-			BatchersConfig: []*ordererpb.BatcherNodeConfig{{
-				ShardId:    1,
-				NodeConfig: &ordererpb.NodeConfig{Host: "127.0.0.1", Port: 7070, SignCert: ed25519SignCertPEM(t)},
-			}},
+	for _, keyAlg := range []string{cryptogen.ED25519, cryptogen.MLDSA65} {
+		t.Run(keyAlg, func(t *testing.T) {
+			const numParties = 2
+			signCerts := cryptogenutil.SignCerts(t, keyAlg, 3*numParties)
+
+			var parties []*ordererpb.PartyConfig
+			for i := range numParties {
+				parties = append(parties, &ordererpb.PartyConfig{
+					PartyID: uint32(i + 1),
+					ConsenterConfig: &ordererpb.ConsenterNodeConfig{
+						NodeConfig: &ordererpb.NodeConfig{Host: "127.0.0.1", Port: 7050, SignCert: signCerts[3*i]},
+					},
+					AssemblerConfig: &ordererpb.AssemblerNodeConfig{
+						NodeConfig: &ordererpb.NodeConfig{Host: "127.0.0.1", Port: 7060, SignCert: signCerts[3*i+1]},
+					},
+					BatchersConfig: []*ordererpb.BatcherNodeConfig{{
+						ShardId:    1,
+						NodeConfig: &ordererpb.NodeConfig{Host: "127.0.0.1", Port: 7070, SignCert: signCerts[3*i+2]},
+					}},
+				})
+			}
+			conf := &config.Configuration{SharedConfig: &ordererpb.SharedConfig{PartiesConfig: parties}}
+
+			shards := conf.ExtractShards()
+			require.Len(t, shards, 1)
+			require.Len(t, shards[0].Batchers, len(parties))
+			for i, batcher := range shards[0].Batchers {
+				requireNodeSignCert(t, parties[i].BatchersConfig[0].NodeConfig.SignCert, batcher.SignCert, batcher.PublicKey)
+			}
+
+			consenters := conf.ExtractConsenters()
+			require.Len(t, consenters, len(parties))
+			for i, consenter := range consenters {
+				requireNodeSignCert(t, parties[i].ConsenterConfig.NodeConfig.SignCert, consenter.SignCert, consenter.PublicKey)
+			}
+
+			assemblers := conf.ExtractAssemblers()
+			require.Len(t, assemblers, len(parties))
+			for i, assembler := range assemblers {
+				requireNodeSignCert(t, parties[i].AssemblerConfig.NodeConfig.SignCert, assembler.SignCert, assembler.PublicKey)
+			}
 		})
-	}
-	conf := &config.Configuration{SharedConfig: &ordererpb.SharedConfig{PartiesConfig: parties}}
-
-	shards := conf.ExtractShards()
-	require.Len(t, shards, 1)
-	require.Len(t, shards[0].Batchers, len(parties))
-	for i, batcher := range shards[0].Batchers {
-		requireNodeSignCert(t, parties[i].BatchersConfig[0].NodeConfig.SignCert, batcher.SignCert, batcher.PublicKey)
-	}
-
-	consenters := conf.ExtractConsenters()
-	require.Len(t, consenters, len(parties))
-	for i, consenter := range consenters {
-		requireNodeSignCert(t, parties[i].ConsenterConfig.NodeConfig.SignCert, consenter.SignCert, consenter.PublicKey)
-	}
-
-	assemblers := conf.ExtractAssemblers()
-	require.Len(t, assemblers, len(parties))
-	for i, assembler := range assemblers {
-		requireNodeSignCert(t, parties[i].AssemblerConfig.NodeConfig.SignCert, assembler.SignCert, assembler.PublicKey)
 	}
 }
 
@@ -591,22 +597,6 @@ func requireNodeSignCert(t *testing.T, expectedSignCert []byte, signCert, public
 	extractedPublicKey, err := x509.ParsePKIXPublicKey(block.Bytes)
 	require.NoError(t, err)
 	require.Equal(t, cert.PublicKey, extractedPublicKey)
-}
-
-// ed25519SignCertPEM returns a PEM-encoded, self-signed certificate of a new Ed25519 key.
-func ed25519SignCertPEM(t *testing.T) []byte {
-	t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	require.NoError(t, err)
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "node"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
-	require.NoError(t, err)
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
 func TestExtractAssemblerAddresses(t *testing.T) {

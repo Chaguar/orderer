@@ -58,7 +58,8 @@ type DefaultOrdererRules struct{}
 //  5. OrdererEndpoints for each organization must be defined, non-empty,
 //     and include both "broadcast" and "deliver" roles.
 //  6. ConsenterMapping must be consistent with the consenters defined in the shared config.
-//  7. Each consenter in the ConsenterMapping must have a matching organization.
+//  7. Consenter IDs in the ConsenterMapping must be unique and within the uint16 range, and each consenter
+//     must have a matching organization.
 //  8. Party TLS CA certificates in SharedConfig must match the orderer organization MSP.
 //  9. BlockValidationPolicy must be consistent with the current consenters.
 //  10. Party certificates must be valid, with expiration enforced for genesis
@@ -145,7 +146,7 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 
 	partyMSPIDs, err := PartyMSPIDs(ordererConfig.Consenters())
 	if err != nil {
-		return err
+		return fmt.Errorf("invalid consenter mapping: %w", err)
 	}
 
 	partyOrgMap := make(map[uint32]channelconfig.OrdererOrg, len(partyMSPIDs))
