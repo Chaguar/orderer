@@ -10,7 +10,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/pem"
 	"fmt"
 
@@ -35,7 +34,9 @@ func (v ECDSAVerifier) VerifySignature(id types.NodeIdentity, msg, sig []byte) e
 		return nil
 	}
 
-	return fmt.Errorf("signature %s of %s", base64.StdEncoding.EncodeToString(sig), id.String())
+	// The signature is left out of the error, so that a junk signature of any size is not logged. Its length is kept,
+	// to tell an empty or cut-off signature from one made with another key.
+	return fmt.Errorf("%d-byte signature of %s does not verify", len(sig), id.String())
 }
 
 // AddPublicKeyToVerifier adds a public key to the verifier map after parsing it from PEM format.
