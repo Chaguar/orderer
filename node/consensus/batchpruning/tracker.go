@@ -164,26 +164,30 @@ func highestPrunable(
 	best := pruned
 	// reach is the last decision that commits a batch committed so far.
 	reach := pruned
-	consider := func(d types.DecisionNum) {
-		if d > best && reach <= d && runs.unbroken() {
-			best = d
-		}
-	}
-
 	for _, d := range decisions {
+		// The decisions above the durable watermark are committed but not durable yet, so they cannot be
+		// pruned. Their batches still count in lastCommit.
 		if d.num > durable {
 			break
 		}
-		// The decisions just before d commit no batch, so they have the runs and the reach of the one before.
-		consider(d.num - 1)
 		for _, b := range d.batches {
 			reach = max(reach, lastCommit[b])
 			runs.add(b)
 		}
-		consider(d.num)
+		if reach <= d.num && runs.unbroken() {
+			best = d.num
+		}
 	}
-	consider(durable)
-	return best
+
+	// The decisions after best, up to the next one that commits batches, commit none: they hold the same batches
+	// as best, so they qualify too. reach is the number of a decision that commits batches, so it cannot fall
+	// among them.
+	for _, d := range decisions {
+		if d.num > best {
+			return min(d.num-1, durable)
+		}
+	}
+	return durable
 }
 
 // lastCommits returns the last decision that commits each batch of the decisions and of committing, the batches
