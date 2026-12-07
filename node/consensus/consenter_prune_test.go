@@ -44,6 +44,13 @@ func commitSeqs(
 	}
 }
 
+// commitState tracks, through TrackBatches, decision num with state st and no batches, as committing it does.
+func commitState(t *testing.T, c *consensus.Consenter, num arma_types.DecisionNum, st *state.State) {
+	hdr := headerWithBatches(t, num)
+	hdr.State = st
+	c.TrackBatches(hdr)
+}
+
 func TestConsenterPrunePointFollowsWatermark(t *testing.T) {
 	c := createConsenter(testutil.CreateLogger(t, 0))
 	commitSeqs(t, c, []arma_types.BatchSequence{0, 1, 2, 3}, []arma_types.DecisionNum{1, 2, 3, 4})
@@ -52,12 +59,14 @@ func TestConsenterPrunePointFollowsWatermark(t *testing.T) {
 	require.Equal(t, arma_types.DecisionNum(2), next.DurableWatermark)
 	require.Equal(t, arma_types.DecisionNum(2), next.PruneDecision)
 	require.Equal(t, arma_types.BatchSequence(2), next.PrunePoint(1, 1))
+	commitState(t, c, 5, next)
 
 	prev := next.Clone()
 	prev.AssemblerHeights = pruneState(4, 0).AssemblerHeights
 	next, _, _ = c.SimulateStateTransition(prev, 0, time.Time{}, testutil.PartyIDs(4), nil)
 	require.Equal(t, arma_types.DecisionNum(4), next.PruneDecision)
 	require.Equal(t, arma_types.BatchSequence(4), next.PrunePoint(1, 1))
+	commitState(t, c, 6, next)
 
 	next, _, _ = c.SimulateStateTransition(next, 0, time.Time{}, testutil.PartyIDs(4), nil)
 	require.Equal(t, arma_types.DecisionNum(4), next.PruneDecision)
@@ -212,9 +221,7 @@ func TestConsenterPruneDecisionAfterCommit(t *testing.T) {
 	next, _, _ := c.SimulateStateTransition(pruneState(2, 0), 0, time.Time{}, testutil.PartyIDs(4), nil)
 	require.Equal(t, arma_types.DecisionNum(2), next.PruneDecision)
 
-	hdr := headerWithBatches(t, 5)
-	hdr.State = next
-	c.TrackBatches(hdr)
+	commitState(t, c, 5, next)
 	require.Equal(t, 2, c.BatchPruning.Size())
 
 	prev := next.Clone()

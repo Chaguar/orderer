@@ -95,6 +95,9 @@ func (t *Tracker) DropThrough(num types.DecisionNum) {
 // current prune points. The returned prune points are those that rise, in no particular order. Advance reads
 // the tracker and never changes it.
 //
+// The tracker must hold only decisions after pruned: dropping the decisions at or below the prune decision of
+// each decision as it commits keeps it so.
+//
 // Advance walks every decision after pruned. A seq that is never committed (a hole) stops the prune decision,
 // so from then on the tracker, and each walk, grow with every decision. This is accepted while holes are rare.
 func (t *Tracker) Advance(
@@ -109,9 +112,8 @@ func (t *Tracker) Advance(
 		return pruned, nil
 	}
 
-	decisions := decisionsAfter(t.decisions, pruned)
-	next := highestPrunable(decisions, pruned, durable, prunePoint, committing)
-	return next, prunePointsAt(decisions, next, prunePoint)
+	next := highestPrunable(t.decisions, pruned, durable, prunePoint, committing)
+	return next, prunePointsAt(t.decisions, next, prunePoint)
 }
 
 // Size returns the number of batches the tracker holds.
@@ -145,14 +147,6 @@ func committedBatches(hdr *state.Header) ([]BatchKey, error) {
 		batches = append(batches, BatchKey{Shard: shard, Primary: primary, Seq: seq})
 	}
 	return batches, nil
-}
-
-// decisionsAfter returns the decisions after num.
-func decisionsAfter(decisions []decision, num types.DecisionNum) []decision {
-	for len(decisions) > 0 && decisions[0].num <= num {
-		decisions = decisions[1:]
-	}
-	return decisions
 }
 
 // highestPrunable returns the highest decision d, from pruned up to durable, at which every run of the decisions
