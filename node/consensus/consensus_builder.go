@@ -496,7 +496,12 @@ func configureComm(c *Consensus) {
 			tlsCAs = append(tlsCAs, caCert)
 		}
 
-		identity := comm.NewMemberIdentity(partyMSPIDs[node.PartyID], node.SignCert)
+		mspID, exists := partyMSPIDs[node.PartyID]
+		if !exists {
+			// The consenter stays a member, with an identity no MSP deserializes, so it cannot authenticate.
+			c.Logger.Errorf("Consenter %d cannot authenticate: no MSP ID for its party in the consenter mapping", node.PartyID)
+		}
+		identity := comm.NewMemberIdentity(mspID, node.SignCert)
 
 		remotesNodes = append(remotesNodes, comm.RemoteNode{
 			NodeCerts: comm.NodeCerts{
@@ -553,6 +558,12 @@ func setupComm(c *Consensus) {
 
 // getSelfID returns the cluster identity of the consenter of partyID, built as configureComm builds the identities of
 // the cluster members.
+//
+// The self identity is set once, when the communication is set up, and a dynamic reconfiguration does not refresh it.
+// It stays valid: the identity is made of the party's MSP ID and the consenter's signing certificate. A party's MSP ID
+// never changes, since an organization cannot change its MSP ID and a party cannot move to another organization under
+// the same party ID; and a change of the consenter's own signing certificate requires a restart
+// (config.IsNodeConfigChangeRestartRequired), which sets the communication up again.
 func getSelfID(consenterInfos []node_config.ConsenterInfo, partyID arma_types.PartyID, partyMSPIDs map[arma_types.PartyID]string) []byte {
 	for _, ci := range consenterInfos {
 		if ci.PartyID == partyID {

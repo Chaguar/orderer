@@ -275,7 +275,12 @@ func (c *ClusterService) ConfigureNodeCerts(newNodes []*common.Consenter, config
 		c.Membership = &MembersConfig{}
 	}
 
-	c.Logger.Infof("Updating nodes identity, nodes: %v", newNodes)
+	// Log only the node IDs: each identity holds a full signing certificate, several KB for ML-DSA.
+	nodeIDs := make([]uint32, 0, len(newNodes))
+	for _, node := range newNodes {
+		nodeIDs = append(nodeIDs, node.Id)
+	}
+	c.Logger.Infof("Updating nodes identity, node IDs: %v", nodeIDs)
 
 	c.Membership.MemberMapping = make(map[uint64][]byte)
 	c.Membership.memberMSPIdentities = make(map[uint64]msp.Identity)
