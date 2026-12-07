@@ -142,8 +142,17 @@ func NewSignerOfKey(t *testing.T, key *ecdsa.PrivateKey, mspID string) (*TestSig
 }
 
 // NewSignerOfCert returns a signer over key whose identity is signCert, the PEM-encoded certificate of the key, in the
-// MSP mspID. Unlike the self-signed certificate of NewSignerOfKey, signCert can be one that an MSP trusts.
-func NewSignerOfCert(key *ecdsa.PrivateKey, signCert []byte, mspID string) *TestSigner {
+// MSP mspID. Unlike the self-signed certificate of NewSignerOfKey, signCert can be one that an MSP trusts. It fails
+// the test if signCert does not hold the public key of key.
+func NewSignerOfCert(t *testing.T, key *ecdsa.PrivateKey, signCert []byte, mspID string) *TestSigner {
+	t.Helper()
+
+	block, _ := pem.Decode(signCert)
+	require.NotNil(t, block, "signCert is not PEM-encoded")
+	cert, err := x509.ParseCertificate(block.Bytes)
+	require.NoError(t, err)
+	require.True(t, key.PublicKey.Equal(cert.PublicKey), "signCert does not hold the public key of key")
+
 	return &TestSigner{
 		signer:  crypto.ECDSASigner(*key),
 		creator: &msp.SerializedIdentity{Mspid: mspID, IdBytes: signCert},

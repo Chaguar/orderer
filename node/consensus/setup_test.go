@@ -177,7 +177,7 @@ func setupConsensusTest(t *testing.T, ca tlsgen.CA, numParties int, genesisBlock
 		conf := makeConf(t, dir, ca, consenterNodes[i], partyID, consentersInfo, batchersInfo)
 		configs = append(configs, conf)
 
-		signer := signutil.NewSignerOfCert(consenterNodes[i].sk, consenterNodes[i].signCert, "org")
+		signer := signutil.NewSignerOfCert(t, consenterNodes[i].sk, consenterNodes[i].signCert, "org")
 
 		mockConfigUpdateProposer := &policyMocks.FakeConfigUpdateProposer{}
 		mockConfigUpdateProposer.ProposeConfigUpdateReturns(nil, nil)
@@ -285,7 +285,7 @@ func recoverNode(t *testing.T, setup consensusTestSetup, nodeIndex int, ca tlsge
 	})
 	require.NoError(t, err)
 
-	signer := signutil.NewSignerOfCert(newConsenterNode.sk, newConsenterNode.signCert, "org")
+	signer := signutil.NewSignerOfCert(t, newConsenterNode.sk, newConsenterNode.signCert, "org")
 
 	mockConfigUpdateProposer := &policyMocks.FakeConfigUpdateProposer{}
 	mockConfigUpdateProposer.ProposeConfigUpdateReturns(nil, nil)

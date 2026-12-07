@@ -236,10 +236,9 @@ func createBFT(c *Consensus, m *smartbftprotos.ViewMetadata, lastProposal *smart
 // It verifies a node's signatures through the MSP of the node's party in the config bundle, with the node's signing
 // certificate, so it supports every signature scheme the MSP supports.
 //
-// A node whose identity does not validate is left out of the verifier, with an error log, so its signatures are
-// rejected. The consenter keeps running: every node processes the same config, so a panic would stop the whole network
-// at once, while BFT tolerates a minority of nodes whose signatures fail. A config without an orderer section, or with
-// an invalid consenter mapping, panics, as for other invalid configs; config validation does not commit such a config.
+// It panics on an invalid config, as for other invalid configs: a config without an orderer section, with an invalid
+// consenter mapping, or with a node whose identity does not validate. Config validation must not commit such a
+// config, so the consenter does not run with one.
 func buildVerifier(nodeConfig *node_config.ConsenterNodeConfig, logger *flogging.FabricLogger) *crypto.NodeSigVerifier {
 	ordererConfig, exists := nodeConfig.Bundle.OrdererConfig()
 	if !exists {
@@ -253,7 +252,7 @@ func buildVerifier(nodeConfig *node_config.ConsenterNodeConfig, logger *flogging
 
 	addNode := func(id arma_types.NodeIdentity, signCert []byte) {
 		if err := verifier.AddNode(id, signCert); err != nil {
-			logger.Errorf("Leaving the %s out of the signature verifier, so its signatures are rejected: %v", id, err)
+			logger.Panicf("Failed building the node signature verifier: %v", err)
 		}
 	}
 	for _, ci := range nodeConfig.Consenters {
