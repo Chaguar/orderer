@@ -135,7 +135,10 @@ func loadCertificate(certPath string) (*x509.Certificate, error) {
 func findAndDecodePem(pemDirPath, suffix, blockType string) (
 	retPath string, block *pem.Block, err error,
 ) {
-	err = filepath.WalkDir(pemDirPath, func(curPath string, dir os.DirEntry, _ error) error {
+	err = filepath.WalkDir(pemDirPath, func(curPath string, dir os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return errors.Wrapf(walkErr, "failed to walk [%s]", curPath)
+		}
 		if dir.IsDir() || !strings.HasSuffix(curPath, suffix) {
 			return nil
 		}

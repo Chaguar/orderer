@@ -36,8 +36,8 @@ type mspTree struct {
 
 // nodeParameters are used as parameters for the generating methods.
 type nodeParameters struct {
-	SignCa    *caParams
-	TLSCa     *caParams
+	SignCa    *CAParams
+	TLSCa     *CAParams
 	TLSSans   []string
 	Name      string
 	OU        string
@@ -140,7 +140,7 @@ func (t *mspTree) generateMsp(p nodeParameters) error {
 	}
 
 	// generate X509 certificate using signing CA.
-	cert, err := p.SignCa.signCertificate(t.SignCerts, p.Name, signCertParams{
+	cert, err := p.SignCa.SignCertificate(t.SignCerts, p.Name, SignCertParams{
 		OrgUnits:    []string{p.OU},
 		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{},
@@ -186,7 +186,7 @@ func (t *mspTree) generateTLS(p nodeParameters) error {
 	}
 
 	// generate X509 certificate using TLS CA.
-	_, err = p.TLSCa.signCertificate(t.TLS, p.Name, signCertParams{
+	_, err = p.TLSCa.SignCertificate(t.TLS, p.Name, SignCertParams{
 		AlternateNames: p.TLSSans,
 		KeyUsage:       x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage: []x509.ExtKeyUsage{
