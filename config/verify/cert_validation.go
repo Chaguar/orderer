@@ -7,10 +7,12 @@ SPDX-License-Identifier: Apache-2.0
 package verify
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Chaguar/common/api/msppb"
@@ -161,11 +163,19 @@ func validateUniqueSigningCerts(parties []*ordererpb.PartyConfig) error {
 	return nil
 }
 
-// validateKnownCerts verifies the known certificates of every orderer and application organization MSP in config:
-// each must be a PEM-encoded certificate that chains to the MSP's root or intermediate CA certificates, with
-// expiration enforced. A known certificate that prev already holds in the same MSP is skipped, so only added and
-// changed known certificates are checked; a nil prev checks them all. It is skipped also when the MSP's CA
-// certificates changed: the MSP setup already rejects an ECDSA-signed known certificate that does not chain to them.
+// validateKnownCerts verifies the known certificates of every orderer and application organization MSP in config.
+// Each must be a PEM-encoded certificate that chains to the MSP's root or intermediate CA certificates. Which known
+// certificates are verified depends on prev, the previous config, which is nil for a genesis config:
+//   - A known certificate that prev does not hold in the same MSP, one that is added or changed, is always verified,
+//     with expiration enforced. With a nil prev, every known certificate is added.
+//   - A known certificate that prev holds in the same MSP, one that is unchanged, is verified only when the MSP's root
+//     or intermediate CA certificates differ from prev's. Its expiration is ignored, so a known certificate that
+//     expired after it was added does not block the update.
+//
+// Unchanged known certificates are verified when the CA certificates change because the MSP setup does not reject
+// one that no longer chains to them, unless it is ECDSA-signed. The MSP setup does not validate known certificates:
+// it checks the chain of an ECDSA-signed one only while it rewrites its signature to low-S (sanitizeCert), which
+// Ed25519 and ML-DSA signatures do not need.
 func validateKnownCerts(config, prev *common.Config) error {
 	mspConfigs, err := orgMSPConfigs(config)
 	if err != nil {
@@ -190,16 +200,19 @@ func validateKnownCerts(config, prev *common.Config) error {
 		}
 
 		prevMSPConfig := prevMSPConfigs[mspID]
+		caCertsChanged := !slices.EqualFunc(mspConfig.RootCerts, prevMSPConfig.GetRootCerts(), bytes.Equal) ||
+			!slices.EqualFunc(mspConfig.IntermediateCerts, prevMSPConfig.GetIntermediateCerts(), bytes.Equal)
 		prevKnownCerts := make(map[string]struct{}, len(prevMSPConfig.GetKnownCerts()))
 		for _, cert := range prevMSPConfig.GetKnownCerts() {
 			prevKnownCerts[string(cert)] = struct{}{}
 		}
 
 		for _, cert := range mspConfig.KnownCerts {
-			if _, unchanged := prevKnownCerts[string(cert)]; unchanged {
+			_, unchanged := prevKnownCerts[string(cert)]
+			if unchanged && !caCertsChanged {
 				continue
 			}
-			if err := verifyCert(cert, opts, false); err != nil {
+			if err := verifyCert(cert, opts, unchanged); err != nil {
 				return fmt.Errorf("invalid known certificate of MSP %s: %w", mspID, err)
 			}
 		}

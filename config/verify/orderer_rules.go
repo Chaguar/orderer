@@ -72,7 +72,8 @@ type DefaultOrdererRules struct{}
 //  14. Known certificates of the orderer and application organization MSPs must be PEM-encoded
 //     certificates that chain to their MSP's root or intermediate CA certificates, and must be neither
 //     expired nor not yet valid. Checked only for genesis configs, whose known certificates are all new.
-//     For a later config update, ValidateTransition checks only the known certificates it adds or changes.
+//     For a later config update, ValidateTransition checks the known certificates it adds or changes, and
+//     those of an MSP whose CA certificates it changes.
 func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccsp bccsp.BCCSP, partyID arma_types.PartyID) error {
 	bundle, err := channelconfig.NewBundleFromEnvelope(envelope, bccsp)
 	if err != nil {
@@ -226,7 +227,8 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 //     with expiration enforced.
 //  8. Known certificates added to or changed in an orderer or application organization MSP must be
 //     PEM-encoded certificates that chain to the MSP's root or intermediate CA certificates, and must be
-//     neither expired nor not yet valid.
+//     neither expired nor not yet valid. When the update changes an MSP's root or intermediate CA
+//     certificates, its unchanged known certificates must chain to them too, with expiration ignored.
 //
 // TODO: Validate ordering service remains live after the change (no quorum loss / no liveness loss).
 func (DefaultOrdererRules) ValidateTransition(current channelconfig.Resources, next *common.Envelope, bccsp bccsp.BCCSP) error {

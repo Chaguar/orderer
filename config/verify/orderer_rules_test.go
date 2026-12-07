@@ -832,6 +832,37 @@ func TestValidateTransition_KnownCerts(t *testing.T) {
 	}
 }
 
+// TestValidateTransition_KnownCertsOfReplacedCA replaces the root CA of org1's MSP with org2's CA, so the known
+// certificates of org1 that the update leaves unchanged no longer chain to its MSP's CA. The MSP setup does not
+// validate known certificates, and checks their chain only while it rewrites an ECDSA signature to low-S, so it
+// accepts the Ed25519 and ML-DSA ones; the rule rejects them.
+func TestValidateTransition_KnownCertsOfReplacedCA(t *testing.T) {
+	for _, keyAlgorithm := range []string{"ed25519", "mldsa65"} {
+		t.Run(keyAlgorithm, func(t *testing.T) {
+			dir, _, currBundle, builder, proposer, signer, verifier := setupOrdererRulesTest(
+				t, 2, "--keyAlgorithm", keyAlgorithm)
+			or := verify.DefaultOrdererRules{}
+			bccsp := factory.GetDefault()
+
+			org2CADir := filepath.Join(dir, "crypto", "ordererOrganizations", "org2", "ca")
+			org2CACert, err := os.ReadFile(filepath.Join(org2CADir, "org2-CA-cert.pem"))
+			require.NoError(t, err)
+			builder.UpdateMSPRootCerts(t, 1, [][]byte{org2CACert})
+			updatePb := builder.UpdateMSPNodeOUsCertificate(t, 1, org2CACert)
+			updateEnv := configutil.CreateConfigTX(t, dir, []types.PartyID{1, 2}, 1, updatePb)
+			req := &comm.Request{Payload: updateEnv.Payload, Signature: updateEnv.Signature}
+
+			nextCfgEnv, err := proposer.ProposeConfigUpdate(req, currBundle, signer, verifier, bccsp)
+			require.NoError(t, err)
+
+			nextEnv := &common.Envelope{Payload: nextCfgEnv.Payload, Signature: nextCfgEnv.Signature}
+			err = or.ValidateTransition(currBundle, nextEnv, bccsp)
+			require.ErrorContains(t, err, "invalid known certificate of MSP org1")
+			require.ErrorContains(t, err, "certificate signed by unknown authority")
+		})
+	}
+}
+
 func setupOrdererRulesTest(t *testing.T, parties int, genArgs ...string) (
 	string,
 	*common.Envelope,

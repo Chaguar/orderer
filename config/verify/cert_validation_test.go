@@ -7,8 +7,11 @@ SPDX-License-Identifier: Apache-2.0
 package verify
 
 import (
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -612,6 +615,60 @@ func TestValidateKnownCerts(t *testing.T) {
 	}
 }
 
+func TestValidateKnownCerts_CACertsChanged(t *testing.T) {
+	now := time.Now()
+	_, _, otherCAPEM := generateTestCAWithKey(t, now.Add(-time.Hour), now.Add(time.Hour))
+
+	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	_, ed25519Key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+
+	for _, scheme := range []struct {
+		name  string
+		caKey crypto.Signer
+	}{
+		{name: "ECDSA", caKey: ecdsaKey},
+		{name: "Ed25519", caKey: ed25519Key},
+		{name: "ML-DSA-65", caKey: mldsaKey},
+	} {
+		t.Run(scheme.name, func(t *testing.T) {
+			caCert, caPEM := generateTestCAWithSigner(t, scheme.caKey, now.Add(-time.Hour), now.Add(time.Hour))
+			// The CA renewed: a new certificate over the same key, so the known certificates it issued still chain to it.
+			_, renewedCAPEM := generateTestCAWithSigner(t, scheme.caKey, now.Add(-2*time.Hour), now.Add(2*time.Hour))
+			valid := generateTestSigningCert(t, caCert, scheme.caKey, now.Add(-time.Hour), now.Add(time.Hour))
+			expired := generateTestSigningCert(t, caCert, scheme.caKey, now.Add(-time.Hour), now.Add(-time.Minute))
+
+			t.Run("CA replaced: an unchanged known cert that does not chain to the new CA is rejected", func(t *testing.T) {
+				err := validateKnownCerts(
+					knownCertsConfig(t, otherCAPEM, [][]byte{valid}, nil),
+					knownCertsConfig(t, caPEM, [][]byte{valid}, nil),
+				)
+				require.ErrorContains(t, err, "invalid known certificate of MSP OrdererOrgMSP")
+				require.ErrorContains(t, err, "certificate signed by unknown authority")
+			})
+
+			t.Run("CA renewed: an unchanged expired known cert is accepted", func(t *testing.T) {
+				err := validateKnownCerts(
+					knownCertsConfig(t, renewedCAPEM, [][]byte{expired}, nil),
+					knownCertsConfig(t, caPEM, [][]byte{expired}, nil),
+				)
+				require.NoError(t, err)
+			})
+
+			t.Run("CA unchanged: an unchanged known cert is not verified again", func(t *testing.T) {
+				err := validateKnownCerts(
+					knownCertsConfig(t, otherCAPEM, [][]byte{valid}, nil),
+					knownCertsConfig(t, otherCAPEM, [][]byte{valid}, nil),
+				)
+				require.NoError(t, err)
+			})
+		})
+	}
+}
+
 // knownCertsConfig returns a config with one orderer organization and one application organization,
 // whose MSPs trust the given root CA and hold the given known certificates.
 func knownCertsConfig(t *testing.T, rootCA []byte, ordererKnownCerts, appKnownCerts [][]byte) *common.Config {
@@ -648,6 +705,15 @@ func generateTestCAWithKey(t *testing.T, notBefore, notAfter time.Time) (*x509.C
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
+	cert, certPEM := generateTestCAWithSigner(t, priv, notBefore, notAfter)
+	return cert, priv, certPEM
+}
+
+// generateTestCAWithSigner returns a self-signed CA certificate over key, of any signature scheme, and its PEM
+// encoding.
+func generateTestCAWithSigner(
+	t *testing.T, key crypto.Signer, notBefore, notAfter time.Time,
+) (*x509.Certificate, []byte) {
 	serialNumber, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
 
@@ -664,14 +730,13 @@ func generateTestCAWithKey(t *testing.T, notBefore, notAfter time.Time) (*x509.C
 		IsCA:                  true,
 	}
 
-	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
+	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, key.Public(), key)
 	require.NoError(t, err)
 
 	cert, err := x509.ParseCertificate(certDER)
 	require.NoError(t, err)
 
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
-	return cert, priv, certPEM
+	return cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
 }
 
 func generateTestTLSCert(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, notBefore, notAfter time.Time, eku ...x509.ExtKeyUsage) []byte {
@@ -705,14 +770,14 @@ func generateTestTLSCert(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.Pr
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
 }
 
-func generateTestSigningCert(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, notBefore, notAfter time.Time) []byte {
+func generateTestSigningCert(t *testing.T, caCert *x509.Certificate, caKey crypto.Signer, notBefore, notAfter time.Time) []byte {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
 	return generateTestSigningCertWithKey(t, caCert, caKey, &priv.PublicKey, notBefore, notAfter)
 }
 
-func generateTestSigningCertWithKey(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey, notBefore, notAfter time.Time) []byte {
+func generateTestSigningCertWithKey(t *testing.T, caCert *x509.Certificate, caKey crypto.Signer, pub *ecdsa.PublicKey, notBefore, notAfter time.Time) []byte {
 	serialNumber, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
 
