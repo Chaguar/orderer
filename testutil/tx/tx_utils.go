@@ -9,6 +9,8 @@ package tx
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
@@ -24,7 +26,6 @@ import (
 	"github.com/Chaguar/common/utils/certificate"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/consensus/state"
-	"github.com/Chaguar/orderer/node/crypto"
 	"github.com/Chaguar/orderer/node/ledger"
 	protos "github.com/Chaguar/orderer/node/protos/comm"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
@@ -235,18 +236,23 @@ func PrepareUnsignedEnvelope(txNumber int, envSize int, sessionNumber []byte) *c
 	}
 }
 
-// PrepareSignedEnvelopeWithCertificate prepares an fully signed envelope of size envSize, or at most a few bytes
+// PrepareSignedEnvelopeWithCertificate prepares a fully signed envelope of size envSize, or at most a few bytes
 // smaller, as the size of an ECDSA signature varies. As with PrepareUnsignedEnvelope, the data has a minimum size.
+// It panics if the certificate doesn't parse or its key type is unsupported.
 // this method will be used for creating signed envelope for full signing mode.
-func PrepareSignedEnvelopeWithCertificate(txNumber int, envSize int, sessionNumber []byte, signer *crypto.ECDSASigner, certBytes []byte, org string) *common.Envelope {
+func PrepareSignedEnvelopeWithCertificate(txNumber int, envSize int, sessionNumber []byte, signer identity.Signer, certBytes []byte, org string) *common.Envelope {
+	sigSize, err := maxSignatureSize(certBytes)
+	if err != nil {
+		panic(err)
+	}
 	payload := createSignedStructuredPayload(nil, certBytes, org)
-	return prepareSignedEnvelope(payload, txNumber, envSize, sessionNumber, signer)
+	return prepareSignedEnvelope(payload, txNumber, envSize, sessionNumber, signer, sigSize)
 }
 
 // PrepareSignedEnvelopeWithCertificateID is used for creating signed envelopes for the "short" (known-identity) signing mode.
 // It is ShortModeEnvelopeBuilder.Envelope for a one-off builder.
 // A caller that prepares many envelopes for one signing identity should use ShortModeEnvelopeBuilder instead.
-func PrepareSignedEnvelopeWithCertificateID(txNumber int, envSize int, sessionNumber []byte, signer *crypto.ECDSASigner, certBytes []byte, org string) *common.Envelope {
+func PrepareSignedEnvelopeWithCertificateID(txNumber int, envSize int, sessionNumber []byte, signer identity.Signer, certBytes []byte, org string) *common.Envelope {
 	builder, err := NewShortModeEnvelopeBuilder(signer, certBytes, org)
 	if err != nil {
 		panic(err)
@@ -258,32 +264,39 @@ func PrepareSignedEnvelopeWithCertificateID(txNumber int, envSize int, sessionNu
 // which names the signer's certificate by its hash, once rather than per envelope, as hashing the certificate means
 // decoding and parsing it.
 type ShortModeEnvelopeBuilder struct {
-	signer  *crypto.ECDSASigner
-	creator []byte
+	signer           identity.Signer
+	creator          []byte
+	maxSignatureSize int
 }
 
 // NewShortModeEnvelopeBuilder derives the creator identity naming the signer's certificate.
 func NewShortModeEnvelopeBuilder(
-	signer *crypto.ECDSASigner, certBytes []byte, org string,
+	signer identity.Signer, certBytes []byte, org string,
 ) (*ShortModeEnvelopeBuilder, error) {
 	creator, err := certIDCreator(certBytes, org)
 	if err != nil {
 		return nil, err
 	}
-	return &ShortModeEnvelopeBuilder{signer: signer, creator: creator}, nil
+	sigSize, err := maxSignatureSize(certBytes)
+	if err != nil {
+		return nil, err
+	}
+	return &ShortModeEnvelopeBuilder{signer: signer, creator: creator, maxSignatureSize: sigSize}, nil
 }
 
 // Envelope prepares a signed envelope for the "short" (known-identity) signing mode, returning nil if signing fails.
 // The envelope's size is as with PrepareSignedEnvelopeWithCertificate.
 func (b *ShortModeEnvelopeBuilder) Envelope(txNumber int, envSize int, sessionNumber []byte) *common.Envelope {
 	payload := createSignedStructuredPayloadWithCreator(nil, b.creator)
-	return prepareSignedEnvelope(payload, txNumber, envSize, sessionNumber, b.signer)
+	return prepareSignedEnvelope(payload, txNumber, envSize, sessionNumber, b.signer, b.maxSignatureSize)
 }
 
 // prepareSignedEnvelope fills the payload with data, so that once signed the envelope is at most envSize bytes,
-// assuming a signature of the largest size the signer can make.
-func prepareSignedEnvelope(payload *common.Payload, txNumber int, envSize int, sessionNumber []byte, signer *crypto.ECDSASigner) *common.Envelope {
-	dataSize := fitDataSize(envSize, proto.Size(payload), signatureFieldSize(maxECDSASignatureSize(signer)))
+// assuming a signature of maxSigSize bytes, the largest size the signer can make.
+func prepareSignedEnvelope(
+	payload *common.Payload, txNumber int, envSize int, sessionNumber []byte, signer identity.Signer, maxSigSize int,
+) *common.Envelope {
+	dataSize := fitDataSize(envSize, proto.Size(payload), signatureFieldSize(maxSigSize))
 	payload.Data = PrepareTxWithTimestamp(txNumber, dataSize, sessionNumber)
 	return signPayload(payload, signer)
 }
@@ -316,21 +329,35 @@ func signatureFieldSize(sigSize int) int {
 	return protowire.SizeTag(2) + protowire.SizeBytes(sigSize)
 }
 
-// maxECDSASignatureSize returns the largest DER encoding of a signature by the signer: a sequence of two integers,
-// each at most one byte longer than the curve's order.
-func maxECDSASignatureSize(signer *crypto.ECDSASigner) int {
-	intSize := 2 + (signer.Curve.Params().BitSize+7)/8 + 1
-	contentSize := 2 * intSize
-	if contentSize > 127 {
-		return 3 + contentSize
+// maxSignatureSize returns the size of the largest signature by the key of the PEM certificate certBytes. For ECDSA,
+// it is a DER sequence of two integers, each at most one byte longer than the curve's order. Ed25519 and ML-DSA
+// signatures have a fixed size.
+func maxSignatureSize(certBytes []byte) (int, error) {
+	cert, err := certificate.GetCertFromBytes(certBytes)
+	if err != nil {
+		return 0, err
 	}
-	return 2 + contentSize
+	switch key := cert.PublicKey.(type) {
+	case *ecdsa.PublicKey:
+		intSize := 2 + (key.Curve.Params().BitSize+7)/8 + 1
+		contentSize := 2 * intSize
+		if contentSize > 127 {
+			return 3 + contentSize, nil
+		}
+		return 2 + contentSize, nil
+	case ed25519.PublicKey:
+		return ed25519.SignatureSize, nil
+	case *mldsa.PublicKey:
+		return key.Parameters().SignatureSize(), nil
+	default:
+		return 0, fmt.Errorf("unsupported public key type %T", cert.PublicKey)
+	}
 }
 
 // CreateSignedStructuredEnvelopeWithCertID creates an envelope whose SignatureHeader.Creator carries a
 // certificate-ID (hex SHA256 of the DER-encoded cert) rather than the full PEM certificate.
 // The verifying MSP must have the corresponding certificate registered in its known-identities list.
-func CreateSignedStructuredEnvelopeWithCertID(data []byte, signer *crypto.ECDSASigner, certBytes []byte, org string) *common.Envelope {
+func CreateSignedStructuredEnvelopeWithCertID(data []byte, signer identity.Signer, certBytes []byte, org string) *common.Envelope {
 	return signPayload(createSignedStructuredPayloadWithCertID(data, certBytes, org), signer)
 }
 
@@ -361,12 +388,12 @@ func computeCertID(certBytes []byte) (string, error) {
 	return hex.EncodeToString(digest), nil
 }
 
-func CreateSignedStructuredEnvelope(data []byte, signer *crypto.ECDSASigner, certBytes []byte, org string) *common.Envelope {
+func CreateSignedStructuredEnvelope(data []byte, signer identity.Signer, certBytes []byte, org string) *common.Envelope {
 	return signPayload(createSignedStructuredPayload(data, certBytes, org), signer)
 }
 
 // signPayload marshals the payload and signs it, returning nil if signing fails.
-func signPayload(payload *common.Payload, signer *crypto.ECDSASigner) *common.Envelope {
+func signPayload(payload *common.Payload, signer identity.Signer) *common.Envelope {
 	payloadBytes := deterministicMarshall(payload)
 
 	// Sign the payload

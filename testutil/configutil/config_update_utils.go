@@ -29,8 +29,8 @@ import (
 	"github.com/Chaguar/common/tools/configtxlator/update"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/config"
-	"github.com/Chaguar/orderer/node/crypto"
 	"github.com/Chaguar/orderer/testutil"
+	"github.com/Chaguar/orderer/testutil/signutil"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/hyperledger/fabric-protos-go-apiv2/orderer"
@@ -178,22 +178,6 @@ func (s smartBFTConfig) Value() any {
 
 func NewSmartBFTConfig[T string | bool](name smartBFTConfigName, value T) *smartBFTConfig {
 	return &smartBFTConfig{name: name, value: value}
-}
-
-func createSigner(privateKeyPath string) (*crypto.ECDSASigner, error) {
-	// Read the private key
-	keyBytes, err := os.ReadFile(privateKeyPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read private key, err: %w", err)
-	}
-
-	// Create a ECDSA Signer
-	privateKey, err := tx.CreateECDSAPrivateKey(keyBytes)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create ECDSA Signer, err: %w", err)
-	}
-
-	return (*crypto.ECDSASigner)(privateKey), nil
 }
 
 type ConfigUpdateBuilder struct {
@@ -1307,17 +1291,11 @@ func CreateConfigTXSignedByOrgs(t *testing.T, dir string, channelGroup channelGr
 	return env
 }
 
-func createAdminCertAndSigner(dir string, channelGroup string, org string) (*crypto.ECDSASigner, []byte, error) {
-	keyPath := filepath.Join(dir, "crypto", channelGroup, org, "users", fmt.Sprintf("Admin@%s", org), "msp", "keystore", "priv_sk")
-	submittingAdminSigner, err := createSigner(keyPath)
+func createAdminCertAndSigner(dir string, channelGroup string, org string) (*signutil.TestSigner, []byte, error) {
+	mspDir := filepath.Join(dir, "crypto", channelGroup, org, "users", fmt.Sprintf("Admin@%s", org), "msp")
+	submittingAdminSigner, submittingAdminCert, err := signutil.LoadCryptoMaterialForSigner(mspDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed creating a signer, err: %w", err)
-	}
-
-	certPath := filepath.Join(dir, "crypto", channelGroup, org, "users", fmt.Sprintf("Admin@%s", org), "msp", "signcerts", fmt.Sprintf("Admin@%s-cert.pem", org))
-	submittingAdminCert, err := os.ReadFile(certPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed creating a certificate, err: %w", err)
 	}
 
 	return submittingAdminSigner, submittingAdminCert, nil

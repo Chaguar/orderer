@@ -19,7 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +26,6 @@ import (
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/common/protoutil/identity"
 	"github.com/Chaguar/common/utils/certificate"
-	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/node/crypto"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
@@ -36,8 +34,8 @@ import (
 )
 
 type TestSigner struct {
-	ecdsaSigner crypto.ECDSASigner
-	creator     *msp.SerializedIdentity
+	signer  identity.Signer
+	creator *msp.SerializedIdentity
 }
 
 func NewTestSigner(keyPath, certPath, mspID string) (*TestSigner, error) {
@@ -61,70 +59,57 @@ func NewTestSigner(keyPath, certPath, mspID string) (*TestSigner, error) {
 		IdBytes: certBytes,
 	}
 
-	return &TestSigner{ecdsaSigner: crypto.ECDSASigner(*privateKey), creator: sid}, nil
+	return &TestSigner{signer: crypto.ECDSASigner(*privateKey), creator: sid}, nil
 }
 
 func (s TestSigner) Sign(message []byte) ([]byte, error) {
-	return s.ecdsaSigner.Sign(message)
+	return s.signer.Sign(message)
 }
 
 func (s TestSigner) Serialize() ([]byte, error) {
 	return protoutil.MarshalOrPanic(s.creator), nil
 }
 
+// CreateTestSigner returns a signer with the signing identity of the client user of the orderer org mspID, of the
+// network generated in dir.
 func CreateTestSigner(t *testing.T, mspID, dir string) *TestSigner {
 	clientName := fmt.Sprintf("client@%s", mspID)
-	keyPath := filepath.Join(dir, "crypto", "ordererOrganizations", mspID, "users", clientName, "msp", "keystore", "priv_sk")
-	certPath := filepath.Join(dir, "crypto", "ordererOrganizations", mspID, "users", clientName, "msp", "signcerts", clientName+"-cert.pem")
-	Signer, err := NewTestSigner(keyPath, certPath, mspID)
-	require.NotNil(t, Signer)
+	mspDir := filepath.Join(dir, "crypto", "ordererOrganizations", mspID, "users", clientName, "msp")
+	signer, _, err := LoadCryptoMaterialForSigner(mspDir)
 	require.NoError(t, err)
-	return Signer
+	return signer
 }
 
-func CreateSignerForUser(userMspDir string) (identity.SignerSerializer, error) {
-	mspID, err := GetMspIDfromDir(userMspDir)
+// CreateSignerForUser returns a signer with the signing identity of the local MSP in userMspDir.
+func CreateSignerForUser(userMspDir string) (*TestSigner, error) {
+	signer, _, err := LoadCryptoMaterialForSigner(userMspDir)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get mspID from user msp dir: %s, err: %v", userMspDir, err)
-	}
-	keyPath := filepath.Join(userMspDir, "keystore", "priv_sk")
-	mspSignCertPath := filepath.Join(userMspDir, "signcerts")
-	var certPath string
-	files, err := os.ReadDir(mspSignCertPath)
-	if err != nil {
-		return nil, fmt.Errorf("error reading directory %s", mspSignCertPath)
-	}
-	for _, file := range files {
-		if strings.HasSuffix(file.Name(), ".pem") {
-			certPath = filepath.Join(mspSignCertPath, file.Name())
-			break
-		}
-	}
-	signer, err := NewTestSigner(keyPath, certPath, mspID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get default signing identity: %v", err)
+		return nil, fmt.Errorf("failed to get default signing identity: %w", err)
 	}
 	return signer, nil
 }
 
-func LoadCryptoMaterialForSigner(mspDir string) (*crypto.ECDSASigner, []byte, error) {
-	keyBytes, err := os.ReadFile(filepath.Join(mspDir, "keystore", "priv_sk"))
+// LoadCryptoMaterialForSigner returns a signer with the signing identity of the local MSP in mspDir, which signs with
+// a key of any type the MSP supports, together with its PEM signing certificate.
+func LoadCryptoMaterialForSigner(mspDir string) (*TestSigner, []byte, error) {
+	mspID, err := GetMspIDfromDir(mspDir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to read private key file: %w", err)
+		return nil, nil, err
 	}
-	privateKey, err := tx.CreateECDSAPrivateKey(keyBytes)
+	localMSP, err := mspi.LoadLocalMspDir(mspi.DirLoadParameters{MspDir: mspDir, MspName: mspID})
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create private key: %w", err)
+		return nil, nil, fmt.Errorf("failed to load the local MSP: %w", err)
 	}
-	pemFiles, err := utils.PemFilesFromDir(filepath.Join(mspDir, "signcerts"))
+	signer, err := localMSP.GetDefaultSigningIdentity()
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to list pem files from signcerts directory: %w", err)
+		return nil, nil, fmt.Errorf("failed to get the signing identity: %w", err)
 	}
-	certBytes, err := os.ReadFile(filepath.Join(mspDir, "signcerts", pemFiles[0]))
+	certBytes, err := signer.GetCertificatePEM()
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to read sign certificate: %w", err)
+		return nil, nil, fmt.Errorf("failed to get the signing certificate: %w", err)
 	}
-	return (*crypto.ECDSASigner)(privateKey), certBytes, nil
+	creator := &msp.SerializedIdentity{Mspid: mspID, IdBytes: certBytes}
+	return &TestSigner{signer: signer, creator: creator}, certBytes, nil
 }
 
 func GetMspIDfromDir(mspDir string) (string, error) {
@@ -187,8 +172,8 @@ func newSignerOfKey(t *testing.T, key *ecdsa.PrivateKey, mspID string, notBefore
 	require.NotNil(t, certPEM)
 
 	return &TestSigner{
-		ecdsaSigner: crypto.ECDSASigner(*key),
-		creator:     &msp.SerializedIdentity{Mspid: mspID, IdBytes: certPEM},
+		signer:  crypto.ECDSASigner(*key),
+		creator: &msp.SerializedIdentity{Mspid: mspID, IdBytes: certPEM},
 	}, certPEM
 }
 
