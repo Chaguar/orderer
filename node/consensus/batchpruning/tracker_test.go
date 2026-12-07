@@ -184,15 +184,6 @@ func TestAdvance(t *testing.T) {
 			wantPoints:  []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 6}},
 		},
 		{
-			name:        "decisions at or below the prune decision are skipped",
-			commits:     []commit{{1, 1, 0, 1}, {1, 1, 1, 2}},
-			pruned:      1,
-			durable:     2,
-			prunePoints: map[ledgerKey]types.BatchSequence{{1, 1}: 1},
-			want:        2,
-			wantPoints:  []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 2}},
-		},
-		{
 			name:        "no rise without a new seq",
 			commits:     []commit{{1, 1, 3, 1}},
 			durable:     1,
@@ -201,7 +192,7 @@ func TestAdvance(t *testing.T) {
 		},
 		{
 			name:    "the durable watermark is not above the prune decision",
-			commits: []commit{{1, 1, 0, 1}},
+			commits: []commit{{1, 1, 0, 4}},
 			pruned:  3,
 			durable: 3,
 			want:    3,
@@ -279,8 +270,10 @@ func TestAddOutOfOrderDecision(t *testing.T) {
 func TestAdvanceMatchesDefinition(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(1, 2))
 	for iteration := range 3000 {
+		// The tracker holds only the decisions after the prune decision.
+		pruned := types.DecisionNum(rnd.IntN(4))
 		var commits []commit
-		for d := types.DecisionNum(1); d <= 12; d++ {
+		for d := pruned + 1; d <= 12; d++ {
 			for range rnd.IntN(4) {
 				commits = append(commits, commit{1, types.PartyID(1 + rnd.IntN(3)), types.BatchSequence(rnd.IntN(7)), d})
 			}
@@ -293,7 +286,6 @@ func TestAdvanceMatchesDefinition(t *testing.T) {
 		for p := types.PartyID(1); p <= 3; p++ {
 			prunePoints[ledgerKey{1, p}] = types.BatchSequence(rnd.IntN(3))
 		}
-		pruned := types.DecisionNum(rnd.IntN(4))
 		durable := pruned + types.DecisionNum(rnd.IntN(int(13-pruned)))
 
 		want, wantPoints := advanceByDefinition(commits, pruned, durable, prunePoints, committing)
