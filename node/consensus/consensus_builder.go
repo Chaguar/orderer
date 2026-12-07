@@ -240,15 +240,7 @@ func createBFT(c *Consensus, m *smartbftprotos.ViewMetadata, lastProposal *smart
 // consenter mapping, or with a node whose identity does not validate. Config validation must not commit such a
 // config, so the consenter does not run with one.
 func buildVerifier(nodeConfig *node_config.ConsenterNodeConfig, logger *flogging.FabricLogger) *crypto.NodeSigVerifier {
-	ordererConfig, exists := nodeConfig.Bundle.OrdererConfig()
-	if !exists {
-		logger.Panicf("Failed building the node signature verifier: no orderer section in the config")
-	}
-	partyMSPIDs, err := verify.PartyMSPIDs(ordererConfig.Consenters())
-	if err != nil {
-		logger.Panicf("Failed building the node signature verifier: %v", err)
-	}
-	verifier := crypto.NewNodeSigVerifier(nodeConfig.Bundle.MSPManager(), partyMSPIDs)
+	verifier := crypto.NewNodeSigVerifier(nodeConfig.Bundle.MSPManager(), partyMSPIDsOf(nodeConfig, logger))
 
 	addNode := func(id arma_types.NodeIdentity, signCert []byte) {
 		if err := verifier.AddNode(id, signCert); err != nil {
@@ -269,6 +261,21 @@ func buildVerifier(nodeConfig *node_config.ConsenterNodeConfig, logger *flogging
 	}
 
 	return verifier
+}
+
+// partyMSPIDsOf maps each party of the node's config to the MSP ID of its organization, from the consenter mapping of
+// the config bundle. A config without an orderer section, or with an invalid consenter mapping, panics, as for other
+// invalid configs; config validation does not commit such a config.
+func partyMSPIDsOf(nodeConfig *node_config.ConsenterNodeConfig, logger *flogging.FabricLogger) map[arma_types.PartyID]string {
+	ordererConfig, exists := nodeConfig.Bundle.OrdererConfig()
+	if !exists {
+		logger.Panicf("Failed mapping the parties to their MSP IDs: no orderer section in the config")
+	}
+	partyMSPIDs, err := verify.PartyMSPIDs(ordererConfig.Consenters())
+	if err != nil {
+		logger.Panicf("Failed mapping the parties to their MSP IDs: %v", err)
+	}
+	return partyMSPIDs
 }
 
 // shouldSyncOnStart reports whether the node must synchronize with the cluster before it starts
@@ -476,7 +483,11 @@ func (c *Consensus) clientConfig() comm.ClientConfig {
 	return cc
 }
 
+// configureComm configures the cluster members from the consenters of the node's config. The identity of each
+// consenter in the cluster is its serialized MSP identity, so the cluster service verifies its auth requests through
+// the MSP of its party, whatever its signature scheme.
 func configureComm(c *Consensus) {
+	partyMSPIDs := partyMSPIDsOf(c.Config, c.Logger)
 	var consenterConfigs []*common.Consenter
 	var remotesNodes []comm.RemoteNode
 	for _, node := range c.Config.Consenters {
@@ -485,7 +496,7 @@ func configureComm(c *Consensus) {
 			tlsCAs = append(tlsCAs, caCert)
 		}
 
-		identity := node.PublicKey
+		identity := comm.NewMemberIdentity(partyMSPIDs[node.PartyID], node.SignCert)
 
 		remotesNodes = append(remotesNodes, comm.RemoteNode{
 			NodeCerts: comm.NodeCerts{
@@ -502,12 +513,12 @@ func configureComm(c *Consensus) {
 			Id:       uint32(node.PartyID),
 		})
 	}
-	c.ClusterService.ConfigureNodeCerts(consenterConfigs)
+	c.ClusterService.ConfigureNodeCerts(consenterConfigs, c.Config.Bundle.MSPManager())
 	c.Egress.Reconfigure(remotesNodes)
 }
 
 func setupComm(c *Consensus) {
-	selfID := getSelfID(c.Config.Consenters, c.PartyID)
+	selfID := getSelfID(c.Config.Consenters, c.PartyID, partyMSPIDsOf(c.Config, c.Logger))
 	c.ClusterService = &comm.ClusterService{
 		Logger:                           c.Logger,
 		CertExpWarningThreshold:          c.fullConfig.LocalConfig.ClusterConfig.CertExpirationWarningThreshold,
@@ -540,17 +551,15 @@ func setupComm(c *Consensus) {
 	c.BFT.Comm = c.Egress
 }
 
-func getSelfID(consenterInfos []node_config.ConsenterInfo, partyID arma_types.PartyID) []byte {
-	var myIdentity []byte
+// getSelfID returns the cluster identity of the consenter of partyID, built as configureComm builds the identities of
+// the cluster members.
+func getSelfID(consenterInfos []node_config.ConsenterInfo, partyID arma_types.PartyID, partyMSPIDs map[arma_types.PartyID]string) []byte {
 	for _, ci := range consenterInfos {
-		pk := ci.PublicKey
-
 		if ci.PartyID == partyID {
-			myIdentity = pk
-			break
+			return comm.NewMemberIdentity(partyMSPIDs[partyID], ci.SignCert)
 		}
 	}
-	return myIdentity
+	return nil
 }
 
 func CreateConsensusRulesVerifier(config *node_config.ConsenterNodeConfig) *requestfilter.RulesVerifier {

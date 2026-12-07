@@ -17,13 +17,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Chaguar/common/api/msppb"
 	"github.com/Chaguar/common/common/util"
+	"github.com/Chaguar/common/msp"
+	"github.com/Chaguar/common/protoutil"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/hyperledger/fabric-protos-go-apiv2/orderer"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 //go:generate mockery --dir . --name ClusterStepStream --case underscore --output ./mocks/
@@ -37,9 +41,20 @@ type ClusterStepStream interface {
 }
 
 type MembersConfig struct {
-	MemberMapping     map[uint64][]byte
-	AuthorizedStreams sync.Map // Stream ID --> authorizedStream
-	nextStreamID      atomic.Uint64
+	// MemberMapping maps each member to its identity: its serialized MSP identity, as NewMemberIdentity builds it.
+	MemberMapping map[uint64][]byte
+	// memberMSPIdentities maps each member whose identity validated to its MSP identity, which verifies the
+	// signatures of the member's auth requests. A member that is in MemberMapping but not here cannot authenticate.
+	memberMSPIdentities map[uint64]msp.Identity
+	AuthorizedStreams   sync.Map // Stream ID --> authorizedStream
+	nextStreamID        atomic.Uint64
+}
+
+// NewMemberIdentity returns the identity of a cluster member: its serialized MSP identity, made of the MSP ID of its
+// organization and its signing certificate. The identity of a member must be built the same way wherever it is used,
+// since cluster members are matched by comparing identities.
+func NewMemberIdentity(mspID string, signCert []byte) []byte {
+	return protoutil.MarshalOrPanic(msppb.NewIdentity(mspID, signCert))
 }
 
 // authorizedStream records the node and the identity (cert) a stream
@@ -173,8 +188,12 @@ func (s *ClusterService) VerifyAuthRequest(stream orderer.ClusterNodeService_Ste
 		return nil, nil, errors.New("node id mismatch")
 	}
 
-	err = VerifySignature(fromIdentity, SHA256Digest(msg), authReq.Signature)
-	if err != nil {
+	fromMSPIdentity := membership.memberMSPIdentities[authReq.FromId]
+	if fromMSPIdentity == nil {
+		return nil, nil, fmt.Errorf("node %d has no valid identity", authReq.FromId)
+	}
+
+	if err := fromMSPIdentity.Verify(msg, authReq.Signature); err != nil {
 		return nil, nil, fmt.Errorf("signature mismatch: %w", err)
 	}
 
@@ -241,7 +260,14 @@ func (s *ClusterService) initializeExpirationCheck(stream orderer.ClusterNodeSer
 	}
 }
 
-func (c *ClusterService) ConfigureNodeCerts(newNodes []*common.Consenter) error {
+// ConfigureNodeCerts sets the members of the cluster. The Identity of each node is its serialized MSP identity, as
+// NewMemberIdentity builds it, and configMSPs is the MSP manager of the config the nodes come from. It deserializes
+// and validates each node's identity once, here, so that the auth requests of the node are verified with it.
+//
+// A node whose identity does not validate stays a member, with an error log, but cannot authenticate: its auth
+// requests are rejected. The consenter keeps running, as BFT tolerates a minority of such nodes, while a panic would
+// stop every consenter that processes the same config.
+func (c *ClusterService) ConfigureNodeCerts(newNodes []*common.Consenter, configMSPs msp.IdentityDeserializer) error {
 	c.Lock.Lock()
 	defer c.Lock.Unlock()
 
@@ -252,9 +278,17 @@ func (c *ClusterService) ConfigureNodeCerts(newNodes []*common.Consenter) error 
 	c.Logger.Infof("Updating nodes identity, nodes: %v", newNodes)
 
 	c.Membership.MemberMapping = make(map[uint64][]byte)
+	c.Membership.memberMSPIdentities = make(map[uint64]msp.Identity)
 
 	for _, nodeIdentity := range newNodes {
-		c.Membership.MemberMapping[uint64(nodeIdentity.Id)] = nodeIdentity.Identity
+		nodeID := uint64(nodeIdentity.Id)
+		c.Membership.MemberMapping[nodeID] = nodeIdentity.Identity
+		mspIdentity, err := deserializeMemberIdentity(configMSPs, nodeIdentity.Identity)
+		if err != nil {
+			c.Logger.Errorf("Node %d cannot authenticate, as its identity is not valid: %v", nodeID, err)
+			continue
+		}
+		c.Membership.memberMSPIdentities[nodeID] = mspIdentity
 	}
 
 	// Iterate over existing streams and prune those that should not be there
@@ -275,4 +309,23 @@ func (c *ClusterService) ConfigureNodeCerts(newNodes []*common.Consenter) error 
 	})
 
 	return nil
+}
+
+// deserializeMemberIdentity deserializes the identity of a member, as NewMemberIdentity built it, through configMSPs,
+// and validates it. Validation applies to every signature scheme the checks that deserialization applies only to
+// ECDSA-signed certificates: the chain to the MSP's CA certificates, its CRLs, its node OUs, and the public key
+// algorithms its version accepts.
+func deserializeMemberIdentity(configMSPs msp.IdentityDeserializer, identity []byte) (msp.Identity, error) {
+	serialized := &msppb.Identity{}
+	if err := proto.Unmarshal(identity, serialized); err != nil {
+		return nil, fmt.Errorf("failed unmarshalling the identity: %w", err)
+	}
+	mspIdentity, err := configMSPs.DeserializeIdentity(serialized)
+	if err != nil {
+		return nil, fmt.Errorf("failed deserializing the identity: %w", err)
+	}
+	if err := mspIdentity.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid identity: %w", err)
+	}
+	return mspIdentity, nil
 }
