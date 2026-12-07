@@ -24,6 +24,7 @@ import (
 	"github.com/Chaguar/orderer/common/operations"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/config"
+	"github.com/Chaguar/orderer/config/verify"
 	node_config "github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	"github.com/Chaguar/orderer/node/crypto"
@@ -163,7 +164,7 @@ func (b *Batcher) configureBatcher(
 	b.metrics, b.primaryConnector = metrics, connector
 	b.strikeLock.Unlock()
 
-	b.sigVerifier = buildVerifier(batchers, b.config.ShardId, b.logger)
+	b.sigVerifier = buildVerifier(b.config, batchers, b.logger)
 
 	var tlsCAsOfConsenter [][]byte
 	var consenterEndpoint string
@@ -350,10 +351,27 @@ func DefaultRequestID(req []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func buildVerifier(batchers []node_config.BatcherInfo, shardID types.ShardID, logger *flogging.FabricLogger) crypto.ECDSAVerifier {
-	verifier := make(crypto.ECDSAVerifier)
+// buildVerifier returns a verifier of the signatures of the batchers of the shard, through the MSPs of conf's config.
+// A batcher whose identity does not validate is left out, so its signatures are rejected: a panic would stop every
+// batcher of the shard, as they all process the same config.
+func buildVerifier(
+	conf *node_config.BatcherNodeConfig, batchers []node_config.BatcherInfo, logger *flogging.FabricLogger,
+) *crypto.NodeSigVerifier {
+	ordererConfig, exists := conf.Bundle.OrdererConfig()
+	if !exists {
+		logger.Panicf("The config has no orderer section")
+	}
+	partyMSPIDs, err := verify.PartyMSPIDs(ordererConfig.Consenters())
+	if err != nil {
+		logger.Panicf("Failed mapping the parties to their MSP IDs: %s", err)
+	}
+
+	verifier := crypto.NewNodeSigVerifier(conf.Bundle.MSPManager(), partyMSPIDs)
 	for _, bi := range batchers {
-		verifier.AddPublicKeyToVerifier(bi.PublicKey, types.NewBatcherIdentity(types.PartyID(bi.PartyID), shardID), logger)
+		id := types.NewBatcherIdentity(bi.PartyID, conf.ShardId)
+		if err := verifier.AddNode(id, bi.SignCert); err != nil {
+			logger.Errorf("Leaving %s out of the signature verifier: %s", id, err)
+		}
 	}
 
 	return verifier

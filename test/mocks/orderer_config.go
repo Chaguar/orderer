@@ -10,7 +10,7 @@ import (
 	"github.com/hyperledger/fabric-protos-go-apiv2/orderer"
 )
 
-type OrdererConfig struct {
+type FakeOrdererConfig struct {
 	BatchSizeStub        func() *orderer.BatchSize
 	batchSizeMutex       sync.RWMutex
 	batchSizeArgsForCall []struct {
@@ -105,7 +105,7 @@ type OrdererConfig struct {
 	invocationsMutex sync.RWMutex
 }
 
-func (fake *OrdererConfig) BatchSize() *orderer.BatchSize {
+func (fake *FakeOrdererConfig) BatchSize() *orderer.BatchSize {
 	fake.batchSizeMutex.Lock()
 	ret, specificReturn := fake.batchSizeReturnsOnCall[len(fake.batchSizeArgsForCall)]
 	fake.batchSizeArgsForCall = append(fake.batchSizeArgsForCall, struct {
@@ -123,19 +123,19 @@ func (fake *OrdererConfig) BatchSize() *orderer.BatchSize {
 	return fakeReturns.result1
 }
 
-func (fake *OrdererConfig) BatchSizeCallCount() int {
+func (fake *FakeOrdererConfig) BatchSizeCallCount() int {
 	fake.batchSizeMutex.RLock()
 	defer fake.batchSizeMutex.RUnlock()
 	return len(fake.batchSizeArgsForCall)
 }
 
-func (fake *OrdererConfig) BatchSizeCalls(stub func() *orderer.BatchSize) {
+func (fake *FakeOrdererConfig) BatchSizeCalls(stub func() *orderer.BatchSize) {
 	fake.batchSizeMutex.Lock()
 	defer fake.batchSizeMutex.Unlock()
 	fake.BatchSizeStub = stub
 }
 
-func (fake *OrdererConfig) BatchSizeReturns(result1 *orderer.BatchSize) {
+func (fake *FakeOrdererConfig) BatchSizeReturns(result1 *orderer.BatchSize) {
 	fake.batchSizeMutex.Lock()
 	defer fake.batchSizeMutex.Unlock()
 	fake.BatchSizeStub = nil
@@ -144,7 +144,7 @@ func (fake *OrdererConfig) BatchSizeReturns(result1 *orderer.BatchSize) {
 	}{result1}
 }
 
-func (fake *OrdererConfig) BatchSizeReturnsOnCall(i int, result1 *orderer.BatchSize) {
+func (fake *FakeOrdererConfig) BatchSizeReturnsOnCall(i int, result1 *orderer.BatchSize) {
 	fake.batchSizeMutex.Lock()
 	defer fake.batchSizeMutex.Unlock()
 	fake.BatchSizeStub = nil
@@ -158,7 +158,7 @@ func (fake *OrdererConfig) BatchSizeReturnsOnCall(i int, result1 *orderer.BatchS
 	}{result1}
 }
 
-func (fake *OrdererConfig) BatchTimeout() time.Duration {
+func (fake *FakeOrdererConfig) BatchTimeout() time.Duration {
 	fake.batchTimeoutMutex.Lock()
 	ret, specificReturn := fake.batchTimeoutReturnsOnCall[len(fake.batchTimeoutArgsForCall)]
 	fake.batchTimeoutArgsForCall = append(fake.batchTimeoutArgsForCall, struct {
@@ -176,19 +176,19 @@ func (fake *OrdererConfig) BatchTimeout() time.Duration {
 	return fakeReturns.result1
 }
 
-func (fake *OrdererConfig) BatchTimeoutCallCount() int {
+func (fake *FakeOrdererConfig) BatchTimeoutCallCount() int {
 	fake.batchTimeoutMutex.RLock()
 	defer fake.batchTimeoutMutex.RUnlock()
 	return len(fake.batchTimeoutArgsForCall)
 }
 
-func (fake *OrdererConfig) BatchTimeoutCalls(stub func() time.Duration) {
+func (fake *FakeOrdererConfig) BatchTimeoutCalls(stub func() time.Duration) {
 	fake.batchTimeoutMutex.Lock()
 	defer fake.batchTimeoutMutex.Unlock()
 	fake.BatchTimeoutStub = stub
 }
 
-func (fake *OrdererConfig) BatchTimeoutReturns(result1 time.Duration) {
+func (fake *FakeOrdererConfig) BatchTimeoutReturns(result1 time.Duration) {
 	fake.batchTimeoutMutex.Lock()
 	defer fake.batchTimeoutMutex.Unlock()
 	fake.BatchTimeoutStub = nil
@@ -197,7 +197,7 @@ func (fake *OrdererConfig) BatchTimeoutReturns(result1 time.Duration) {
 	}{result1}
 }
 
-func (fake *OrdererConfig) BatchTimeoutReturnsOnCall(i int, result1 time.Duration) {
+func (fake *FakeOrdererConfig) BatchTimeoutReturnsOnCall(i int, result1 time.Duration) {
 	fake.batchTimeoutMutex.Lock()
 	defer fake.batchTimeoutMutex.Unlock()
 	fake.BatchTimeoutStub = nil
@@ -211,7 +211,7 @@ func (fake *OrdererConfig) BatchTimeoutReturnsOnCall(i int, result1 time.Duratio
 	}{result1}
 }
 
-func (fake *OrdererConfig) Capabilities() channelconfig.OrdererCapabilities {
+func (fake *FakeOrdererConfig) Capabilities() channelconfig.OrdererCapabilities {
 	fake.capabilitiesMutex.Lock()
 	ret, specificReturn := fake.capabilitiesReturnsOnCall[len(fake.capabilitiesArgsForCall)]
 	fake.capabilitiesArgsForCall = append(fake.capabilitiesArgsForCall, struct {
@@ -229,19 +229,19 @@ func (fake *OrdererConfig) Capabilities() channelconfig.OrdererCapabilities {
 	return fakeReturns.result1
 }
 
-func (fake *OrdererConfig) CapabilitiesCallCount() int {
+func (fake *FakeOrdererConfig) CapabilitiesCallCount() int {
 	fake.capabilitiesMutex.RLock()
 	defer fake.capabilitiesMutex.RUnlock()
 	return len(fake.capabilitiesArgsForCall)
 }
 
-func (fake *OrdererConfig) CapabilitiesCalls(stub func() channelconfig.OrdererCapabilities) {
+func (fake *FakeOrdererConfig) CapabilitiesCalls(stub func() channelconfig.OrdererCapabilities) {
 	fake.capabilitiesMutex.Lock()
 	defer fake.capabilitiesMutex.Unlock()
 	fake.CapabilitiesStub = stub
 }
 
-func (fake *OrdererConfig) CapabilitiesReturns(result1 channelconfig.OrdererCapabilities) {
+func (fake *FakeOrdererConfig) CapabilitiesReturns(result1 channelconfig.OrdererCapabilities) {
 	fake.capabilitiesMutex.Lock()
 	defer fake.capabilitiesMutex.Unlock()
 	fake.CapabilitiesStub = nil
@@ -250,7 +250,7 @@ func (fake *OrdererConfig) CapabilitiesReturns(result1 channelconfig.OrdererCapa
 	}{result1}
 }
 
-func (fake *OrdererConfig) CapabilitiesReturnsOnCall(i int, result1 channelconfig.OrdererCapabilities) {
+func (fake *FakeOrdererConfig) CapabilitiesReturnsOnCall(i int, result1 channelconfig.OrdererCapabilities) {
 	fake.capabilitiesMutex.Lock()
 	defer fake.capabilitiesMutex.Unlock()
 	fake.CapabilitiesStub = nil
@@ -264,7 +264,7 @@ func (fake *OrdererConfig) CapabilitiesReturnsOnCall(i int, result1 channelconfi
 	}{result1}
 }
 
-func (fake *OrdererConfig) ConsensusMetadata() []byte {
+func (fake *FakeOrdererConfig) ConsensusMetadata() []byte {
 	fake.consensusMetadataMutex.Lock()
 	ret, specificReturn := fake.consensusMetadataReturnsOnCall[len(fake.consensusMetadataArgsForCall)]
 	fake.consensusMetadataArgsForCall = append(fake.consensusMetadataArgsForCall, struct {
@@ -282,19 +282,19 @@ func (fake *OrdererConfig) ConsensusMetadata() []byte {
 	return fakeReturns.result1
 }
 
-func (fake *OrdererConfig) ConsensusMetadataCallCount() int {
+func (fake *FakeOrdererConfig) ConsensusMetadataCallCount() int {
 	fake.consensusMetadataMutex.RLock()
 	defer fake.consensusMetadataMutex.RUnlock()
 	return len(fake.consensusMetadataArgsForCall)
 }
 
-func (fake *OrdererConfig) ConsensusMetadataCalls(stub func() []byte) {
+func (fake *FakeOrdererConfig) ConsensusMetadataCalls(stub func() []byte) {
 	fake.consensusMetadataMutex.Lock()
 	defer fake.consensusMetadataMutex.Unlock()
 	fake.ConsensusMetadataStub = stub
 }
 
-func (fake *OrdererConfig) ConsensusMetadataReturns(result1 []byte) {
+func (fake *FakeOrdererConfig) ConsensusMetadataReturns(result1 []byte) {
 	fake.consensusMetadataMutex.Lock()
 	defer fake.consensusMetadataMutex.Unlock()
 	fake.ConsensusMetadataStub = nil
@@ -303,7 +303,7 @@ func (fake *OrdererConfig) ConsensusMetadataReturns(result1 []byte) {
 	}{result1}
 }
 
-func (fake *OrdererConfig) ConsensusMetadataReturnsOnCall(i int, result1 []byte) {
+func (fake *FakeOrdererConfig) ConsensusMetadataReturnsOnCall(i int, result1 []byte) {
 	fake.consensusMetadataMutex.Lock()
 	defer fake.consensusMetadataMutex.Unlock()
 	fake.ConsensusMetadataStub = nil
@@ -317,7 +317,7 @@ func (fake *OrdererConfig) ConsensusMetadataReturnsOnCall(i int, result1 []byte)
 	}{result1}
 }
 
-func (fake *OrdererConfig) ConsensusState() orderer.ConsensusType_State {
+func (fake *FakeOrdererConfig) ConsensusState() orderer.ConsensusType_State {
 	fake.consensusStateMutex.Lock()
 	ret, specificReturn := fake.consensusStateReturnsOnCall[len(fake.consensusStateArgsForCall)]
 	fake.consensusStateArgsForCall = append(fake.consensusStateArgsForCall, struct {
@@ -335,19 +335,19 @@ func (fake *OrdererConfig) ConsensusState() orderer.ConsensusType_State {
 	return fakeReturns.result1
 }
 
-func (fake *OrdererConfig) ConsensusStateCallCount() int {
+func (fake *FakeOrdererConfig) ConsensusStateCallCount() int {
 	fake.consensusStateMutex.RLock()
 	defer fake.consensusStateMutex.RUnlock()
 	return len(fake.consensusStateArgsForCall)
 }
 
-func (fake *OrdererConfig) ConsensusStateCalls(stub func() orderer.ConsensusType_State) {
+func (fake *FakeOrdererConfig) ConsensusStateCalls(stub func() orderer.ConsensusType_State) {
 	fake.consensusStateMutex.Lock()
 	defer fake.consensusStateMutex.Unlock()
 	fake.ConsensusStateStub = stub
 }
 
-func (fake *OrdererConfig) ConsensusStateReturns(result1 orderer.ConsensusType_State) {
+func (fake *FakeOrdererConfig) ConsensusStateReturns(result1 orderer.ConsensusType_State) {
 	fake.consensusStateMutex.Lock()
 	defer fake.consensusStateMutex.Unlock()
 	fake.ConsensusStateStub = nil
@@ -356,7 +356,7 @@ func (fake *OrdererConfig) ConsensusStateReturns(result1 orderer.ConsensusType_S
 	}{result1}
 }
 
-func (fake *OrdererConfig) ConsensusStateReturnsOnCall(i int, result1 orderer.ConsensusType_State) {
+func (fake *FakeOrdererConfig) ConsensusStateReturnsOnCall(i int, result1 orderer.ConsensusType_State) {
 	fake.consensusStateMutex.Lock()
 	defer fake.consensusStateMutex.Unlock()
 	fake.ConsensusStateStub = nil
@@ -370,7 +370,7 @@ func (fake *OrdererConfig) ConsensusStateReturnsOnCall(i int, result1 orderer.Co
 	}{result1}
 }
 
-func (fake *OrdererConfig) ConsensusType() string {
+func (fake *FakeOrdererConfig) ConsensusType() string {
 	fake.consensusTypeMutex.Lock()
 	ret, specificReturn := fake.consensusTypeReturnsOnCall[len(fake.consensusTypeArgsForCall)]
 	fake.consensusTypeArgsForCall = append(fake.consensusTypeArgsForCall, struct {
@@ -388,19 +388,19 @@ func (fake *OrdererConfig) ConsensusType() string {
 	return fakeReturns.result1
 }
 
-func (fake *OrdererConfig) ConsensusTypeCallCount() int {
+func (fake *FakeOrdererConfig) ConsensusTypeCallCount() int {
 	fake.consensusTypeMutex.RLock()
 	defer fake.consensusTypeMutex.RUnlock()
 	return len(fake.consensusTypeArgsForCall)
 }
 
-func (fake *OrdererConfig) ConsensusTypeCalls(stub func() string) {
+func (fake *FakeOrdererConfig) ConsensusTypeCalls(stub func() string) {
 	fake.consensusTypeMutex.Lock()
 	defer fake.consensusTypeMutex.Unlock()
 	fake.ConsensusTypeStub = stub
 }
 
-func (fake *OrdererConfig) ConsensusTypeReturns(result1 string) {
+func (fake *FakeOrdererConfig) ConsensusTypeReturns(result1 string) {
 	fake.consensusTypeMutex.Lock()
 	defer fake.consensusTypeMutex.Unlock()
 	fake.ConsensusTypeStub = nil
@@ -409,7 +409,7 @@ func (fake *OrdererConfig) ConsensusTypeReturns(result1 string) {
 	}{result1}
 }
 
-func (fake *OrdererConfig) ConsensusTypeReturnsOnCall(i int, result1 string) {
+func (fake *FakeOrdererConfig) ConsensusTypeReturnsOnCall(i int, result1 string) {
 	fake.consensusTypeMutex.Lock()
 	defer fake.consensusTypeMutex.Unlock()
 	fake.ConsensusTypeStub = nil
@@ -423,7 +423,7 @@ func (fake *OrdererConfig) ConsensusTypeReturnsOnCall(i int, result1 string) {
 	}{result1}
 }
 
-func (fake *OrdererConfig) Consenters() []*common.Consenter {
+func (fake *FakeOrdererConfig) Consenters() []*common.Consenter {
 	fake.consentersMutex.Lock()
 	ret, specificReturn := fake.consentersReturnsOnCall[len(fake.consentersArgsForCall)]
 	fake.consentersArgsForCall = append(fake.consentersArgsForCall, struct {
@@ -441,19 +441,19 @@ func (fake *OrdererConfig) Consenters() []*common.Consenter {
 	return fakeReturns.result1
 }
 
-func (fake *OrdererConfig) ConsentersCallCount() int {
+func (fake *FakeOrdererConfig) ConsentersCallCount() int {
 	fake.consentersMutex.RLock()
 	defer fake.consentersMutex.RUnlock()
 	return len(fake.consentersArgsForCall)
 }
 
-func (fake *OrdererConfig) ConsentersCalls(stub func() []*common.Consenter) {
+func (fake *FakeOrdererConfig) ConsentersCalls(stub func() []*common.Consenter) {
 	fake.consentersMutex.Lock()
 	defer fake.consentersMutex.Unlock()
 	fake.ConsentersStub = stub
 }
 
-func (fake *OrdererConfig) ConsentersReturns(result1 []*common.Consenter) {
+func (fake *FakeOrdererConfig) ConsentersReturns(result1 []*common.Consenter) {
 	fake.consentersMutex.Lock()
 	defer fake.consentersMutex.Unlock()
 	fake.ConsentersStub = nil
@@ -462,7 +462,7 @@ func (fake *OrdererConfig) ConsentersReturns(result1 []*common.Consenter) {
 	}{result1}
 }
 
-func (fake *OrdererConfig) ConsentersReturnsOnCall(i int, result1 []*common.Consenter) {
+func (fake *FakeOrdererConfig) ConsentersReturnsOnCall(i int, result1 []*common.Consenter) {
 	fake.consentersMutex.Lock()
 	defer fake.consentersMutex.Unlock()
 	fake.ConsentersStub = nil
@@ -476,7 +476,7 @@ func (fake *OrdererConfig) ConsentersReturnsOnCall(i int, result1 []*common.Cons
 	}{result1}
 }
 
-func (fake *OrdererConfig) MaxChannelsCount() uint64 {
+func (fake *FakeOrdererConfig) MaxChannelsCount() uint64 {
 	fake.maxChannelsCountMutex.Lock()
 	ret, specificReturn := fake.maxChannelsCountReturnsOnCall[len(fake.maxChannelsCountArgsForCall)]
 	fake.maxChannelsCountArgsForCall = append(fake.maxChannelsCountArgsForCall, struct {
@@ -494,19 +494,19 @@ func (fake *OrdererConfig) MaxChannelsCount() uint64 {
 	return fakeReturns.result1
 }
 
-func (fake *OrdererConfig) MaxChannelsCountCallCount() int {
+func (fake *FakeOrdererConfig) MaxChannelsCountCallCount() int {
 	fake.maxChannelsCountMutex.RLock()
 	defer fake.maxChannelsCountMutex.RUnlock()
 	return len(fake.maxChannelsCountArgsForCall)
 }
 
-func (fake *OrdererConfig) MaxChannelsCountCalls(stub func() uint64) {
+func (fake *FakeOrdererConfig) MaxChannelsCountCalls(stub func() uint64) {
 	fake.maxChannelsCountMutex.Lock()
 	defer fake.maxChannelsCountMutex.Unlock()
 	fake.MaxChannelsCountStub = stub
 }
 
-func (fake *OrdererConfig) MaxChannelsCountReturns(result1 uint64) {
+func (fake *FakeOrdererConfig) MaxChannelsCountReturns(result1 uint64) {
 	fake.maxChannelsCountMutex.Lock()
 	defer fake.maxChannelsCountMutex.Unlock()
 	fake.MaxChannelsCountStub = nil
@@ -515,7 +515,7 @@ func (fake *OrdererConfig) MaxChannelsCountReturns(result1 uint64) {
 	}{result1}
 }
 
-func (fake *OrdererConfig) MaxChannelsCountReturnsOnCall(i int, result1 uint64) {
+func (fake *FakeOrdererConfig) MaxChannelsCountReturnsOnCall(i int, result1 uint64) {
 	fake.maxChannelsCountMutex.Lock()
 	defer fake.maxChannelsCountMutex.Unlock()
 	fake.MaxChannelsCountStub = nil
@@ -529,7 +529,7 @@ func (fake *OrdererConfig) MaxChannelsCountReturnsOnCall(i int, result1 uint64) 
 	}{result1}
 }
 
-func (fake *OrdererConfig) Organizations() map[string]channelconfig.OrdererOrg {
+func (fake *FakeOrdererConfig) Organizations() map[string]channelconfig.OrdererOrg {
 	fake.organizationsMutex.Lock()
 	ret, specificReturn := fake.organizationsReturnsOnCall[len(fake.organizationsArgsForCall)]
 	fake.organizationsArgsForCall = append(fake.organizationsArgsForCall, struct {
@@ -547,19 +547,19 @@ func (fake *OrdererConfig) Organizations() map[string]channelconfig.OrdererOrg {
 	return fakeReturns.result1
 }
 
-func (fake *OrdererConfig) OrganizationsCallCount() int {
+func (fake *FakeOrdererConfig) OrganizationsCallCount() int {
 	fake.organizationsMutex.RLock()
 	defer fake.organizationsMutex.RUnlock()
 	return len(fake.organizationsArgsForCall)
 }
 
-func (fake *OrdererConfig) OrganizationsCalls(stub func() map[string]channelconfig.OrdererOrg) {
+func (fake *FakeOrdererConfig) OrganizationsCalls(stub func() map[string]channelconfig.OrdererOrg) {
 	fake.organizationsMutex.Lock()
 	defer fake.organizationsMutex.Unlock()
 	fake.OrganizationsStub = stub
 }
 
-func (fake *OrdererConfig) OrganizationsReturns(result1 map[string]channelconfig.OrdererOrg) {
+func (fake *FakeOrdererConfig) OrganizationsReturns(result1 map[string]channelconfig.OrdererOrg) {
 	fake.organizationsMutex.Lock()
 	defer fake.organizationsMutex.Unlock()
 	fake.OrganizationsStub = nil
@@ -568,7 +568,7 @@ func (fake *OrdererConfig) OrganizationsReturns(result1 map[string]channelconfig
 	}{result1}
 }
 
-func (fake *OrdererConfig) OrganizationsReturnsOnCall(i int, result1 map[string]channelconfig.OrdererOrg) {
+func (fake *FakeOrdererConfig) OrganizationsReturnsOnCall(i int, result1 map[string]channelconfig.OrdererOrg) {
 	fake.organizationsMutex.Lock()
 	defer fake.organizationsMutex.Unlock()
 	fake.OrganizationsStub = nil
@@ -582,9 +582,27 @@ func (fake *OrdererConfig) OrganizationsReturnsOnCall(i int, result1 map[string]
 	}{result1}
 }
 
-func (fake *OrdererConfig) Invocations() map[string][][]interface{} {
+func (fake *FakeOrdererConfig) Invocations() map[string][][]interface{} {
 	fake.invocationsMutex.RLock()
 	defer fake.invocationsMutex.RUnlock()
+	fake.batchSizeMutex.RLock()
+	defer fake.batchSizeMutex.RUnlock()
+	fake.batchTimeoutMutex.RLock()
+	defer fake.batchTimeoutMutex.RUnlock()
+	fake.capabilitiesMutex.RLock()
+	defer fake.capabilitiesMutex.RUnlock()
+	fake.consensusMetadataMutex.RLock()
+	defer fake.consensusMetadataMutex.RUnlock()
+	fake.consensusStateMutex.RLock()
+	defer fake.consensusStateMutex.RUnlock()
+	fake.consensusTypeMutex.RLock()
+	defer fake.consensusTypeMutex.RUnlock()
+	fake.consentersMutex.RLock()
+	defer fake.consentersMutex.RUnlock()
+	fake.maxChannelsCountMutex.RLock()
+	defer fake.maxChannelsCountMutex.RUnlock()
+	fake.organizationsMutex.RLock()
+	defer fake.organizationsMutex.RUnlock()
 	copiedInvocations := map[string][][]interface{}{}
 	for key, value := range fake.invocations {
 		copiedInvocations[key] = value
@@ -592,7 +610,7 @@ func (fake *OrdererConfig) Invocations() map[string][][]interface{} {
 	return copiedInvocations
 }
 
-func (fake *OrdererConfig) recordInvocation(key string, args []interface{}) {
+func (fake *FakeOrdererConfig) recordInvocation(key string, args []interface{}) {
 	fake.invocationsMutex.Lock()
 	defer fake.invocationsMutex.Unlock()
 	if fake.invocations == nil {

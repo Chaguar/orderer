@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -61,21 +62,28 @@ func signedByOneOf(data *protoutil.SignedData, signCerts [][]byte) bool {
 			continue
 		}
 
-		cert, err := utils.Parsex509Cert(signCert)
-		if err != nil {
-			return false
-		}
-
-		publicKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
-		if !ok {
-			return false
-		}
-
-		digest := sha256.Sum256(data.Data)
-		return ecdsa.VerifyASN1(publicKey, digest[:], data.Signature)
+		return verifyWithCert(signCert, data.Data, data.Signature) == nil
 	}
 
 	return false
+}
+
+// verifyWithCert verifies that sig is an ECDSA signature over the SHA-256 of msg by the key of the PEM certificate
+// cert, as the tests' signers sign.
+func verifyWithCert(cert []byte, msg []byte, sig []byte) error {
+	parsed, err := utils.Parsex509Cert(cert)
+	if err != nil {
+		return err
+	}
+	publicKey, ok := parsed.PublicKey.(*ecdsa.PublicKey)
+	if !ok {
+		return fmt.Errorf("unsupported public key type %T", parsed.PublicKey)
+	}
+	digest := sha256.Sum256(msg)
+	if !ecdsa.VerifyASN1(publicKey, digest[:], sig) {
+		return errors.New("the signature is invalid")
+	}
+	return nil
 }
 
 // ResolveCertIDs makes the MSPs of the bundle resolve the certificate ID of each of the given
