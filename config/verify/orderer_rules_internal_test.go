@@ -7,9 +7,11 @@ SPDX-License-Identifier: Apache-2.0
 package verify
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/Chaguar/common/api/msppb"
 	"github.com/Chaguar/common/api/ordererpb"
@@ -19,6 +21,7 @@ import (
 	fabmsp "github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
 	mspmock "github.com/Chaguar/orderer/common/msputils/mock"
+	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/hyperledger/fabric-protos-go-apiv2/msp"
 	"github.com/stretchr/testify/require"
@@ -304,12 +307,208 @@ func TestValidatePartyAndShardIDs(t *testing.T) {
 	})
 }
 
-type testOrdererOrg struct {
-	mspImpl fabmsp.MSP
+func TestValidateSigningCAConsistency(t *testing.T) {
+	now := time.Now()
+	from, until := now.Add(-time.Hour), now.Add(time.Hour)
+
+	oldCA, oldKey, oldCAPEM := generateTestCAWithKey(t, from, until)
+	newCA, newKey, newCAPEM := generateTestCAWithKey(t, from, until)
+	oldNode := generateTestSigningCert(t, oldCA, oldKey, from, until, "orderer")
+	newNode := generateTestSigningCert(t, newCA, newKey, from, until, "orderer")
+	nodeWithoutOU := generateTestSigningCert(t, oldCA, oldKey, from, until)
+	bothCAs := [][]byte{oldCAPEM, newCAPEM}
+
+	tests := []struct {
+		name           string
+		trustedCAs     [][]byte
+		partyCAs       [][]byte
+		pinnedCA       []byte
+		adminPinnedCA  []byte
+		nodeCert       []byte
+		batcherCert    []byte
+		disableNodeOUs bool
+		wantErrors     []string
+	}{
+		{
+			name:       "add new CA",
+			trustedCAs: bothCAs,
+			pinnedCA:   oldCAPEM,
+			nodeCert:   oldNode,
+		},
+		{
+			name:       "switch nodes and OU pin to new CA",
+			trustedCAs: bothCAs,
+			pinnedCA:   newCAPEM,
+			nodeCert:   newNode,
+		},
+		{
+			name:       "remove old CA",
+			trustedCAs: [][]byte{newCAPEM},
+			pinnedCA:   newCAPEM,
+			nodeCert:   newNode,
+		},
+		{
+			name:          "admin CA only trusted by MSP",
+			trustedCAs:    bothCAs,
+			partyCAs:      [][]byte{newCAPEM},
+			pinnedCA:      newCAPEM,
+			adminPinnedCA: oldCAPEM,
+			nodeCert:      newNode,
+		},
+		{
+			name:       "orderer OU pin missing from party CAs",
+			trustedCAs: bothCAs,
+			partyCAs:   [][]byte{newCAPEM},
+			pinnedCA:   oldCAPEM,
+			nodeCert:   oldNode,
+			wantErrors: []string{`the certificate of node OU "orderer" is not one of the party's signing CA certificates`},
+		},
+		{
+			name:       "same CA with different PEM line endings",
+			trustedCAs: [][]byte{oldCAPEM},
+			partyCAs:   [][]byte{bytes.ReplaceAll(oldCAPEM, []byte("\n"), []byte("\r\n"))},
+			pinnedCA:   oldCAPEM,
+			nodeCert:   oldNode,
+		},
+		{
+			name:       "missing node OU",
+			trustedCAs: [][]byte{oldCAPEM},
+			pinnedCA:   oldCAPEM,
+			nodeCert:   nodeWithoutOU,
+			wantErrors: []string{"does not have an OU that resolves"},
+		},
+		{
+			name:        "batcher does not match OU pin",
+			trustedCAs:  bothCAs,
+			pinnedCA:    oldCAPEM,
+			nodeCert:    oldNode,
+			batcherCert: newNode,
+			wantErrors: []string{
+				"failed to validate signing certificate of batcher",
+				"certifiersIdentifier does not match",
+			},
+		},
+		{
+			name:           "node OUs disabled: MSP rejects batcher certificate",
+			trustedCAs:     [][]byte{oldCAPEM},
+			partyCAs:       bothCAs,
+			nodeCert:       oldNode,
+			batcherCert:    newNode,
+			disableNodeOUs: true,
+			wantErrors:     []string{"signing certificate of batcher"},
+		},
+		{
+			// All nodes still use oldCA. Only the new CA is missing from the MSP.
+			name:       "new party CA missing from MSP",
+			trustedCAs: [][]byte{oldCAPEM},
+			partyCAs:   bothCAs,
+			pinnedCA:   oldCAPEM,
+			nodeCert:   oldNode,
+			wantErrors: []string{
+				"party 1",
+				"is not among the orderer organization MSP root or intermediate certificates",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mspConfig := &msppb.FabricMSPConfig{
+				Name:      "Org1MSP",
+				RootCerts: tc.trustedCAs,
+			}
+			if tc.disableNodeOUs {
+				mspConfig.Admins = [][]byte{tc.nodeCert}
+			} else {
+				nodeOU := func(role string) *msp.FabricOUIdentifier {
+					pin := tc.pinnedCA
+					if role == "admin" && tc.adminPinnedCA != nil {
+						pin = tc.adminPinnedCA
+					}
+					return &msp.FabricOUIdentifier{
+						OrganizationalUnitIdentifier: role,
+						Certificate:                  pin,
+					}
+				}
+				mspConfig.FabricNodeOus = &msp.FabricNodeOUs{
+					Enable:              true,
+					ClientOuIdentifier:  nodeOU("client"),
+					PeerOuIdentifier:    nodeOU("peer"),
+					AdminOuIdentifier:   nodeOU("admin"),
+					OrdererOuIdentifier: nodeOU("orderer"),
+				}
+			}
+
+			rawMSP := &msp.MSPConfig{
+				Type:   int32(fabmsp.FABRIC),
+				Config: protoutil.MarshalOrPanic(mspConfig),
+			}
+			fabMSP, err := channelconfig.NewMSPConfigHandler(
+				fabmsp.MSPv3_0, factory.GetDefault(),
+			).ProposeMSP(rawMSP)
+			require.NoError(t, err)
+
+			partyCAs := tc.partyCAs
+			if partyCAs == nil {
+				partyCAs = tc.trustedCAs
+			}
+			batcherCert := tc.batcherCert
+			if batcherCert == nil {
+				batcherCert = tc.nodeCert
+			}
+
+			nodeConfig := &ordererpb.NodeConfig{SignCert: tc.nodeCert}
+			party := &ordererpb.PartyConfig{
+				PartyID:         1,
+				CACerts:         partyCAs,
+				RouterConfig:    &ordererpb.RouterNodeConfig{NodeConfig: nodeConfig},
+				AssemblerConfig: &ordererpb.AssemblerNodeConfig{NodeConfig: nodeConfig},
+				ConsenterConfig: &ordererpb.ConsenterNodeConfig{NodeConfig: nodeConfig},
+				BatchersConfig: []*ordererpb.BatcherNodeConfig{{
+					ShardId:    1,
+					NodeConfig: &ordererpb.NodeConfig{SignCert: batcherCert},
+				}},
+			}
+
+			org := &testOrdererOrg{
+				mspImpl: fabMSP,
+				name:    "org1",
+				mspID:   mspConfig.Name,
+			}
+			ordererGroup := &common.ConfigGroup{
+				Groups: map[string]*common.ConfigGroup{
+					org.Name(): {
+						Values: map[string]*common.ConfigValue{
+							channelconfig.MSPKey: {Value: protoutil.MarshalOrPanic(rawMSP)},
+						},
+					},
+				},
+			}
+
+			err = validateSigningCAConsistency(
+				[]*ordererpb.PartyConfig{party},
+				map[uint32]channelconfig.OrdererOrg{party.PartyID: org},
+				ordererGroup,
+			)
+			if len(tc.wantErrors) == 0 {
+				require.NoError(t, err)
+				return
+			}
+			for _, msg := range tc.wantErrors {
+				require.ErrorContains(t, err, msg)
+			}
+		})
+	}
 }
 
-func (o *testOrdererOrg) Name() string        { return "" }
-func (o *testOrdererOrg) MSPID() string       { return "" }
+type testOrdererOrg struct {
+	mspImpl fabmsp.MSP
+	name    string
+	mspID   string
+}
+
+func (o *testOrdererOrg) Name() string        { return o.name }
+func (o *testOrdererOrg) MSPID() string       { return o.mspID }
 func (o *testOrdererOrg) MSP() fabmsp.MSP     { return o.mspImpl }
 func (o *testOrdererOrg) Endpoints() []string { return nil }
 
