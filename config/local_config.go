@@ -161,7 +161,8 @@ type ClusterYaml struct {
 	ReplicationMaxRetryInterval time.Duration `yaml:"ReplicationMaxRetryInterval,omitempty"`
 	// ReplicationMinRetryInterval is the minimal amount of time to wait before retrying to connect.
 	ReplicationMinRetryInterval time.Duration `yaml:"ReplicationMinRetryInterval,omitempty"`
-	// ReplicationMaxRetryDuration is the maximal amount of time to retry connecting before giving up.
+	// ReplicationMaxRetryDuration is the total time spent waiting between retries after which a synchronizer may give up;
+	// a synchronizer that must reach its target keeps retrying. A third of it is the block censorship timeout.
 	ReplicationMaxRetryDuration time.Duration `yaml:"ReplicationMaxRetryDuration,omitempty"`
 	// CertExpirationWarningThreshold is the amount of time before TLS certificate expiration to start warning about impending expiration.
 	CertExpirationWarningThreshold time.Duration `yaml:"CertExpirationWarningThreshold,omitempty"`
@@ -280,7 +281,8 @@ type Cluster struct {
 	ReplicationMaxRetryInterval time.Duration
 	// ReplicationMinRetryInterval is the minimal amount of time to wait before retrying to connect.
 	ReplicationMinRetryInterval time.Duration
-	// ReplicationMaxRetryDuration is the maximal amount of time to retry connecting before giving up.
+	// ReplicationMaxRetryDuration is the total time spent waiting between retries after which a synchronizer may give up;
+	// a synchronizer that must reach its target keeps retrying. A third of it is the block censorship timeout.
 	ReplicationMaxRetryDuration time.Duration
 	// CertExpirationWarningThreshold is the amount of time before TLS certificate expiration to start warning about impending expiration.
 	CertExpirationWarningThreshold time.Duration

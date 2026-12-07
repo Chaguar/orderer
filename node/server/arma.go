@@ -96,9 +96,10 @@ func launchAssembler(stop chan struct{}) func(configFile *os.File) {
 		}
 
 		assembler := assembler.NewAssembler(conf, configuration, lastConfigBlock, stop, assemblerLogger, signer)
+		// Listen before Start, so that SIGTERM stops the assembler also while it syncs its ledger.
+		utils.StopSignalListen(assembler, assemblerLogger, conf.ListenAddress)
+		assembler.Start()
 		assembler.StartAssemblerService()
-
-		utils.StopSignalListen(assembler, assemblerLogger, assembler.Address())
 
 		assemblerLogger.Infof("Assembler listening on %s", assembler.Address())
 	}
