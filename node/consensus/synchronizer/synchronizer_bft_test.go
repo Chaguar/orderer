@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Chaguar/common/common/channelconfig"
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/orderer/common/deliverclient"
 	commonsyncmocks "github.com/Chaguar/orderer/common/synchronizer/mocks"
@@ -24,6 +23,7 @@ import (
 	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	"github.com/Chaguar/orderer/node/consensus/synchronizer"
 	"github.com/Chaguar/orderer/node/consensus/synchronizer/mocks"
+	configMocks "github.com/Chaguar/orderer/test/mocks"
 	"github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/SmartBFT/smartbftprotos"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
@@ -37,12 +37,6 @@ import (
 //lint:ignore U1000 used to generate mock
 type updatableBlockVerifier interface {
 	deliverclient.CloneableUpdatableBlockVerifier
-}
-
-//go:generate counterfeiter -o mocks/orderer_config.go --fake-name OrdererConfig . ordererConfig
-//lint:ignore U1000 used to generate mock
-type ordererConfig interface {
-	channelconfig.Orderer
 }
 
 func TestBFTSynchronizer(t *testing.T) {
@@ -239,7 +233,7 @@ func TestBFTSynchronizer(t *testing.T) {
 		fakeCS := &mocks.FakeConsenterSupport{}
 		fakeCS.HeightReturns(100)
 		fakeCS.BlockReturns(b99)
-		fakeOrdererConfig := &mocks.OrdererConfig{}
+		fakeOrdererConfig := &configMocks.FakeOrdererConfig{}
 		fakeOrdererConfig.ConsentersReturns([]*cb.Consenter{
 			{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4},
 		})
@@ -349,7 +343,7 @@ func TestBFTSynchronizer(t *testing.T) {
 			return lastConfigBlock, nil
 		})
 
-		fakeOrdererConfig := &mocks.OrdererConfig{}
+		fakeOrdererConfig := &configMocks.FakeOrdererConfig{}
 		fakeOrdererConfig.ConsentersReturns([]*cb.Consenter{
 			{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4},
 		})
@@ -500,7 +494,7 @@ func TestBFTSynchronizer(t *testing.T) {
 			return ledger[u]
 		})
 
-		fakeOrdererConfig := &mocks.OrdererConfig{}
+		fakeOrdererConfig := &configMocks.FakeOrdererConfig{}
 		fakeOrdererConfig.ConsentersReturns([]*cb.Consenter{
 			{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4},
 		})
@@ -583,7 +577,7 @@ func TestBFTSynchronizer(t *testing.T) {
 			return uint64(len(ledger))
 		})
 
-		fakeOrdererConfig := &mocks.OrdererConfig{}
+		fakeOrdererConfig := &configMocks.FakeOrdererConfig{}
 		fakeOrdererConfig.ConsentersReturns([]*cb.Consenter{
 			{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4},
 		})
@@ -661,7 +655,7 @@ func TestBFTSynchronizer(t *testing.T) {
 			return uint64(len(ledger))
 		})
 
-		fakeOrdererConfig := &mocks.OrdererConfig{}
+		fakeOrdererConfig := &configMocks.FakeOrdererConfig{}
 		fakeOrdererConfig.ConsentersReturns([]*cb.Consenter{
 			{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4},
 		})
@@ -746,7 +740,7 @@ func TestBFTSynchronizer(t *testing.T) {
 			return uint64(len(ledger))
 		})
 
-		fakeOrdererConfig := &mocks.OrdererConfig{}
+		fakeOrdererConfig := &configMocks.FakeOrdererConfig{}
 		fakeOrdererConfig.ConsentersReturns([]*cb.Consenter{
 			{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4},
 		})
@@ -850,7 +844,7 @@ func TestBFTSynchronizer(t *testing.T) {
 			return lastConfigBlock, nil
 		})
 
-		fakeOrdererConfig := &mocks.OrdererConfig{}
+		fakeOrdererConfig := &configMocks.FakeOrdererConfig{}
 		fakeOrdererConfig.ConsentersReturns([]*cb.Consenter{
 			{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4},
 		})
@@ -1004,7 +998,7 @@ func TestBFTSynchronizer(t *testing.T) {
 			return lastConfigBlock, nil
 		})
 
-		fakeOrdererConfig := &mocks.OrdererConfig{}
+		fakeOrdererConfig := &configMocks.FakeOrdererConfig{}
 		fakeOrdererConfig.ConsentersReturns([]*cb.Consenter{
 			{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4},
 		})
@@ -1180,7 +1174,7 @@ func TestBFTSynchronizer(t *testing.T) {
 			return lastConfigBlock, nil
 		})
 
-		fakeOrdererConfig := &mocks.OrdererConfig{}
+		fakeOrdererConfig := &configMocks.FakeOrdererConfig{}
 		fakeOrdererConfig.ConsentersReturns([]*cb.Consenter{
 			{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4},
 		})
@@ -1433,7 +1427,7 @@ func newStopTestSetup(t *testing.T) *stopTestSetup {
 	s.cs.WriteBlockSyncCalls(appendBlock)
 	s.cs.WriteConfigBlockCalls(appendBlock)
 	s.cs.LastConfigBlockReturns(configBlock, nil)
-	ordererConfig := &mocks.OrdererConfig{}
+	ordererConfig := &configMocks.FakeOrdererConfig{}
 	ordererConfig.ConsentersReturns([]*cb.Consenter{{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4}})
 	ordererConfig.BatchSizeReturns(&orderer.BatchSize{AbsoluteMaxBytes: 1000000})
 	s.cs.SharedConfigReturns(ordererConfig)

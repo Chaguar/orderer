@@ -22,7 +22,6 @@ import (
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/node/comm/tlsgen"
-	syncmocks "github.com/Chaguar/orderer/node/consensus/synchronizer/mocks"
 	"github.com/Chaguar/orderer/test/mocks"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
@@ -78,7 +77,7 @@ func TrustNodeSignCerts(t *testing.T, bundle *mocks.FakeConfigResources, ca tlsg
 	for _, partyID := range parties {
 		consenters = append(consenters, &common.Consenter{Id: uint32(partyID), MspId: mspID})
 	}
-	ordererConfig := &syncmocks.OrdererConfig{}
+	ordererConfig := &mocks.FakeOrdererConfig{}
 	ordererConfig.ConsentersReturns(consenters)
 	bundle.OrdererConfigReturns(ordererConfig, true)
 }

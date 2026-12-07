@@ -65,10 +65,15 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-//go:generate counterfeiter -o mocks/config_resources.go . configResources
+//go:generate counterfeiter -o ../mocks/config_resources.go . configResources
 type configResources channelconfig.Resources
 
 var _ configResources = &configMocks.FakeConfigResources{}
+
+//go:generate counterfeiter -o ../mocks/orderer_config.go --fake-name FakeOrdererConfig . ordererConfig
+type ordererConfig channelconfig.Orderer
+
+var _ ordererConfig = &configMocks.FakeOrdererConfig{}
 
 type node struct {
 	*comm.GRPCServer
@@ -334,6 +339,10 @@ func CreateBatchersForShard(t *testing.T, num int, batcherNodes []*node, shards 
 	var batchers []*batcher.Batcher
 	var loggers []*flogging.FabricLogger
 	var configs []*node_config.BatcherNodeConfig
+	parties := make([]types.PartyID, 0, num)
+	for i := 0; i < num; i++ {
+		parties = append(parties, types.PartyID(i+1))
+	}
 
 	for i := 0; i < num; i++ {
 		dir, err := os.MkdirTemp("", fmt.Sprintf("%s-batcher%d", t.Name(), i+1))
@@ -347,6 +356,8 @@ func CreateBatchersForShard(t *testing.T, num int, batcherNodes []*node, shards 
 		configtxValidator.ChannelIDReturns("arma")
 		bundle.ConfigtxValidatorReturns(configtxValidator)
 		configutil.AdmitSigners(bundle)
+		// The batchers verify each other's signatures through the MSPs of the parties.
+		configutil.SetPartyMSPs(bundle, "org", parties, batcherSignCerts(shards, shardID)...)
 
 		configStorePath := t.TempDir()
 		cs, err := configstore.NewStore(configStorePath)
@@ -419,6 +430,20 @@ func CreateBatchersForShard(t *testing.T, num int, batcherNodes []*node, shards 
 	}
 }
 
+// batcherSignCerts returns the signing certificates of the batchers of the shard.
+func batcherSignCerts(shards []node_config.ShardInfo, shardID types.ShardID) [][]byte {
+	var signCerts [][]byte
+	for _, shard := range shards {
+		if shard.ShardId != shardID {
+			continue
+		}
+		for _, batcherInfo := range shard.Batchers {
+			signCerts = append(signCerts, batcherInfo.SignCert)
+		}
+	}
+	return signCerts
+}
+
 func CreateBatcherNodesAndInfo(t *testing.T, ca tlsgen.CA, num int) ([]*node, []node_config.BatcherInfo) {
 	nodes := createNodes(t, num, ca)
 
@@ -472,7 +497,9 @@ func createNodes(t *testing.T, num int, ca tlsgen.CA) []*node {
 		require.NoError(t, err)
 
 		signCert := configutil.IssueNodeSignCert(t, ca, &sks[i].PublicKey)
-		result = append(result, &node{GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, pk: pks[i], sk: sks[i], signCert: signCert})
+		result = append(result, &node{
+			GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, pk: pks[i], sk: sks[i], signCert: signCert,
+		})
 	}
 
 	return result

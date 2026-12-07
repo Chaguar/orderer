@@ -104,6 +104,7 @@ func createBatchersInfo(num int, nodes []*node, ca tlsgen.CA) []node_config.Batc
 			TLSCert:    nodes[i].TLSCert,
 			TLSCACerts: []node_config.RawBytes{ca.CertBytes()},
 			PublicKey:  nodes[i].pk,
+			SignCert:   nodes[i].signCert,
 		})
 	}
 	return batchersInfo
@@ -155,6 +156,8 @@ func createBatchers(t *testing.T, num int, shardID types.ShardID, batcherNodes [
 		bundle.ConfigtxValidatorReturns(configtxValidator)
 		// A batcher serves only the batchers of the shard, so a batcher that pulls must sign.
 		configutil.AdmitSigners(bundle, signCertsOf(batcherNodes[:num])...)
+		// The batchers verify each other's signatures through the MSPs of the parties.
+		configutil.SetPartyMSPs(bundle, "org", parties, signCertsOf(batcherNodes[:num])...)
 
 		dir := t.TempDir()
 		configStorePath := path.Join(dir, "configstore")
