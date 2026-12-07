@@ -121,6 +121,22 @@ jobs:
           go-version-file: go.mod
       - run: make integration-reconfig-membership-rejoin-single-party
         name: Run Integration Reconfig Membership Rejoin Single Party
+  integration-reconfig-pq-mldsa-migration:
+    name: Reconfig Post-Quantum ML-DSA Migration
+    needs: basic-checks
+    runs-on: ${{ github.repository == 'Chaguar/orderer' && 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+        name: Checkout Chaguar Orderer Code
+      - uses: actions/setup-go@v6
+        name: Install Go
+        with:
+          go-version-file: go.mod
+      - run: make integration-reconfig-pq-mldsa-migration
+        name: Run Integration Reconfig Post-Quantum ML-DSA Migration
   unit-tests-batcher:
     name: Unit Tests Batcher
     needs: basic-checks

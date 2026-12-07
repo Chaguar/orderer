@@ -77,7 +77,8 @@ make integration-reconfig-<membership|identity|endpoints|params|configtx>
 
 `integration-reconfig-membership` skips `TestPartiesFullReplacement` and `TestReJoinSingleParty`;
 they run as their own targets/CI jobs (`integration-reconfig-membership-full-parties-replacement`,
-`integration-reconfig-membership-rejoin-single-party`).
+`integration-reconfig-membership-rejoin-single-party`). Likewise `integration-reconfig-identity` skips
+`TestMigrateNetworkToMLDSA`, which runs as `integration-reconfig-pq-mldsa-migration`.
 
 Integration/e2e suites live under `test/` (`basic`, `faulttolerance`, `reconfig/*`,
 `deterministic-failure-test`, `fully-randomized-failure-test`) and spin up real multi-node

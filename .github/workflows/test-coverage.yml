@@ -30,6 +30,7 @@ jobs:
           - integration-reconfig-membership-full-parties-replacement
           - integration-reconfig-membership-rejoin-single-party
           - integration-reconfig-identity
+          - integration-reconfig-pq-mldsa-migration
           - integration-reconfig-endpoints
           - integration-reconfig-params
           - integration-reconfig-configtx
