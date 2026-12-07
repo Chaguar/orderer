@@ -10,7 +10,7 @@ package batchpruning
 
 import (
 	"fmt"
-	"slices"
+	"math"
 	"sync"
 
 	"github.com/Chaguar/orderer/common/types"
@@ -109,22 +109,9 @@ func (t *Tracker) Advance(
 		return pruned, nil
 	}
 
-	// One walk over the decisions after pruned. Up to durable, it extends the runs and finds the decisions
-	// ruled out. Above durable, it only looks for later commits of the batches seen up to durable.
-	w := newWalk(pruned, durable, prunePoint)
-	for _, d := range t.decisions {
-		switch {
-		case d.num <= pruned:
-		case d.num <= durable:
-			w.commit(d)
-		default:
-			w.recommit(d.batches)
-		}
-	}
-	w.recommit(committing)
-
-	next := w.pick()
-	return next, w.prunePointsAt(next)
+	decisions := decisionsAfter(t.decisions, pruned)
+	next := highestPrunable(decisions, pruned, durable, prunePoint, committing)
+	return next, prunePointsAt(decisions, next, prunePoint)
 }
 
 // Size returns the number of batches the tracker holds.
@@ -160,24 +147,90 @@ func committedBatches(hdr *state.Header) ([]BatchKey, error) {
 	return batches, nil
 }
 
-// walk holds what Advance learns walking the decisions after the prune decision.
-type walk struct {
-	pruned     types.DecisionNum
-	prunePoint func(types.ShardID, types.PartyID) types.BatchSequence
-	// highest is the highest decision the prune decision may reach.
-	highest types.DecisionNum
-	// firstCommit holds the first decision that committed each batch, up to durable.
-	firstCommit map[BatchKey]types.DecisionNum
-	runs        map[ledgerKey]*run
-	// ahead holds the batches committed above the end of their run, which a gap keeps out of it. Every run is
-	// unbroken when it is empty.
-	ahead map[BatchKey]struct{}
-	// brokenFrom is the decision from which some run is broken, while one is.
-	brokenFrom types.DecisionNum
-	broken     bool
-	// ruledOut holds the ranges of decisions the prune decision cannot be: those where some run is broken,
-	// and those after the first commit of a batch committed again.
-	ruledOut []decisionRange
+// decisionsAfter returns the decisions after num.
+func decisionsAfter(decisions []decision, num types.DecisionNum) []decision {
+	for len(decisions) > 0 && decisions[0].num <= num {
+		decisions = decisions[1:]
+	}
+	return decisions
+}
+
+// highestPrunable returns the highest decision d, from pruned up to durable, at which every run of the decisions
+// after pruned and up to d is unbroken, and no batch committed in those decisions commits again after d. The
+// decisions, which are those after pruned, may go beyond durable, and the decision being decided commits the
+// committing batches after all of them.
+func highestPrunable(
+	decisions []decision,
+	pruned, durable types.DecisionNum,
+	prunePoint func(types.ShardID, types.PartyID) types.BatchSequence,
+	committing []BatchKey,
+) types.DecisionNum {
+	lastCommit := lastCommits(decisions, committing)
+	runs := newRuns(prunePoint)
+	best := pruned
+	// reach is the last decision that commits a batch committed so far.
+	reach := pruned
+	consider := func(d types.DecisionNum) {
+		if d > best && reach <= d && runs.unbroken() {
+			best = d
+		}
+	}
+
+	for _, d := range decisions {
+		if d.num > durable {
+			break
+		}
+		// The decisions just before d commit no batch, so they have the runs and the reach of the one before.
+		consider(d.num - 1)
+		for _, b := range d.batches {
+			reach = max(reach, lastCommit[b])
+			runs.add(b)
+		}
+		consider(d.num)
+	}
+	consider(durable)
+	return best
+}
+
+// lastCommits returns the last decision that commits each batch of the decisions and of committing, the batches
+// of the decision being decided, which counts as after all the decisions.
+func lastCommits(decisions []decision, committing []BatchKey) map[BatchKey]types.DecisionNum {
+	last := make(map[BatchKey]types.DecisionNum)
+	for _, d := range decisions {
+		for _, b := range d.batches {
+			last[b] = d.num
+		}
+	}
+	for _, b := range committing {
+		last[b] = math.MaxUint64
+	}
+	return last
+}
+
+// prunePointsAt returns the prune points that rise once num is the prune decision: that of each <shard, primary>
+// rises to 1 + its highest seq committed in the decisions up to num, when this is above its prune point. Every
+// run is unbroken at the prune decision, so this is the end of the run.
+func prunePointsAt(
+	decisions []decision, num types.DecisionNum, prunePoint func(types.ShardID, types.PartyID) types.BatchSequence,
+) []state.PrunePoint {
+	ends := make(map[ledgerKey]types.BatchSequence)
+	for _, d := range decisions {
+		if d.num > num {
+			break
+		}
+		for _, b := range d.batches {
+			key := ledgerKey{shard: b.Shard, primary: b.Primary}
+			ends[key] = max(ends[key], b.Seq+1)
+		}
+	}
+
+	var points []state.PrunePoint
+	for key, end := range ends {
+		if end > prunePoint(key.shard, key.primary) {
+			points = append(points, state.PrunePoint{Shard: key.shard, Primary: key.primary, Seq: end})
+		}
+	}
+	return points
 }
 
 type ledgerKey struct {
@@ -185,152 +238,57 @@ type ledgerKey struct {
 	primary types.PartyID
 }
 
-// decisionRange holds the decisions from from up to, but not including, to.
-type decisionRange struct {
-	from, to types.DecisionNum
+// runs holds, for each <shard, primary>, the distinct seqs committed at or above its prune point.
+type runs struct {
+	prunePoint func(types.ShardID, types.PartyID) types.BatchSequence
+	added      map[BatchKey]struct{}
+	byLedger   map[ledgerKey]*run
 }
 
-func newWalk(
-	pruned, durable types.DecisionNum, prunePoint func(types.ShardID, types.PartyID) types.BatchSequence,
-) *walk {
-	return &walk{
-		pruned:      pruned,
-		prunePoint:  prunePoint,
-		highest:     durable,
-		firstCommit: make(map[BatchKey]types.DecisionNum),
-		runs:        make(map[ledgerKey]*run),
-		ahead:       make(map[BatchKey]struct{}),
-	}
-}
-
-// commit walks decision d, which is at or below durable.
-func (w *walk) commit(d decision) {
-	for _, b := range d.batches {
-		if first, exists := w.firstCommit[b]; exists {
-			if first < d.num {
-				w.ruledOut = append(w.ruledOut, decisionRange{from: first, to: d.num})
-			}
-			continue
-		}
-		w.firstCommit[b] = d.num
-		w.extend(b, d.num)
-	}
-
-	switch broken := len(w.ahead) > 0; {
-	case broken && !w.broken:
-		w.broken, w.brokenFrom = true, d.num
-	case !broken && w.broken:
-		w.broken = false
-		w.ruledOut = append(w.ruledOut, decisionRange{from: w.brokenFrom, to: d.num})
-	}
-}
-
-// extend adds b, first committed by decision num, to the run of its <shard, primary>.
-func (w *walk) extend(b BatchKey, num types.DecisionNum) {
-	key := ledgerKey{shard: b.Shard, primary: b.Primary}
-	r, exists := w.runs[key]
-	if !exists {
-		r = &run{next: w.prunePoint(b.Shard, b.Primary)}
-		w.runs[key] = r
-	}
-
-	switch {
-	case b.Seq < r.next:
-		// Below the prune point.
-		return
-	case b.Seq > r.next:
-		w.ahead[b] = struct{}{}
-		return
-	}
-	r.next++
-	for {
-		next := BatchKey{Shard: b.Shard, Primary: b.Primary, Seq: r.next}
-		if _, exists := w.ahead[next]; !exists {
-			break
-		}
-		delete(w.ahead, next)
-		r.next++
-	}
-	r.grewAt(num)
-}
-
-// recommit keeps the prune decision below the first commit of each batch committed again.
-func (w *walk) recommit(batches []BatchKey) {
-	for _, b := range batches {
-		if first, exists := w.firstCommit[b]; exists {
-			w.highest = min(w.highest, first-1)
-		}
-	}
-}
-
-// pick returns the highest decision, from pruned up to highest, that no range rules out and where no run is
-// broken. pruned itself always qualifies.
-func (w *walk) pick() types.DecisionNum {
-	d := w.highest
-	if w.broken {
-		d = min(d, w.brokenFrom-1)
-	}
-	for d > w.pruned {
-		r, found := rangeHolding(w.ruledOut, d)
-		if !found {
-			return d
-		}
-		d = r.from - 1
-	}
-	return w.pruned
-}
-
-// prunePointsAt returns the ends of the runs that grew by decision num.
-func (w *walk) prunePointsAt(num types.DecisionNum) []state.PrunePoint {
-	var points []state.PrunePoint
-	for key, r := range w.runs {
-		if seq, grew := r.at(num); grew {
-			points = append(points, state.PrunePoint{Shard: key.shard, Primary: key.primary, Seq: seq})
-		}
-	}
-	return points
-}
-
-// rangeHolding returns a range that holds d, if any.
-func rangeHolding(ranges []decisionRange, d types.DecisionNum) (decisionRange, bool) {
-	for _, r := range ranges {
-		if r.from <= d && d < r.to {
-			return r, true
-		}
-	}
-	return decisionRange{}, false
-}
-
-// run tracks the seqs of one <shard, primary> committed after the prune decision.
+// run counts the distinct seqs of a <shard, primary> committed from its prune point from, up to end.
 type run struct {
-	// next is the lowest seq not in the run yet. It starts at the prune point.
-	next types.BatchSequence
-	// ends records next after each decision that extended the run, in decision order.
-	ends []runEnd
+	from types.BatchSequence
+	// end is 1 + the highest seq, or from while there is none.
+	end   types.BatchSequence
+	count int
 }
 
-type runEnd struct {
-	num  types.DecisionNum
-	next types.BatchSequence
+func newRuns(prunePoint func(types.ShardID, types.PartyID) types.BatchSequence) *runs {
+	return &runs{
+		prunePoint: prunePoint,
+		added:      make(map[BatchKey]struct{}),
+		byLedger:   make(map[ledgerKey]*run),
+	}
 }
 
-// grewAt records that decision num extended the run to next.
-func (r *run) grewAt(num types.DecisionNum) {
-	if last := len(r.ends) - 1; last >= 0 && r.ends[last].num == num {
-		r.ends[last].next = r.next
+// add adds the seq of batch b to the run of its <shard, primary>. A seq below the prune point, or added before,
+// changes nothing.
+func (rs *runs) add(b BatchKey) {
+	if _, added := rs.added[b]; added {
 		return
 	}
-	r.ends = append(r.ends, runEnd{num: num, next: r.next})
+	rs.added[b] = struct{}{}
+
+	key := ledgerKey{shard: b.Shard, primary: b.Primary}
+	r, exists := rs.byLedger[key]
+	if !exists {
+		from := rs.prunePoint(b.Shard, b.Primary)
+		r = &run{from: from, end: from}
+		rs.byLedger[key] = r
+	}
+	if b.Seq < r.from {
+		return
+	}
+	r.count++
+	r.end = max(r.end, b.Seq+1)
 }
 
-// at returns the end of the run at decision num, and whether the run grew by then.
-func (r *run) at(num types.DecisionNum) (types.BatchSequence, bool) {
-	i := slices.IndexFunc(r.ends, func(e runEnd) bool { return e.num > num })
-	if i == -1 {
-		i = len(r.ends)
+// unbroken reports whether every run holds every seq from its prune point up to its highest seq.
+func (rs *runs) unbroken() bool {
+	for _, r := range rs.byLedger {
+		if r.count < int(r.end-r.from) {
+			return false
+		}
 	}
-	if i == 0 {
-		return 0, false
-	}
-	return r.ends[i-1].next, true
+	return true
 }
