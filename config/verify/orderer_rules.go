@@ -23,6 +23,7 @@ import (
 	fabmsp "github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
 	arma_types "github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/node/crypto"
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
@@ -242,6 +243,7 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 //     neither expired nor not yet valid. When the update removes a root or intermediate CA certificate from
 //     an MSP, all of its known certificates must chain to the CA certificates that remain. The unchanged
 //     ones are verified at their NotBefore, as the MSP verifies the chain of an identity.
+//  9. A warning is logged if a node's host changes and its server TLS certificate stays the same.
 //
 // TODO: Validate ordering service remains live after the change (no quorum loss / no liveness loss).
 func (DefaultOrdererRules) ValidateTransition(current channelconfig.Resources, next *common.Envelope, bccsp bccsp.BCCSP) error {
@@ -354,6 +356,11 @@ func (DefaultOrdererRules) ValidateTransition(current channelconfig.Resources, n
 	nextConfig := nextBundle.ConfigtxValidator().ConfigProto()
 	if err := validateKnownCerts(nextConfig, current.ConfigtxValidator().ConfigProto()); err != nil {
 		return err
+	}
+
+	// 9.
+	for _, party := range changes.Modified {
+		warnPartyHostChanges(currMap[party.PartyID], party)
 	}
 
 	return nil
@@ -592,6 +599,40 @@ func validatePartyModification(curr, next *ordererpb.PartyConfig) (bool, error) 
 	}
 
 	return true, nil
+}
+
+func warnPartyHostChanges(curr, next *ordererpb.PartyConfig) {
+	warnNode := func(node arma_types.NodeIdentity, oldCfg, newCfg *ordererpb.NodeConfig) {
+		oldHost, newHost := oldCfg.GetHost(), newCfg.GetHost()
+		if oldHost == newHost {
+			return
+		}
+
+		sameCert, err := utils.AreCertificatesEqual(oldCfg.GetServerTlsCert(), newCfg.GetServerTlsCert())
+		if err == nil && sameCert {
+			logger.Warnf(
+				"%s: host changed from %s to %s, but the TLS certificate was not updated. Make sure its SANs include the new host",
+				node, oldHost, newHost)
+		}
+	}
+
+	partyID := arma_types.PartyID(next.PartyID)
+	warnNode(arma_types.NewRouterIdentity(partyID),
+		curr.GetRouterConfig().GetNodeConfig(), next.GetRouterConfig().GetNodeConfig())
+	warnNode(arma_types.NewAssemblerIdentity(partyID),
+		curr.GetAssemblerConfig().GetNodeConfig(), next.GetAssemblerConfig().GetNodeConfig())
+	warnNode(arma_types.NewConsenterIdentity(partyID),
+		curr.GetConsenterConfig().GetNodeConfig(), next.GetConsenterConfig().GetNodeConfig())
+
+	currBatchers := make(map[uint32]*ordererpb.NodeConfig, len(curr.BatchersConfig))
+	for _, b := range curr.BatchersConfig {
+		currBatchers[b.GetShardId()] = b.GetNodeConfig()
+	}
+	for _, b := range next.BatchersConfig {
+		shardID := b.GetShardId()
+		warnNode(arma_types.NewBatcherIdentity(partyID, arma_types.ShardID(shardID)),
+			currBatchers[shardID], b.GetNodeConfig())
+	}
 }
 
 func validateBlockValidationPolicy(policy *common.ConfigPolicy, consenters []*common.Consenter) error {
