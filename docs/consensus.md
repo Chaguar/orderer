@@ -148,7 +148,11 @@ service Consensus {
 
 **Consensus among the parties** flows over Fabric's cluster service (`ClusterNodeService`): its
 streaming `Step` RPC carries the SmartBFT protocol messages exchanged between the consenters of
-different parties, and forwarded requests, all over mutual TLS.
+different parties, and forwarded requests, all over mutual TLS. A stream opens with an auth request,
+bound to its TLS session and signed by the sending consenter's MSP signing identity; the receiver
+verifies it with the sender's MSP identity (its party's MSP ID and its signing certificate),
+deserialized and validated once per configuration, so the handshake supports every signature scheme
+the MSP supports.
 
 **Serving decisions** uses Fabric's Atomic Broadcast `Deliver` service, the same service the assembler
 uses to serve blocks, here carrying the consenter's *decision channel* rather than a client ledger.
