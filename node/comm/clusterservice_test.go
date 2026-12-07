@@ -38,8 +38,9 @@ import (
 // already authorized under the old identity is de-authorized, forcing
 // re-authentication against the new cert.
 func TestConfigureNodeCerts_PruneOnIdentityChange(t *testing.T) {
-	oldIdentity := []byte("old-cert")
-	newIdentity := []byte("new-cert")
+	org := newClusterOrg(t, "org1", cryptogen.ECDSA, 2)
+	oldIdentity := org.nodes[0].identity
+	newIdentity := org.nodes[1].identity
 
 	tests := []struct {
 		name             string
@@ -71,8 +72,7 @@ func TestConfigureNodeCerts_PruneOnIdentityChange(t *testing.T) {
 			const streamID = uint64(1)
 			cs.Membership.AuthorizedStreams.Store(streamID, authorizedStream{nodeID: 5, identity: oldIdentity})
 
-			// The pruning depends only on the identity bytes, so the identities need not deserialize.
-			err := cs.ConfigureNodeCerts([]*common.Consenter{{Id: 5, Identity: tc.configuredCert}}, msp.NewMSPManager())
+			err := cs.ConfigureNodeCerts([]*common.Consenter{{Id: 5, Identity: tc.configuredCert}}, org.configMSPs)
 			if err != nil {
 				t.Fatalf("ConfigureNodeCerts returned error: %v", err)
 			}
@@ -88,7 +88,8 @@ func TestConfigureNodeCerts_PruneOnIdentityChange(t *testing.T) {
 // TestConfigureNodeCerts_PruneOnRemovedID asserts that a stream whose node ID
 // is no longer a member is de-authorized.
 func TestConfigureNodeCerts_PruneOnRemovedID(t *testing.T) {
-	identity := []byte("cert")
+	org := newClusterOrg(t, "org1", cryptogen.ECDSA, 1)
+	identity := org.nodes[0].identity
 
 	cs := &ClusterService{
 		Logger: flogging.MustGetLogger("test"),
@@ -101,7 +102,7 @@ func TestConfigureNodeCerts_PruneOnRemovedID(t *testing.T) {
 	cs.Membership.AuthorizedStreams.Store(streamID, authorizedStream{nodeID: 5, identity: identity})
 
 	// Reconfigure with node 5 removed (only node 6 remains).
-	err := cs.ConfigureNodeCerts([]*common.Consenter{{Id: 6, Identity: identity}}, msp.NewMSPManager())
+	err := cs.ConfigureNodeCerts([]*common.Consenter{{Id: 6, Identity: identity}}, org.configMSPs)
 	if err != nil {
 		t.Fatalf("ConfigureNodeCerts returned error: %v", err)
 	}
@@ -235,9 +236,9 @@ func TestVerifyAuthRequestThroughMSP(t *testing.T) {
 	}
 }
 
-// TestVerifyAuthRequestRejectsInvalidIdentities verifies that a member whose identity is not valid in the config's
-// MSPs cannot authenticate, while the other members still can.
-func TestVerifyAuthRequestRejectsInvalidIdentities(t *testing.T) {
+// TestConfigureNodeCertsRejectsInvalidIdentities verifies that ConfigureNodeCerts fails on a member whose identity is
+// not valid in the config's MSPs, and leaves the members as they were.
+func TestConfigureNodeCertsRejectsInvalidIdentities(t *testing.T) {
 	for _, keyAlg := range []string{cryptogen.ECDSA, cryptogen.ED25519, cryptogen.MLDSA65} {
 		t.Run(keyAlg, func(t *testing.T) {
 			org1 := newClusterOrg(t, "org1", keyAlg, 2)
@@ -255,21 +256,28 @@ func TestVerifyAuthRequestRejectsInvalidIdentities(t *testing.T) {
 				{name: "not a serialized identity", identity: []byte("not an identity")},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					// The config's MSPs hold only org1's MSP.
+					// The config's MSPs hold only org1's MSP. Nodes 1 and 2 are the current members.
 					cs := &ClusterService{Logger: flogging.MustGetLogger("test"), NodeIdentity: node2.identity}
-					require.NoError(t, cs.ConfigureNodeCerts([]*common.Consenter{
-						{Id: 1, Identity: node1.identity},
-						{Id: 2, Identity: node2.identity},
-						{Id: 3, Identity: tc.identity},
-					}, org1.configMSPs))
+					members := []*common.Consenter{{Id: 1, Identity: node1.identity}, {Id: 2, Identity: node2.identity}}
+					require.NoError(t, cs.ConfigureNodeCerts(members, org1.configMSPs))
+					const streamID = uint64(1)
+					cs.Membership.AuthorizedStreams.Store(streamID, authorizedStream{nodeID: 1, identity: node1.identity})
 
+					err := cs.ConfigureNodeCerts(append(members, &common.Consenter{Id: 3, Identity: tc.identity}), org1.configMSPs)
+					require.ErrorContains(t, err, "invalid identity of node 3")
+
+					// The members are as they were: node 3 is not a member, node 1 still authenticates, and the
+					// stream of node 1 stays authorized.
 					request := newAuthRequest(t, foreignNode.signer, 3, 2, clientTLS)
-					_, _, err := cs.VerifyAuthRequest(serverStream(request, serverTLS), request)
-					require.EqualError(t, err, "node 3 has no valid identity")
+					_, _, err = cs.VerifyAuthRequest(serverStream(request, serverTLS), request)
+					require.EqualError(t, err, "node 3 is not member of channel ")
 
 					request = newAuthRequest(t, node1.signer, 1, 2, clientTLS)
 					_, _, err = cs.VerifyAuthRequest(serverStream(request, serverTLS), request)
 					require.NoError(t, err)
+
+					_, authorized := cs.Membership.AuthorizedStreams.Load(streamID)
+					require.True(t, authorized)
 				})
 			}
 		})

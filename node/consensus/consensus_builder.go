@@ -486,6 +486,9 @@ func (c *Consensus) clientConfig() comm.ClientConfig {
 // configureComm configures the cluster members from the consenters of the node's config. The identity of each
 // consenter in the cluster is its serialized MSP identity, so the cluster service verifies its auth requests through
 // the MSP of its party, whatever its signature scheme.
+//
+// It panics if a consenter's party has no MSP ID or a consenter's identity does not validate, as buildVerifier does:
+// config validation must not commit such a config, so the consenter does not run with one.
 func configureComm(c *Consensus) {
 	partyMSPIDs := partyMSPIDsOf(c.Config, c.Logger)
 	var consenterConfigs []*common.Consenter
@@ -498,8 +501,7 @@ func configureComm(c *Consensus) {
 
 		mspID, exists := partyMSPIDs[node.PartyID]
 		if !exists {
-			// The consenter stays a member, with an identity no MSP deserializes, so it cannot authenticate.
-			c.Logger.Errorf("Consenter %d cannot authenticate: no MSP ID for its party in the consenter mapping", node.PartyID)
+			c.Logger.Panicf("Failed configuring the cluster members: no MSP ID for the party of consenter %d in the consenter mapping", node.PartyID)
 		}
 		identity := comm.NewMemberIdentity(mspID, node.SignCert)
 
@@ -518,7 +520,9 @@ func configureComm(c *Consensus) {
 			Id:       uint32(node.PartyID),
 		})
 	}
-	c.ClusterService.ConfigureNodeCerts(consenterConfigs, c.Config.Bundle.MSPManager())
+	if err := c.ClusterService.ConfigureNodeCerts(consenterConfigs, c.Config.Bundle.MSPManager()); err != nil {
+		c.Logger.Panicf("Failed configuring the cluster members: %v", err)
+	}
 	c.Egress.Reconfigure(remotesNodes)
 }
 

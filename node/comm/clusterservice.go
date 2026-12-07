@@ -43,8 +43,8 @@ type ClusterStepStream interface {
 type MembersConfig struct {
 	// MemberMapping maps each member to its identity: its serialized MSP identity, as NewMemberIdentity builds it.
 	MemberMapping map[uint64][]byte
-	// memberMSPIdentities maps each member whose identity validated to its MSP identity, which verifies the
-	// signatures of the member's auth requests. A member that is in MemberMapping but not here cannot authenticate.
+	// memberMSPIdentities maps each member to its validated MSP identity, which verifies the signatures of the
+	// member's auth requests.
 	memberMSPIdentities map[uint64]msp.Identity
 	AuthorizedStreams   sync.Map // Stream ID --> authorizedStream
 	nextStreamID        atomic.Uint64
@@ -264,10 +264,20 @@ func (s *ClusterService) initializeExpirationCheck(stream orderer.ClusterNodeSer
 // NewMemberIdentity builds it, and configMSPs is the MSP manager of the config the nodes come from. It deserializes
 // and validates each node's identity once, here, so that the auth requests of the node are verified with it.
 //
-// A node whose identity does not validate stays a member, with an error log, but cannot authenticate: its auth
-// requests are rejected. The consenter keeps running, as BFT tolerates a minority of such nodes, while a panic would
-// stop every consenter that processes the same config.
+// It returns an error, and leaves the members as they were, if the identity of a node does not validate.
 func (c *ClusterService) ConfigureNodeCerts(newNodes []*common.Consenter, configMSPs msp.IdentityDeserializer) error {
+	memberMapping := make(map[uint64][]byte, len(newNodes))
+	memberMSPIdentities := make(map[uint64]msp.Identity, len(newNodes))
+	for _, nodeIdentity := range newNodes {
+		nodeID := uint64(nodeIdentity.Id)
+		mspIdentity, err := deserializeMemberIdentity(configMSPs, nodeIdentity.Identity)
+		if err != nil {
+			return fmt.Errorf("invalid identity of node %d: %w", nodeID, err)
+		}
+		memberMapping[nodeID] = nodeIdentity.Identity
+		memberMSPIdentities[nodeID] = mspIdentity
+	}
+
 	c.Lock.Lock()
 	defer c.Lock.Unlock()
 
@@ -282,19 +292,8 @@ func (c *ClusterService) ConfigureNodeCerts(newNodes []*common.Consenter, config
 	}
 	c.Logger.Infof("Updating nodes identity, node IDs: %v", nodeIDs)
 
-	c.Membership.MemberMapping = make(map[uint64][]byte)
-	c.Membership.memberMSPIdentities = make(map[uint64]msp.Identity)
-
-	for _, nodeIdentity := range newNodes {
-		nodeID := uint64(nodeIdentity.Id)
-		c.Membership.MemberMapping[nodeID] = nodeIdentity.Identity
-		mspIdentity, err := deserializeMemberIdentity(configMSPs, nodeIdentity.Identity)
-		if err != nil {
-			c.Logger.Errorf("Node %d cannot authenticate, as its identity is not valid: %v", nodeID, err)
-			continue
-		}
-		c.Membership.memberMSPIdentities[nodeID] = mspIdentity
-	}
+	c.Membership.MemberMapping = memberMapping
+	c.Membership.memberMSPIdentities = memberMSPIdentities
 
 	// Iterate over existing streams and prune those that should not be there
 	// anymore: either the node ID was removed, or its identity (cert) was
