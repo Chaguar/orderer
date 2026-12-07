@@ -32,6 +32,7 @@ import (
 	protos "github.com/Chaguar/orderer/node/protos/comm"
 	configMocks "github.com/Chaguar/orderer/test/mocks"
 	"github.com/Chaguar/orderer/testutil"
+	"github.com/Chaguar/orderer/testutil/configutil"
 	"github.com/Chaguar/orderer/testutil/signutil"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
@@ -44,10 +45,11 @@ import (
 
 type node struct {
 	*comm.GRPCServer
-	TLSCert []byte
-	TLSKey  []byte
-	sk      *ecdsa.PrivateKey
-	pk      nodeconfig.RawBytes
+	TLSCert  []byte
+	TLSKey   []byte
+	sk       *ecdsa.PrivateKey
+	pk       nodeconfig.RawBytes
+	signCert nodeconfig.RawBytes
 }
 
 type storageListener struct {
@@ -115,7 +117,8 @@ func createNodes(t *testing.T, ca tlsgen.CA, num int) []*node {
 		srv, err := newGRPCServer(addr, ca, kp)
 		require.NoError(t, err)
 
-		result = append(result, &node{GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, pk: pks[i], sk: sks[i]})
+		signCert := configutil.IssueNodeSignCert(t, ca, &sks[i].PublicKey)
+		result = append(result, &node{GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, pk: pks[i], sk: sks[i], signCert: signCert})
 	}
 	return result
 }
@@ -129,6 +132,7 @@ func createBatchersInfo(num int, nodes []*node, ca tlsgen.CA) []nodeconfig.Batch
 			TLSCert:    nodes[i].TLSCert,
 			TLSCACerts: []nodeconfig.RawBytes{ca.CertBytes()},
 			PublicKey:  nodes[i].pk,
+			SignCert:   nodes[i].signCert,
 		})
 	}
 	return batchersInfo
@@ -148,6 +152,7 @@ func createConsenterInfo(partyID types.PartyID, n *node, ca tlsgen.CA) nodeconfi
 		Endpoint:   n.Address(),
 		TLSCACerts: []nodeconfig.RawBytes{ca.CertBytes()},
 		PublicKey:  n.pk,
+		SignCert:   n.signCert,
 	}
 }
 
@@ -169,10 +174,10 @@ func setupConsensusTest(t *testing.T, ca tlsgen.CA, numParties int, genesisBlock
 
 		dir := t.TempDir()
 
-		conf := makeConf(t, dir, consenterNodes[i], partyID, consentersInfo, batchersInfo)
+		conf := makeConf(t, dir, ca, consenterNodes[i], partyID, consentersInfo, batchersInfo)
 		configs = append(configs, conf)
 
-		signer, _ := signutil.NewSignerOfKey(t, consenterNodes[i].sk, "org")
+		signer := signutil.NewSignerOfCert(consenterNodes[i].sk, consenterNodes[i].signCert, "org")
 
 		mockConfigUpdateProposer := &policyMocks.FakeConfigUpdateProposer{}
 		mockConfigUpdateProposer.ProposeConfigUpdateReturns(nil, nil)
@@ -218,7 +223,7 @@ func grpcRegisterAndStart(c *consensus.Consensus, n *node) {
 	}()
 }
 
-func makeConf(t *testing.T, dir string, n *node, partyID types.PartyID, consentersInfo []nodeconfig.ConsenterInfo, batchersInfo []nodeconfig.BatcherInfo) *nodeconfig.ConsenterNodeConfig {
+func makeConf(t *testing.T, dir string, ca tlsgen.CA, n *node, partyID types.PartyID, consentersInfo []nodeconfig.ConsenterInfo, batchersInfo []nodeconfig.BatcherInfo) *nodeconfig.ConsenterNodeConfig {
 	sk, err := x509.MarshalPKCS8PrivateKey(n.sk)
 	if err != nil {
 		panic(err)
@@ -236,6 +241,11 @@ func makeConf(t *testing.T, dir string, n *node, partyID types.PartyID, consente
 	policyManager := &policyMocks.FakePolicyManager{}
 	policyManager.GetPolicyReturns(policy, true)
 	bundle.PolicyManagerReturns(policyManager)
+	parties := make([]types.PartyID, 0, len(consentersInfo))
+	for _, ci := range consentersInfo {
+		parties = append(parties, ci.PartyID)
+	}
+	configutil.TrustNodeSignCerts(t, bundle, ca, "org", parties...)
 
 	return &nodeconfig.ConsenterNodeConfig{
 		Shards:             []nodeconfig.ShardInfo{{ShardId: 1, Batchers: batchersInfo}},
@@ -261,10 +271,11 @@ func makeConf(t *testing.T, dir string, n *node, partyID types.PartyID, consente
 
 func recoverNode(t *testing.T, setup consensusTestSetup, nodeIndex int, ca tlsgen.CA, lastConfigBlock *common.Block) error {
 	newConsenterNode := &node{
-		TLSCert: setup.consenterNodes[nodeIndex].TLSCert,
-		TLSKey:  setup.consenterNodes[nodeIndex].TLSKey,
-		sk:      setup.consenterNodes[nodeIndex].sk,
-		pk:      setup.consenterNodes[nodeIndex].pk,
+		TLSCert:  setup.consenterNodes[nodeIndex].TLSCert,
+		TLSKey:   setup.consenterNodes[nodeIndex].TLSKey,
+		sk:       setup.consenterNodes[nodeIndex].sk,
+		pk:       setup.consenterNodes[nodeIndex].pk,
+		signCert: setup.consenterNodes[nodeIndex].signCert,
 	}
 
 	var err error
@@ -274,7 +285,7 @@ func recoverNode(t *testing.T, setup consensusTestSetup, nodeIndex int, ca tlsge
 	})
 	require.NoError(t, err)
 
-	signer, _ := signutil.NewSignerOfKey(t, newConsenterNode.sk, "org")
+	signer := signutil.NewSignerOfCert(newConsenterNode.sk, newConsenterNode.signCert, "org")
 
 	mockConfigUpdateProposer := &policyMocks.FakeConfigUpdateProposer{}
 	mockConfigUpdateProposer.ProposeConfigUpdateReturns(nil, nil)

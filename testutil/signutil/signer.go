@@ -141,6 +141,15 @@ func NewSignerOfKey(t *testing.T, key *ecdsa.PrivateKey, mspID string) (*TestSig
 	return newSignerOfKey(t, key, mspID, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
 }
 
+// NewSignerOfCert returns a signer over key whose identity is signCert, the PEM-encoded certificate of the key, in the
+// MSP mspID. Unlike the self-signed certificate of NewSignerOfKey, signCert can be one that an MSP trusts.
+func NewSignerOfCert(key *ecdsa.PrivateKey, signCert []byte, mspID string) *TestSigner {
+	return &TestSigner{
+		signer:  crypto.ECDSASigner(*key),
+		creator: &msp.SerializedIdentity{Mspid: mspID, IdBytes: signCert},
+	}
+}
+
 // NewExpiredSigner returns a signer over a freshly generated signing key, together with the
 // self-signed certificate that carries its public key and expired an hour ago.
 func NewExpiredSigner(t *testing.T, mspID string) (*TestSigner, []byte) {
