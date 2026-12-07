@@ -123,7 +123,7 @@ func (c *Consensus) configureConsensus(nodeConfig *node_config.ConsenterNodeConf
 	c.decisionNumOfLastConfigBlock = decisionNumOfLastConfigBlock
 	c.CurrentNodes = currentNodes
 	c.Storage = consLedger
-	c.SigVerifier = buildVerifier(nodeConfig.Consenters, nodeConfig.Shards, nodeConfig.Assemblers, c.Logger)
+	c.SigVerifier = buildVerifier(nodeConfig, c.Logger)
 	c.synchronizerFactory = &bft_synch.SynchronizerCreator{}
 	c.Metrics = NewConsensusMetrics(nodeConfig, consLedger.Height(), txCount, c.Logger)
 	c.InitOperationSystem()
@@ -232,25 +232,40 @@ func createBFT(c *Consensus, m *smartbftprotos.ViewMetadata, lastProposal *smart
 	return bft
 }
 
-func buildVerifier(consenterInfos []node_config.ConsenterInfo, shardInfo []node_config.ShardInfo, assemblerInfos []node_config.AssemblerInfo, logger *flogging.FabricLogger) crypto.ECDSAVerifier {
-	verifier := make(crypto.ECDSAVerifier)
-
-	// Add consenter public keys
-	for _, ci := range consenterInfos {
-		verifier.AddPublicKeyToVerifier(ci.PublicKey, arma_types.NewConsenterIdentity(arma_types.PartyID(ci.PartyID)), logger)
+// buildVerifier builds the verifier of the signatures of the consenters, batchers and assemblers of the node's config.
+// It verifies a node's signatures through the MSP of the node's party in the config bundle, with the node's signing
+// certificate, so it supports every signature scheme the MSP supports.
+//
+// It panics on an invalid config, as for other invalid configs: a config without an orderer section, with an invalid
+// consenter mapping, or with a node whose identity does not validate. Config validation must not commit such a
+// config, so the consenter does not run with one.
+func buildVerifier(nodeConfig *node_config.ConsenterNodeConfig, logger *flogging.FabricLogger) *crypto.NodeSigVerifier {
+	ordererConfig, exists := nodeConfig.Bundle.OrdererConfig()
+	if !exists {
+		logger.Panicf("Failed building the node signature verifier: no orderer section in the config")
 	}
+	partyMSPIDs, err := verify.PartyMSPIDs(ordererConfig.Consenters())
+	if err != nil {
+		logger.Panicf("Failed building the node signature verifier: %v", err)
+	}
+	verifier := crypto.NewNodeSigVerifier(nodeConfig.Bundle.MSPManager(), partyMSPIDs)
 
-	// Add batcher public keys for each shard
-	for _, shard := range shardInfo {
-		for _, bi := range shard.Batchers {
-			verifier.AddPublicKeyToVerifier(bi.PublicKey, arma_types.NewBatcherIdentity(arma_types.PartyID(bi.PartyID), arma_types.ShardID(shard.ShardId)), logger)
+	addNode := func(id arma_types.NodeIdentity, signCert []byte) {
+		if err := verifier.AddNode(id, signCert); err != nil {
+			logger.Panicf("Failed building the node signature verifier: %v", err)
 		}
 	}
-
-	// Add assembler public keys. Assemblers are not part of a shard, so like consenters they carry
-	// shard 0 and are disambiguated by their role.
-	for _, ai := range assemblerInfos {
-		verifier.AddPublicKeyToVerifier(ai.PublicKey, arma_types.NewAssemblerIdentity(arma_types.PartyID(ai.PartyID)), logger)
+	for _, ci := range nodeConfig.Consenters {
+		addNode(arma_types.NewConsenterIdentity(ci.PartyID), ci.SignCert)
+	}
+	for _, shard := range nodeConfig.Shards {
+		for _, bi := range shard.Batchers {
+			addNode(arma_types.NewBatcherIdentity(bi.PartyID, shard.ShardId), bi.SignCert)
+		}
+	}
+	// Assemblers are not part of a shard, so like consenters they carry shard 0 and are disambiguated by their role.
+	for _, ai := range nodeConfig.Assemblers {
+		addNode(arma_types.NewAssemblerIdentity(ai.PartyID), ai.SignCert)
 	}
 
 	return verifier

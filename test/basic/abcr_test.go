@@ -39,7 +39,7 @@ func TestABCR(t *testing.T) {
 
 	genesisBlock := utils.EmptyGenesisBlock("arma")
 
-	_, _, _, cleanConsenters := test_utils.CreateConsenters(t, numParties, consenterNodes, consenterInfos, shards, genesisBlock)
+	_, _, _, cleanConsenters := test_utils.CreateConsenters(t, numParties, ca, consenterNodes, consenterInfos, shards, genesisBlock)
 
 	routerKeyPairs := pinning.CreateRouterKeyPairs(t, ca, numParties)
 

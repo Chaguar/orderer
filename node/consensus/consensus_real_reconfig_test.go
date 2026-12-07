@@ -339,7 +339,7 @@ func TestConsensusWithRealConfigUpdate(t *testing.T) {
 
 		// send another simple request
 		lastBlockNumber++
-		sendSimpleRequest(t, consensusNodes, privateKey, privateKey2, 1, 2, configSeq, lastBlockNumber, "key does not exist")
+		sendSimpleRequest(t, consensusNodes, privateKey, privateKey2, 1, 2, configSeq, lastBlockNumber, "identity does not exist")
 		sendSimpleRequest(t, consensusNodes, privateKey2, privateKey2, 2, 2, configSeq, lastBlockNumber, "")
 	})
 

@@ -29,7 +29,6 @@ import (
 	"github.com/Chaguar/common/common/channelconfig"
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/common/protoutil/identity"
-	"github.com/Chaguar/common/protoutil/identity/mocks"
 	"github.com/Chaguar/orderer/common/configstore"
 	"github.com/Chaguar/orderer/common/controlevent"
 	"github.com/Chaguar/orderer/common/deliverclient"
@@ -73,10 +72,11 @@ var _ configResources = &configMocks.FakeConfigResources{}
 
 type node struct {
 	*comm.GRPCServer
-	TLSCert []byte
-	TLSKey  []byte
-	sk      *ecdsa.PrivateKey
-	pk      node_config.RawBytes
+	TLSCert  []byte
+	TLSKey   []byte
+	sk       *ecdsa.PrivateKey
+	pk       node_config.RawBytes
+	signCert node_config.RawBytes
 }
 
 func (n *node) ToString() string {
@@ -125,7 +125,9 @@ func CreateRouters(t *testing.T, num int, batcherInfos []node_config.BatcherInfo
 		policyManager.GetPolicyReturns(policy, true)
 		bundle.PolicyManagerReturns(policyManager)
 
-		fakeSigner := &mocks.SignerSerializer{}
+		// The router pulls the decisions of its consenter, whose MSP must accept the router's identity.
+		routerKey, _ := keygen(t)
+		signer := signutil.NewSignerOfCert(t, routerKey, configutil.IssueNodeSignCert(t, ca, &routerKey.PublicKey), "org")
 
 		fileStorePath := t.TempDir()
 		cs, err := configstore.NewStore(fileStorePath)
@@ -167,7 +169,7 @@ func CreateRouters(t *testing.T, num int, batcherInfos []node_config.BatcherInfo
 		configRulesVerifier.ValidateNewConfigReturns(nil)
 		configRulesVerifier.ValidateTransitionReturns(nil)
 
-		router := router.NewRouter(config, nil, l, fakeSigner, make(chan struct{}), configUpdateProposer, configRulesVerifier)
+		router := router.NewRouter(config, nil, l, signer, make(chan struct{}), configUpdateProposer, configRulesVerifier)
 		routers = append(routers, router)
 	}
 
@@ -216,7 +218,10 @@ func CreateAssemblers(t *testing.T, num int, ca tlsgen.CA, shards []node_config.
 
 		configuration := testutil.ConfigurationWithDefaultCluster()
 		configuration.LocalConfig.ClusterConfig.ReplicationPolicy = config.ReplicationPolicyAssembler
-		assembler := assembler.NewAssembler(assemblerConf, configuration, genesisBlock, make(chan struct{}), logger, &mocks.SignerSerializer{})
+		// The assembler pulls the decisions of the consenters, whose MSP must accept the assembler's identity.
+		assemblerKey, _ := keygen(t)
+		signer := signutil.NewSignerOfCert(t, assemblerKey, configutil.IssueNodeSignCert(t, ca, &assemblerKey.PublicKey), "org")
+		assembler := assembler.NewAssembler(assemblerConf, configuration, genesisBlock, make(chan struct{}), logger, signer)
 		assembler.StartAssemblerService()
 		assemblers = append(assemblers, assembler)
 
@@ -229,7 +234,13 @@ func CreateAssemblers(t *testing.T, num int, ca tlsgen.CA, shards []node_config.
 	}
 }
 
-func CreateConsenters(t *testing.T, num int, consenterNodes []*node, consenterInfos []node_config.ConsenterInfo, shardInfo []node_config.ShardInfo, genesisBlock *common.Block) ([]*consensus.Consensus, []*node_config.ConsenterNodeConfig, []*flogging.FabricLogger, func()) {
+// CreateConsenters creates and starts a consenter for each of the first num parties. Their config bundle trusts the
+// signing certificates that ca issued to the nodes of consenterInfos and shardInfo.
+func CreateConsenters(t *testing.T, num int, ca tlsgen.CA, consenterNodes []*node, consenterInfos []node_config.ConsenterInfo, shardInfo []node_config.ShardInfo, genesisBlock *common.Block) ([]*consensus.Consensus, []*node_config.ConsenterNodeConfig, []*flogging.FabricLogger, func()) {
+	parties := make([]types.PartyID, 0, len(consenterInfos))
+	for _, ci := range consenterInfos {
+		parties = append(parties, ci.PartyID)
+	}
 	var consensuses []*consensus.Consensus
 	var loggers []*flogging.FabricLogger
 	var configs []*node_config.ConsenterNodeConfig
@@ -261,6 +272,7 @@ func CreateConsenters(t *testing.T, num int, consenterNodes []*node, consenterIn
 		policyManager := &policyMocks.FakePolicyManager{}
 		policyManager.GetPolicyReturns(policy, true)
 		bundle.PolicyManagerReturns(policyManager)
+		configutil.TrustNodeSignCerts(t, bundle, ca, "org", parties...)
 
 		conf := &node_config.ConsenterNodeConfig{
 			ListenAddress:                       testutil.AllocateLocalhostAddress(t),
@@ -287,7 +299,7 @@ func CreateConsenters(t *testing.T, num int, consenterNodes []*node, consenterIn
 		configs = append(configs, conf)
 
 		net := consenterNodes[i].GRPCServer
-		signer, _ := signutil.NewSignerOfKey(t, consenterNodes[i].sk, "org")
+		signer := signutil.NewSignerOfCert(t, consenterNodes[i].sk, consenterNodes[i].signCert, "org")
 
 		mockConfigUpdateProposer := &policyMocks.FakeConfigUpdateProposer{}
 		mockConfigUpdateProposer.ProposeConfigUpdateReturns(nil, nil)
@@ -377,7 +389,7 @@ func CreateBatchersForShard(t *testing.T, num int, batcherNodes []*node, shards 
 
 		logger := testutil.CreateLogger(t, i+int(shardID)*10)
 		loggers = append(loggers, logger)
-		signer, _ := signutil.NewSignerOfKey(t, batcherNodes[i].sk, "org")
+		signer := signutil.NewSignerOfCert(t, batcherNodes[i].sk, batcherNodes[i].signCert, "org")
 
 		fullConfig := pinning.ConfigurationWithRouters(types.PartyID(i+1), routerKeyPairs)
 
@@ -418,6 +430,7 @@ func CreateBatcherNodesAndInfo(t *testing.T, ca tlsgen.CA, num int) ([]*node, []
 			TLSCert:    nodes[i].TLSCert,
 			TLSCACerts: []node_config.RawBytes{ca.CertBytes()},
 			PublicKey:  nodes[i].pk,
+			SignCert:   nodes[i].signCert,
 		})
 	}
 
@@ -434,6 +447,7 @@ func CreateConsenterNodesAndInfo(t *testing.T, ca tlsgen.CA, num int) ([]*node, 
 			Endpoint:   nodes[i].Address(),
 			TLSCACerts: []node_config.RawBytes{ca.CertBytes()},
 			PublicKey:  nodes[i].pk,
+			SignCert:   nodes[i].signCert,
 		})
 	}
 
@@ -457,7 +471,8 @@ func createNodes(t *testing.T, num int, ca tlsgen.CA) []*node {
 		srv, err := newGRPCServer(testutil.AllocateLocalhostAddress(t), ca, kp)
 		require.NoError(t, err)
 
-		result = append(result, &node{GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, pk: pks[i], sk: sks[i]})
+		signCert := configutil.IssueNodeSignCert(t, ca, &sks[i].PublicKey)
+		result = append(result, &node{GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, pk: pks[i], sk: sks[i], signCert: signCert})
 	}
 
 	return result
@@ -465,10 +480,11 @@ func createNodes(t *testing.T, num int, ca tlsgen.CA) []*node {
 
 func RecoverBatcher(t *testing.T, ca tlsgen.CA, conf *node_config.BatcherNodeConfig, routerKeyPairs []*tlsgen.CertKeyPair, batcherNode *node, logger *flogging.FabricLogger) *batcher.Batcher {
 	newBatcherNode := &node{
-		TLSCert: batcherNode.TLSCert,
-		TLSKey:  batcherNode.TLSKey,
-		sk:      batcherNode.sk,
-		pk:      batcherNode.pk,
+		TLSCert:  batcherNode.TLSCert,
+		TLSKey:   batcherNode.TLSKey,
+		sk:       batcherNode.sk,
+		pk:       batcherNode.pk,
+		signCert: batcherNode.signCert,
 	}
 	var err error
 
@@ -479,7 +495,7 @@ func RecoverBatcher(t *testing.T, ca tlsgen.CA, conf *node_config.BatcherNodeCon
 
 	newBatcherNode.GRPCServer, err = newGRPCServer(batcherNode.Address(), ca, kp)
 	require.NoError(t, err)
-	signer, _ := signutil.NewSignerOfKey(t, newBatcherNode.sk, "org")
+	signer := signutil.NewSignerOfCert(t, newBatcherNode.sk, newBatcherNode.signCert, "org")
 
 	batcher := batcher.CreateBatcher(conf, pinning.ConfigurationWithRouters(conf.PartyId, routerKeyPairs), logger, make(chan struct{}), &batcher.ConsensusDecisionReplicatorFactory{}, &controlevent.SenderFactory{}, signer)
 	batcher.Net = newBatcherNode
@@ -500,10 +516,11 @@ func RecoverBatcher(t *testing.T, ca tlsgen.CA, conf *node_config.BatcherNodeCon
 
 func RecoverConsenter(t *testing.T, ca tlsgen.CA, conf *node_config.ConsenterNodeConfig, consenterNode *node, logger *flogging.FabricLogger, lastConfigBlock *common.Block) *consensus.Consensus {
 	newConsenterNode := &node{
-		TLSCert: consenterNode.TLSCert,
-		TLSKey:  consenterNode.TLSKey,
-		sk:      consenterNode.sk,
-		pk:      consenterNode.pk,
+		TLSCert:  consenterNode.TLSCert,
+		TLSKey:   consenterNode.TLSKey,
+		sk:       consenterNode.sk,
+		pk:       consenterNode.pk,
+		signCert: consenterNode.signCert,
 	}
 	var err error
 
@@ -514,7 +531,7 @@ func RecoverConsenter(t *testing.T, ca tlsgen.CA, conf *node_config.ConsenterNod
 
 	newConsenterNode.GRPCServer, err = newGRPCServer(consenterNode.Address(), ca, kp)
 	require.NoError(t, err)
-	signer, _ := signutil.NewSignerOfKey(t, newConsenterNode.sk, "org")
+	signer := signutil.NewSignerOfCert(t, newConsenterNode.sk, newConsenterNode.signCert, "org")
 
 	mockConfigUpdateProposer := &policyMocks.FakeConfigUpdateProposer{}
 	mockConfigUpdateProposer.ProposeConfigUpdateReturns(nil, nil)
@@ -541,35 +558,6 @@ func RecoverConsenter(t *testing.T, ca tlsgen.CA, conf *node_config.ConsenterNod
 	require.NoError(t, err)
 
 	return consenter
-}
-
-func RecoverAssembler(t *testing.T, conf *node_config.AssemblerNodeConfig, logger *flogging.FabricLogger, lastConfigBlock *common.Block) *assembler.Assembler {
-	configuration := testutil.ConfigurationWithDefaultCluster()
-	configuration.LocalConfig.ClusterConfig.ReplicationPolicy = config.ReplicationPolicyAssembler
-	assembler := assembler.NewAssembler(conf, configuration, lastConfigBlock, make(chan struct{}), logger, &mocks.SignerSerializer{})
-	assembler.StartAssemblerService()
-	return assembler
-}
-
-func RecoverRouter(conf *node_config.RouterNodeConfig, logger *flogging.FabricLogger) *router.Router {
-	bundle := &configMocks.FakeConfigResources{}
-	configtxValidator := &policyMocks.FakeConfigtxValidator{}
-	configtxValidator.ChannelIDReturns("arma")
-	bundle.ConfigtxValidatorReturns(configtxValidator)
-	fakeSigner := &mocks.SignerSerializer{}
-
-	configUpdateProposer := &policyMocks.FakeConfigUpdateProposer{}
-	req := &protos.Request{}
-	configUpdateProposer.ProposeConfigUpdateReturns(req, nil)
-
-	configRulesVerifier := &ordererRulesMocks.FakeOrdererRules{}
-	configRulesVerifier.ValidateNewConfigReturns(nil)
-	configRulesVerifier.ValidateTransitionReturns(nil)
-
-	router := router.NewRouter(conf, nil, logger, fakeSigner, make(chan struct{}), configUpdateProposer, configRulesVerifier)
-	router.StartRouterService()
-
-	return router
 }
 
 func SendTxn(workerID int, txnNum int, routers []*router.Router) {
