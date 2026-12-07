@@ -1435,10 +1435,6 @@ func (c *Consensus) getReqConfigSeq(req []byte) (uint64, bool, error) {
 	}
 }
 
-// maxAssemblerReportSignatureSize caps an AssemblerDecisionReport signature. An ASN.1 ECDSA
-// signature is at most 72 bytes for P-256 (and 139 for P-521), so this leaves ample headroom.
-const maxAssemblerReportSignatureSize = 256
-
 // ErrReportNotCommitted is wrapped by the rejection of an assembler decision report, submitted to this node, of a
 // decision this node has not committed yet.
 var ErrReportNotCommitted = errors.New("assembler decision report of a decision not committed yet")
@@ -1534,12 +1530,6 @@ func (c *Consensus) verifyControlEvent(req []byte, proposalNum arma_types.Decisi
 		}
 		if err := verifyReportDecisionNum(storage, report, proposalNum); err != nil {
 			return reqID, ce, err
-		}
-		// Bound the signature before verifying it, so an oversized junk signature is not copied into
-		// the verification error and logged.
-		if len(report.Signature) > maxAssemblerReportSignatureSize {
-			return reqID, ce, fmt.Errorf("assembler decision report signature too large (%d > %d bytes)",
-				len(report.Signature), maxAssemblerReportSignatureSize)
 		}
 		// Verify the signature against the reporting party's assembler identity. An unknown party has
 		// no registered assembler key, so verification fails; this doubles as the check that Party is a

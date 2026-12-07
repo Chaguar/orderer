@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package consensus_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -918,8 +919,8 @@ func (s storageHeight) Height() uint64 {
 // against the reporting party's assembler identity and its decision is committed in this node's ledger.
 // A report signed by the right assembler passes; a report from another config sequence (stale or ahead),
 // a tampered payload or signature, a report signed with the party's consenter key, a report from a party
-// with no registered assembler key, an unsigned or oversized-signature report, and a report of a decision
-// beyond the ledger are all rejected.
+// with no registered assembler key, an unsigned report, a report with a junk signature, and a report of a
+// decision beyond the ledger are all rejected.
 func TestVerifyRequestAssemblerDecisionReport(t *testing.T) {
 	logger := testutil.CreateLogger(t, 1)
 
@@ -1021,11 +1022,15 @@ func TestVerifyRequestAssemblerDecisionReport(t *testing.T) {
 		require.ErrorContains(t, err, "missing assembler decision report signature")
 	})
 
-	t.Run("rejects a report with an oversized signature", func(t *testing.T) {
-		report := &state.AssemblerDecisionReport{Party: 1, DecisionNum: lastCommitted, ConfigSeq: currentConfigSeq, Signature: make([]byte, 1024)}
+	t.Run("rejects a report with a junk signature, and leaves the signature out of the error", func(t *testing.T) {
+		junk := bytes.Repeat([]byte{0xAB}, 4096)
+		report := &state.AssemblerDecisionReport{Party: 1, DecisionNum: lastCommitted, ConfigSeq: currentConfigSeq, Signature: junk}
 
 		_, err := c.VerifyRequest(reportReq(report))
-		require.ErrorContains(t, err, "assembler decision report signature too large")
+		require.ErrorContains(t, err, invalidSig)
+		require.ErrorContains(t, err, "4096-byte signature of assembler")
+		// Far shorter than the signature in any encoding.
+		require.Less(t, len(err.Error()), 512)
 	})
 
 	t.Run("accepts a report of the genesis decision", func(t *testing.T) {
