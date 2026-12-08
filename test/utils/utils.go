@@ -37,6 +37,7 @@ import (
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/config"
+	"github.com/Chaguar/orderer/config/verify"
 	ordererRulesMocks "github.com/Chaguar/orderer/config/verify/mocks"
 	"github.com/Chaguar/orderer/node/assembler"
 	"github.com/Chaguar/orderer/node/batcher"
@@ -625,9 +626,11 @@ type BlockPullerOptions struct {
 	ErrString        string
 	LogString        string
 	Status           *common.Status
-	Verifier         *crypto.ECDSAVerifier
-	BlockHandler     TestBlockHandler
-	Signer           identity.SignerSerializer
+	// Verifier verifies the consenters' signatures on the blocks. Leave it unset to skip that check: a typed nil, such
+	// as a nil *crypto.NodeSigVerifier, is not nil as an interface value, and panics when used.
+	Verifier     NodeSignatureVerifier
+	BlockHandler TestBlockHandler
+	Signer       identity.SignerSerializer
 }
 
 func PullFromAssemblers(t *testing.T, options *BlockPullerOptions) map[types.PartyID]*BlockPullerInfo {
@@ -694,7 +697,7 @@ func PullFromAssemblers(t *testing.T, options *BlockPullerOptions) map[types.Par
 
 func pullFromAssembler(t *testing.T, userConfig *armageddon.UserConfig, partyID types.PartyID,
 	startBlock uint64, endBlock uint64, fval, transactions, blocks, timeout int,
-	needVerification bool, sigVerifier *crypto.ECDSAVerifier, blockHandler TestBlockHandler, signer identity.SignerSerializer,
+	needVerification bool, sigVerifier NodeSignatureVerifier, blockHandler TestBlockHandler, signer identity.SignerSerializer,
 ) (*BlockPullerInfo, error) {
 	dc := client.NewDeliverClient(userConfig)
 	toCtx, toCancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
@@ -739,6 +742,14 @@ func pullFromAssembler(t *testing.T, userConfig *armageddon.UserConfig, partyID 
 		isGenesisBlock := block.Header.Number == 0 || block.Header.GetDataHash() == nil
 		isConfigBlock := protoutil.IsConfigBlock(block)
 
+		// Built before a genesis block is skipped below, so that NeedVerification and Verifier can be combined.
+		if isGenesisBlock && sigVerifier != nil {
+			blockVerificationAssistant, err = deliverclient.NewBlockVerificationAssistant(block, block, factory.GetDefault(), testutil.CreateLogger(t, int(partyID)))
+			if err != nil {
+				return fmt.Errorf("failed creating block verification assistant: %w", err)
+			}
+		}
+
 		if !isGenesisBlock {
 			primaryID, shardID, _, _, _, _, _, err := ledger.AssemblerBlockMetadataFromBytes(
 				block.GetMetadata().GetMetadata()[common.BlockMetadataIndex_ORDERER],
@@ -761,14 +772,6 @@ func pullFromAssembler(t *testing.T, userConfig *armageddon.UserConfig, partyID 
 			return nil
 		}
 
-		if isGenesisBlock && sigVerifier != nil {
-			// create block verifier
-			blockVerificationAssistant, err = deliverclient.NewBlockVerificationAssistant(block, block, factory.GetDefault(), testutil.CreateLogger(t, int(partyID)))
-			if err != nil {
-				return fmt.Errorf("failed creating block verification assistant: %w", err)
-			}
-		}
-
 		if !isGenesisBlock && sigVerifier != nil {
 			bhdr := &common.BlockHeader{Number: block.Header.Number, DataHash: block.Header.DataHash, PreviousHash: block.Header.PreviousHash}
 			sigsBytes := block.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES]
@@ -777,31 +780,38 @@ func pullFromAssembler(t *testing.T, userConfig *armageddon.UserConfig, partyID 
 				return fmt.Errorf("error unmarshalling signatures from metadata: %w", err)
 			}
 
-			verifiedSigns := 0
+			// The consenters whose signature verifies, so that a consenter's signature that the block carries more than
+			// once counts once.
+			verifiedSigners := make(map[types.PartyID]struct{}, len(md.Signatures))
 			for _, metadataSignature := range md.Signatures {
 				identifierHeader, err := protoutil.UnmarshalIdentifierHeader(metadataSignature.IdentifierHeader)
 				if err != nil {
 					return fmt.Errorf("failed unmarshalling identifier header for block %d: %w", block.Header.GetNumber(), err)
 				}
+				if identifierHeader.Identifier > math.MaxUint16 {
+					t.Logf("signature of block %d by consenter %d, which is no party ID", block.Header.GetNumber(), identifierHeader.Identifier)
+					continue
+				}
+				signer := types.PartyID(identifierHeader.Identifier)
 				msg := &protoutil.MessageToSign{
 					IdentifierHeader:     metadataSignature.IdentifierHeader,
 					BlockHeader:          protoutil.BlockHeaderBytes(bhdr),
 					OrdererBlockMetadata: md.GetValue(),
 				}
-				if err = sigVerifier.VerifySignature(types.NewConsenterIdentity(types.PartyID(identifierHeader.Identifier)), msg.ASN1MarshalOrPanic(), metadataSignature.GetSignature()); err != nil {
+				if err = sigVerifier.VerifySignature(types.NewConsenterIdentity(signer), msg.ASN1MarshalOrPanic(), metadataSignature.GetSignature()); err != nil {
 					t.Logf("failed verifying signature for block %d: %v", block.Header.GetNumber(), err)
 					continue
 				}
 
-				verifiedSigns++
+				verifiedSigners[signer] = struct{}{}
 			}
 
-			if verifiedSigns < 2*fval+1 {
-				return fmt.Errorf("not enough signatures: got %d, need at least %d (2*f + 1)", verifiedSigns, 2*fval+1)
+			if len(verifiedSigners) < 2*fval+1 {
+				return fmt.Errorf("not enough signatures: got %d, need at least %d (2*f + 1)", len(verifiedSigners), 2*fval+1)
 			}
 
 			if isConfigBlock {
-				log.Printf("configuration block %d partyID %d verified with %d signatures\n", block.Header.Number, partyID, verifiedSigns)
+				log.Printf("configuration block %d partyID %d verified with %d signatures\n", block.Header.Number, partyID, len(verifiedSigners))
 			}
 
 			if blockVerificationAssistant == nil {
@@ -874,6 +884,35 @@ func pullFromAssembler(t *testing.T, userConfig *armageddon.UserConfig, partyID 
 		}
 	}
 	return blockPullerInfo, err
+}
+
+// NodeSignatureVerifier verifies the signature of a node, such as a consenter's signature on a block.
+type NodeSignatureVerifier interface {
+	VerifySignature(id types.NodeIdentity, msg, sig []byte) error
+}
+
+// BuildNodeSigVerifier returns a verifier of the consenters' signatures through the MSPs of the bootstrap block in
+// configDir, so it verifies signatures of every scheme the MSPs support. It holds the consenters of the block's
+// consenter mapping, by their signing certificates.
+func BuildNodeSigVerifier(t *testing.T, configDir string) *crypto.NodeSigVerifier {
+	data, err := os.ReadFile(filepath.Join(configDir, "bootstrap", "bootstrap.block"))
+	require.NoError(t, err)
+	block, err := protoutil.UnmarshalBlock(data)
+	require.NoError(t, err)
+	envelope, err := protoutil.ExtractEnvelope(block, 0)
+	require.NoError(t, err)
+	bundle, err := channelconfig.NewBundleFromEnvelope(envelope, factory.GetDefault())
+	require.NoError(t, err)
+	ordererConfig, exists := bundle.OrdererConfig()
+	require.True(t, exists)
+	partyMSPIDs, err := verify.PartyMSPIDs(ordererConfig.Consenters())
+	require.NoError(t, err)
+
+	verifier := crypto.NewNodeSigVerifier(bundle.MSPManager(), partyMSPIDs)
+	for _, consenter := range ordererConfig.Consenters() {
+		require.NoError(t, verifier.AddNode(types.NewConsenterIdentity(types.PartyID(consenter.Id)), consenter.Identity))
+	}
+	return verifier
 }
 
 func BuildVerifier(configDir string, partyID types.PartyID, logger *flogging.FabricLogger) *crypto.ECDSAVerifier {
