@@ -13,7 +13,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/pem"
 	"testing"
 	"time"
 
@@ -48,7 +47,6 @@ type node struct {
 	TLSCert  []byte
 	TLSKey   []byte
 	sk       *ecdsa.PrivateKey
-	pk       nodeconfig.RawBytes
 	signCert nodeconfig.RawBytes
 }
 
@@ -75,13 +73,10 @@ type consensusTestSetup struct {
 	listeners      []*storageListener
 }
 
-func keygen(t *testing.T) (*ecdsa.PrivateKey, []byte) {
+func keygen(t *testing.T) *ecdsa.PrivateKey {
 	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-
-	rawPK, err := x509.MarshalPKIXPublicKey(&sk.PublicKey)
-	require.NoError(t, err)
-	return sk, rawPK
+	return sk
 }
 
 func newGRPCServer(addr string, ca tlsgen.CA, kp *tlsgen.CertKeyPair) (*comm.GRPCServer, error) {
@@ -101,12 +96,10 @@ func createNodes(t *testing.T, ca tlsgen.CA, num int) []*node {
 	var result []*node
 
 	var sks []*ecdsa.PrivateKey
-	var pks []nodeconfig.RawBytes
 
 	for i := 0; i < num; i++ {
-		sk, rawPK := keygen(t)
+		sk := keygen(t)
 		sks = append(sks, sk)
-		pks = append(pks, pem.EncodeToMemory(&pem.Block{Bytes: rawPK, Type: "PUBLIC KEY"}))
 	}
 
 	for i := 0; i < num; i++ {
@@ -118,7 +111,7 @@ func createNodes(t *testing.T, ca tlsgen.CA, num int) []*node {
 		require.NoError(t, err)
 
 		signCert := configutil.IssueNodeSignCert(t, ca, &sks[i].PublicKey)
-		result = append(result, &node{GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, pk: pks[i], sk: sks[i], signCert: signCert})
+		result = append(result, &node{GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, sk: sks[i], signCert: signCert})
 	}
 	return result
 }
@@ -131,7 +124,6 @@ func createBatchersInfo(num int, nodes []*node, ca tlsgen.CA) []nodeconfig.Batch
 			Endpoint:   nodes[i].Address(),
 			TLSCert:    nodes[i].TLSCert,
 			TLSCACerts: []nodeconfig.RawBytes{ca.CertBytes()},
-			PublicKey:  nodes[i].pk,
 			SignCert:   nodes[i].signCert,
 		})
 	}
@@ -151,7 +143,6 @@ func createConsenterInfo(partyID types.PartyID, n *node, ca tlsgen.CA) nodeconfi
 		PartyID:    partyID,
 		Endpoint:   n.Address(),
 		TLSCACerts: []nodeconfig.RawBytes{ca.CertBytes()},
-		PublicKey:  n.pk,
 		SignCert:   n.signCert,
 	}
 }
@@ -224,11 +215,6 @@ func grpcRegisterAndStart(c *consensus.Consensus, n *node) {
 }
 
 func makeConf(t *testing.T, dir string, ca tlsgen.CA, n *node, partyID types.PartyID, consentersInfo []nodeconfig.ConsenterInfo, batchersInfo []nodeconfig.BatcherInfo) *nodeconfig.ConsenterNodeConfig {
-	sk, err := x509.MarshalPKCS8PrivateKey(n.sk)
-	if err != nil {
-		panic(err)
-	}
-
 	BFTConfig := config.DefaultArmaBFTConfig()
 	BFTConfig.SelfID = uint64(partyID)
 
@@ -253,7 +239,6 @@ func makeConf(t *testing.T, dir string, ca tlsgen.CA, n *node, partyID types.Par
 		PartyId:            partyID,
 		TLSPrivateKeyFile:  n.TLSKey,
 		TLSCertificateFile: n.TLSCert,
-		SigningPrivateKey:  pem.EncodeToMemory(&pem.Block{Bytes: sk}),
 		Directory:          dir,
 		BFTConfig:          BFTConfig,
 		Bundle:             bundle,
@@ -274,7 +259,6 @@ func recoverNode(t *testing.T, setup consensusTestSetup, nodeIndex int, ca tlsge
 		TLSCert:  setup.consenterNodes[nodeIndex].TLSCert,
 		TLSKey:   setup.consenterNodes[nodeIndex].TLSKey,
 		sk:       setup.consenterNodes[nodeIndex].sk,
-		pk:       setup.consenterNodes[nodeIndex].pk,
 		signCert: setup.consenterNodes[nodeIndex].signCert,
 	}
 

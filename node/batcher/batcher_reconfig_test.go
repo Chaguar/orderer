@@ -1290,29 +1290,14 @@ func createStubConsenters(t *testing.T, dir string, parties []types.PartyID) []*
 		nodeConfigPath := filepath.Join(dir, "config", fmt.Sprintf("party%d", i), "local_config_consenter.yaml")
 		nodeConfig, lastConfigBlock, err := config.ReadConfig(nodeConfigPath, testutil.CreateLoggerForModule(t, fmt.Sprintf("ReadConfigConsenter%d", i), zap.DebugLevel))
 		require.NoError(t, err)
-		var partyConfig *ordererpb.PartyConfig
-		for _, p := range nodeConfig.SharedConfig.PartiesConfig {
-			if types.PartyID(p.PartyID) == i {
-				partyConfig = p
-				break
-			}
-		}
-		require.NotNil(t, partyConfig)
 		consenterConfig := nodeConfig.ExtractConsenterConfig(lastConfigBlock)
 		require.NotNil(t, consenterConfig)
 		srv := node_utils.CreateGRPCConsensus(consenterConfig)
 		require.NotNil(t, srv)
-		sk, err := tx.CreateECDSAPrivateKey(consenterConfig.SigningPrivateKey)
-		require.NoError(t, err)
-		require.NotNil(t, sk)
-		pk, err := utils.GetPublicKeyFromCertificate(partyConfig.ConsenterConfig.NodeConfig.SignCert)
-		require.NoError(t, err)
 		stubConsenter := NewStubConsenter(t, i, &node{
 			GRPCServer: srv,
 			TLSCert:    consenterConfig.TLSCertificateFile,
 			TLSKey:     consenterConfig.TLSPrivateKeyFile,
-			sk:         sk,
-			pk:         pk,
 		})
 		consenterNodes = append(consenterNodes, stubConsenter)
 	}

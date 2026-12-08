@@ -12,9 +12,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/x509"
 	"encoding/binary"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"log"
@@ -36,6 +34,7 @@ import (
 	policyMocks "github.com/Chaguar/orderer/common/policy/mocks"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/config"
 	"github.com/Chaguar/orderer/config/verify"
 	ordererRulesMocks "github.com/Chaguar/orderer/config/verify/mocks"
@@ -81,7 +80,6 @@ type node struct {
 	TLSCert  []byte
 	TLSKey   []byte
 	sk       *ecdsa.PrivateKey
-	pk       node_config.RawBytes
 	signCert node_config.RawBytes
 }
 
@@ -102,13 +100,10 @@ func newGRPCServer(addr string, ca tlsgen.CA, kp *tlsgen.CertKeyPair) (*comm.GRP
 	})
 }
 
-func keygen(t *testing.T) (*ecdsa.PrivateKey, []byte) {
+func keygen(t *testing.T) *ecdsa.PrivateKey {
 	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-
-	rawPK, err := x509.MarshalPKIXPublicKey(&sk.PublicKey)
-	require.NoError(t, err)
-	return sk, rawPK
+	return sk
 }
 
 func CreateRouters(t *testing.T, num int, batcherInfos []node_config.BatcherInfo, ca tlsgen.CA, routerKeyPairs []*tlsgen.CertKeyPair, shardId types.ShardID, consenterEndpoint []string, genesisBlock *common.Block) ([]*router.Router, []node_config.RawBytes, []*node_config.RouterNodeConfig, []*flogging.FabricLogger) {
@@ -132,7 +127,7 @@ func CreateRouters(t *testing.T, num int, batcherInfos []node_config.BatcherInfo
 		bundle.PolicyManagerReturns(policyManager)
 
 		// The router pulls the decisions of its consenter, whose MSP must accept the router's identity.
-		routerKey, _ := keygen(t)
+		routerKey := keygen(t)
 		signer := signutil.NewSignerOfCert(t, routerKey, configutil.IssueNodeSignCert(t, ca, &routerKey.PublicKey), "org")
 
 		fileStorePath := t.TempDir()
@@ -225,7 +220,7 @@ func CreateAssemblers(t *testing.T, num int, ca tlsgen.CA, shards []node_config.
 		configuration := testutil.ConfigurationWithDefaultCluster()
 		configuration.LocalConfig.ClusterConfig.ReplicationPolicy = config.ReplicationPolicyAssembler
 		// The assembler pulls the decisions of the consenters, whose MSP must accept the assembler's identity.
-		assemblerKey, _ := keygen(t)
+		assemblerKey := keygen(t)
 		signer := signutil.NewSignerOfCert(t, assemblerKey, configutil.IssueNodeSignCert(t, ca, &assemblerKey.PublicKey), "org")
 		assembler := assembler.NewAssembler(assemblerConf, configuration, genesisBlock, make(chan struct{}), logger, signer)
 		assembler.StartAssemblerService()
@@ -260,9 +255,6 @@ func CreateConsenters(t *testing.T, num int, ca tlsgen.CA, consenterNodes []*nod
 		logger := testutil.CreateLogger(t, int(partyID))
 		loggers = append(loggers, logger)
 
-		sk, err := x509.MarshalPKCS8PrivateKey(consenterNodes[i].sk)
-		require.NoError(t, err)
-
 		dir := t.TempDir()
 
 		BFTConfig := config.DefaultArmaBFTConfig()
@@ -287,7 +279,6 @@ func CreateConsenters(t *testing.T, num int, ca tlsgen.CA, consenterNodes []*nod
 			PartyId:                             partyID,
 			TLSPrivateKeyFile:                   consenterNodes[i].TLSKey,
 			TLSCertificateFile:                  consenterNodes[i].TLSCert,
-			SigningPrivateKey:                   pem.EncodeToMemory(&pem.Block{Bytes: sk}),
 			Directory:                           dir,
 			BFTConfig:                           BFTConfig,
 			Bundle:                              bundle,
@@ -324,8 +315,7 @@ func CreateConsenters(t *testing.T, num int, ca tlsgen.CA, consenterNodes []*nod
 		orderer.RegisterClusterNodeServiceServer(gRPCServer, c)
 
 		go consenterNodes[i].Start()
-		err = c.Start()
-		require.NoError(t, err)
+		require.NoError(t, c.Start())
 		t.Log("Consenter gRPC service listening on", consenterNodes[i].Address())
 	}
 
@@ -347,9 +337,6 @@ func CreateBatchersForShard(t *testing.T, num int, batcherNodes []*node, shards 
 
 	for i := 0; i < num; i++ {
 		dir, err := os.MkdirTemp("", fmt.Sprintf("%s-batcher%d", t.Name(), i+1))
-		require.NoError(t, err)
-
-		key, err := x509.MarshalPKCS8PrivateKey(batcherNodes[i].sk)
 		require.NoError(t, err)
 
 		bundle := &configMocks.FakeConfigResources{}
@@ -374,7 +361,6 @@ func CreateBatchersForShard(t *testing.T, num int, batcherNodes []*node, shards 
 			Consenters:                          consenterInfos,
 			TLSPrivateKeyFile:                   batcherNodes[i].TLSKey,
 			TLSCertificateFile:                  batcherNodes[i].TLSCert,
-			SigningPrivateKey:                   node_config.RawBytes(pem.EncodeToMemory(&pem.Block{Bytes: key})),
 			Directory:                           dir,
 			MemPoolMaxSize:                      1000000,
 			BatchMaxSize:                        10000,
@@ -455,7 +441,6 @@ func CreateBatcherNodesAndInfo(t *testing.T, ca tlsgen.CA, num int) ([]*node, []
 			Endpoint:   nodes[i].Address(),
 			TLSCert:    nodes[i].TLSCert,
 			TLSCACerts: []node_config.RawBytes{ca.CertBytes()},
-			PublicKey:  nodes[i].pk,
 			SignCert:   nodes[i].signCert,
 		})
 	}
@@ -472,7 +457,6 @@ func CreateConsenterNodesAndInfo(t *testing.T, ca tlsgen.CA, num int) ([]*node, 
 			PartyID:    types.PartyID(i + 1),
 			Endpoint:   nodes[i].Address(),
 			TLSCACerts: []node_config.RawBytes{ca.CertBytes()},
-			PublicKey:  nodes[i].pk,
 			SignCert:   nodes[i].signCert,
 		})
 	}
@@ -483,12 +467,10 @@ func CreateConsenterNodesAndInfo(t *testing.T, ca tlsgen.CA, num int) ([]*node, 
 func createNodes(t *testing.T, num int, ca tlsgen.CA) []*node {
 	var result []*node
 	var sks []*ecdsa.PrivateKey
-	var pks []node_config.RawBytes
 
 	for i := 0; i < num; i++ {
-		sk, rawPK := keygen(t)
+		sk := keygen(t)
 		sks = append(sks, sk)
-		pks = append(pks, pem.EncodeToMemory(&pem.Block{Bytes: rawPK, Type: "PUBLIC KEY"}))
 	}
 
 	for i := 0; i < num; i++ {
@@ -499,7 +481,7 @@ func createNodes(t *testing.T, num int, ca tlsgen.CA) []*node {
 
 		signCert := configutil.IssueNodeSignCert(t, ca, &sks[i].PublicKey)
 		result = append(result, &node{
-			GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, pk: pks[i], sk: sks[i], signCert: signCert,
+			GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, sk: sks[i], signCert: signCert,
 		})
 	}
 
@@ -511,7 +493,6 @@ func RecoverBatcher(t *testing.T, ca tlsgen.CA, conf *node_config.BatcherNodeCon
 		TLSCert:  batcherNode.TLSCert,
 		TLSKey:   batcherNode.TLSKey,
 		sk:       batcherNode.sk,
-		pk:       batcherNode.pk,
 		signCert: batcherNode.signCert,
 	}
 	var err error
@@ -547,7 +528,6 @@ func RecoverConsenter(t *testing.T, ca tlsgen.CA, conf *node_config.ConsenterNod
 		TLSCert:  consenterNode.TLSCert,
 		TLSKey:   consenterNode.TLSKey,
 		sk:       consenterNode.sk,
-		pk:       consenterNode.pk,
 		signCert: consenterNode.signCert,
 	}
 	var err error
@@ -963,17 +943,15 @@ func BuildVerifier(configDir string, partyID types.PartyID, logger *flogging.Fab
 
 	verifier := make(crypto.ECDSAVerifier)
 	for _, ci := range consenterInfos {
-		pk, _ := pem.Decode(ci.PublicKey)
-		if pk == nil || pk.Bytes == nil {
-			logger.Panicf("Failed decoding consenter public key")
-		}
-
-		pk4, err := x509.ParsePKIXPublicKey(pk.Bytes)
+		cert, err := utils.Parsex509Cert(ci.SignCert)
 		if err != nil {
-			logger.Panicf("Failed parsing consenter public key: %v", err)
+			logger.Panicf("Failed parsing the signing certificate of consenter %d: %v", ci.PartyID, err)
 		}
-
-		verifier[types.NewConsenterIdentity(types.PartyID(ci.PartyID))] = *pk4.(*ecdsa.PublicKey)
+		publicKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
+		if !ok {
+			logger.Panicf("The signing certificate of consenter %d has a %T key, not an ECDSA one", ci.PartyID, cert.PublicKey)
+		}
+		verifier[types.NewConsenterIdentity(ci.PartyID)] = *publicKey
 	}
 
 	return &verifier

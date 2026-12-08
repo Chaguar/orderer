@@ -249,7 +249,7 @@ The local config fields you may need to change are under `General`. Each field i
 | Node port                        | `General.ListenPort`                                                                                           |
 | Node host                        | `General.ListenAddress`, only if it is a specific IP and the node moved to a machine with a new IP. Nothing if it is `0.0.0.0`, or if only the external address or DNS name changed. See [5.3](#53-change-a-node-endpoint) |
 | Node TLS certificate             | Put the new cert/key at `General.TLS.Certificate` / `General.TLS.PrivateKey` (or point these fields at the new files) |
-| Node signing certificate         | Put the new cert in `<General.LocalMSPDir>/signcerts/` and its key in `<General.LocalMSPDir>/keystore/priv_sk` |
+| Node signing certificate         | Put the new cert in `<General.LocalMSPDir>/signcerts/` and its key in the node's BCCSP keystore: any file in `<General.LocalMSPDir>/keystore` with the SW BCCSP |
 | Party CA certificates            | Update the CA files the node trusts, such as `General.TLS.RootCAs` and `<LocalMSPDir>/cacerts`, `tlscacerts` |
 
 ## 3. Rules every config update must follow
@@ -575,7 +575,8 @@ certificates at once.
 1. Wait for `Pending admin action to apply new config`, then stop the node.
 2. Replace the certificate and key with the new ones:
    - TLS: at `General.TLS.Certificate` / `General.TLS.PrivateKey`;
-   - signing: `<General.LocalMSPDir>/signcerts/` and `<General.LocalMSPDir>/keystore/priv_sk`.
+   - signing: the certificate in `<General.LocalMSPDir>/signcerts/`, and the key in the node's BCCSP keystore, any
+     file in `<General.LocalMSPDir>/keystore` with the SW BCCSP.
 3. Start the node and check for `<Node> listening on ...`.
 
 **What you should see:** after the restart, the node connects to the rest of the network with the

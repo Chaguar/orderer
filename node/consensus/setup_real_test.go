@@ -17,6 +17,7 @@ import (
 	"github.com/Chaguar/orderer/common/policy"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/config"
 	"github.com/Chaguar/orderer/node/comm"
 	consensus_node "github.com/Chaguar/orderer/node/consensus"
@@ -60,15 +61,14 @@ func createBatcherNodesInfo(t *testing.T, dir string, parties []types.PartyID) (
 
 		nodeConfigPath := filepath.Join(dir, "config", fmt.Sprintf("party%d", i), "local_config_batcher1.yaml")
 		t.Logf(">>> nodeConfigPath: %s", nodeConfigPath)
-		configContent, lastConfigBlock, err := config.ReadConfig(nodeConfigPath, testutil.CreateLoggerForModule(t, "ReadConfigBatcher", zap.DebugLevel))
+		logger := testutil.CreateLoggerForModule(t, "ReadConfigBatcher", zap.DebugLevel)
+		configContent, _, err := config.ReadConfig(nodeConfigPath, logger)
 		require.NoError(t, err)
-		require.NotNil(t, lastConfigBlock)
-		require.NotNil(t, configContent)
-		batcherConfig := configContent.ExtractBatcherConfig(lastConfigBlock)
-		require.NotNil(t, batcherConfig)
-		require.NotNil(t, batcherConfig.SigningPrivateKey)
-
-		batcherSK, err := tx.CreateECDSAPrivateKey(batcherConfig.SigningPrivateKey)
+		// The test signs as the batcher, with the key in the batcher's local MSP.
+		mspDir := configContent.LocalConfig.NodeLocalConfig.GeneralConfig.LocalMSPDir
+		keyPEM, err := utils.ReadPem(filepath.Join(mspDir, "keystore", "priv_sk"))
+		require.NoError(t, err)
+		batcherSK, err := tx.CreateECDSAPrivateKey(keyPEM)
 		require.NoError(t, err)
 		batcherNodes = append(
 			batcherNodes,

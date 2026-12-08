@@ -133,7 +133,6 @@ func setupAssemblerTest(t *testing.T, shards []types.ShardID, parties []types.Pa
 		Consenters: []config.ConsenterInfo{{
 			PartyID:    myParty,
 			Endpoint:   consenterEndpoint,
-			PublicKey:  generateRandomBytes(t, 16),
 			TLSCACerts: []config.RawBytes{generateRandomBytes(t, 16)},
 		}},
 		UseTLS:             false,
