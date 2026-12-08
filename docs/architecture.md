@@ -162,6 +162,17 @@ Like in Fabric, the configuration block is part of the ledger, and can be change
 
 Operators distribute the genesis block, or a later config block that descends from it, together with the correct local identity, to every node.
 
+### Post-Quantum Safety
+
+The orderer is crypto scheme agnostic: it does not depend on the signature scheme of the certificates and keys it is given. A node signs with the signing identity of its local MSP, and verifies every signature, of a client's transaction, of another node's message or of a block, through the MSP of the signer's organization in the config. So the CAs, nodes, admins and clients of a network can have ECDSA, Ed25519 or ML-DSA (ML-DSA-44, ML-DSA-65 or ML-DSA-87) keys, and different parties can use different schemes.
+
+A network is post-quantum safe when all its keys, the CAs' included, are ML-DSA keys, as ML-DSA signatures resist attacks by quantum computers. Its TLS connections then use TLS 1.3, which ML-DSA certificates require, and in TLS 1.3 Go negotiates the hybrid post-quantum key exchange `X25519MLKEM768` by default when both sides support it.
+
+ML-DSA certificates are about ten times the size of ECDSA ones, and so are the config and the config transactions that hold them. A network with ML-DSA certificates needs a `RequestMaxBytes` large enough for its config transactions from its genesis block on, see [A safe bound on `RequestMaxBytes`](reconfig/reconfig.md#a-safe-bound-on-requestmaxbytes).
+
+- A new network gets ML-DSA certificates from the start: its CAs are ML-DSA CAs that issue ML-DSA certificates, and its genesis block sets `RequestMaxBytes` to that bound.
+- An existing network moves to ML-DSA one party at a time, while it keeps running, see [Migrate a network to ML-DSA](reconfig/reconfig.md#58-migrate-a-network-to-ml-dsa).
+
 ## 7. State, Persistence, and Recovery
 
 Persistence is role-specific, but every role uses local state to restart without forgetting already processed configuration or ordering progress. Durable state is what lets a node recover without replaying the entire deployment from genesis or asking another role to reconstruct private local progress.

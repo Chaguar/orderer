@@ -10,7 +10,8 @@ configuration updates, and restart nodes when needed.*
 
 This guide explains how to build, sign and submit a configuration update transaction (config TX),
 and then describes the flow for each common change: consensus parameters, batching parameters,
-endpoints, node certificates, CA certificates, and adding or removing a party.
+endpoints, node certificates, CA certificates, adding or removing a party, and migrating the network to
+ML-DSA.
 
 For each change, the guide describes how every node reacts. A node either restarts **dynamically**
 (in-process, no action needed) or enters the **pending-admin** state and waits for the admin to
@@ -29,6 +30,7 @@ restart it. For the configuration model this rests on, see
    - [5.5 Rotate a party's CA certificates](#55-rotate-a-partys-ca-certificates)
    - [5.6 Remove a party](#56-remove-a-party)
    - [5.7 Add a party](#57-add-a-party)
+   - [5.8 Migrate a network to ML-DSA](#58-migrate-a-network-to-ml-dsa)
 6. [Troubleshooting: rejected config TXs](#6-troubleshooting-rejected-config-txs)
 7. [Further Reading](#7-further-reading)
 
@@ -757,6 +759,102 @@ The bootstrap block is used in three cases:
 | A new party joins        | The config block that added the party ([5.7](#57-add-a-party))  |
 | A party rejoins          | The latest config block                                         |
 
+### 5.8 Migrate a network to ML-DSA
+
+A network moves from ECDSA to ML-DSA certificates, which are post-quantum safe (see
+[Post-Quantum Safety](../architecture.md#post-quantum-safety)), by replacing every CA, and the
+certificates it issued, with an ML-DSA CA and its certificates, one organization at a time, while it
+keeps running. Until the last organization moves, the nodes support organizations that use
+different schemes.
+
+#### A safe bound on `RequestMaxBytes`
+
+The router and the consenters reject a config TX larger than `RequestMaxBytes`. A config TX holds
+the config it creates, and the config update, whose write set holds the whole shared config when any
+of its fields changes. Both are mostly certificates: the config holds several copies of the
+certificates of every node and CA, and an ML-DSA certificate is about ten times the size of an
+ECDSA one. So set `BatchingConfig.RequestMaxBytes` and `SmartBFTConfig.RequestMaxBytes` to at
+least:
+
+```
+s × N × C
+```
+
+- `N` is the number of certificates in the config. Count them in the latest config, decoded with
+  `fxadmin decode` ([Section 4](#4-preparing-a-config-tx-with-fxadmin)). A certificate is counted
+  each time it appears, and every party, shard and known certificate adds copies.
+- `C` is the size of one certificate of the scheme the network moves to:
+
+  | Scheme    | `C`     |
+  |-----------|---------|
+  | ECDSA     | 0.8 KB  |
+  | ML-DSA-44 | 5.7 KB  |
+  | ML-DSA-65 | 7.8 KB  |
+  | ML-DSA-87 | 10.4 KB |
+
+- `s` is a slack factor of at least 2, as a config TX holds its config about twice, and the
+  signatures of the admins who sign it and of its submitter, each with its certificate. A larger `s`
+  leaves room for the certificates of the parties and users added later.
+
+A party of `S` shards adds 21 + 3 × `S` copies: its CAs and the certificates of its nodes in the
+shared config, 6 copies of its CAs in its org's MSP (the root, the TLS root, and one in each of the
+4 node OUs), and its consenter's certificates in the consenter mapping and the `BlockValidation`
+policy. An application org, of committers and clients, adds the 6 copies of its CAs in its MSP.
+Each certificate in an org's `known_certs` adds one more; an org does not have to list any.
+
+For example, take a network of 7 parties and 2 shards, in which each party has 5 nodes (a router,
+2 batchers, a consenter and an assembler), and its org lists the certificates of its nodes and of
+2 users (an admin and a client) in `known_certs`. Each party adds 27 + 7 = 34 copies, so the
+ordering service holds 238. With one application org that lists no known certificates, `N` is 244,
+and moving the network to ML-DSA-87 takes a bound of 2 × 244 × 10.4 KB, about 5.1 MB.
+
+`BatchingConfig.RequestMaxBytes` limits every request, not only config TXs: the bound is also the
+largest data TX that the routers and the batchers accept. A batcher's mempool holds up to
+`MemPoolMaxSize` requests, whatever their size, so it can then hold that many more bytes.
+
+`SmartBFTConfig.RequestMaxBytes` cannot exceed `SmartBFTConfig.RequestBatchMaxBytes`, 10 MiB by
+default. If the bound is larger, raise `RequestBatchMaxBytes` first ([5.1](#51-update-consensus-smartbft-parameters)).
+
+**A new network with ML-DSA certificates needs the same bound**, set in its genesis block.
+Otherwise its config TXs can exceed the default of 1 MiB, and then the config TX that would raise
+the limit is too large as well.
+
+The clients that pull blocks, such as peers and SDKs, must accept config blocks of this size: the
+default gRPC receive limit of gRPC-Go is 4 MiB.
+
+#### Steps
+
+1. **Raise `RequestMaxBytes`** to the bound, both `BatchingConfig.RequestMaxBytes` and
+   `SmartBFTConfig.RequestMaxBytes`, as in [5.2](#52-update-batching-parameters). Every batcher goes
+   to pending-admin and must be restarted.
+2. **Move each orderer org,** one party at a time, with the three config TXs of
+   [5.5](#55-rotate-a-partys-ca-certificates). The new signing CA and TLS CA are ML-DSA CAs, and so
+   are the keys of every certificate they issue: the party's nodes, admin and clients. Start the
+   next party once the previous party's Step 3 is committed.
+3. **Move each application org** (`.channel_group.groups.Application.groups.<org>`), one org at a
+   time, with three config TXs. Each changes only the org's `MSP`, so by default only that org's
+   admin signs, and every node restarts dynamically.
+   1. **Trust the new CAs:** append the ML-DSA signing CA to the MSP `root_certs`, and the ML-DSA
+      TLS CA to its `tls_root_certs`.
+   2. **Switch the identities:** point the MSP at the new signing CA, as in Step 2 of
+      [5.5](#55-rotate-a-partys-ca-certificates). If the org lists known certificates, append the
+      ones the new CA issued to its `known_certs`. The admin signs with the old identity. Right
+      after this TX commits, the org's committers and clients must move to their new signing and
+      TLS certificates: until they do, a router that verifies client signatures rejects their
+      transactions.
+   3. **Remove the old CAs:** set `root_certs` and `tls_root_certs` to the new CAs only, and remove
+      the certificates the old CA issued from `known_certs`. The admin signs with the new identity.
+
+Never leave a certificate issued by a removed CA in the config: replace the certificates a CA issued
+preferably before the TX that removes it, or in it. The orderer rejects a config TX that removes a CA
+while the config still holds a node certificate or a known certificate that it issued.
+
+**What you should see:** after each step, the network keeps processing transactions, except those
+of an org's old identities between its Step 2 and their move to the new ones. Once every
+organization has moved, every CA certificate in the config is an ML-DSA certificate, and a router
+that verifies client signatures (`ClientSignatureVerificationRequired`) rejects a transaction signed
+by an identity of an old CA with `signature did not satisfy policy`.
+
 ## 6. Troubleshooting: rejected config TXs
 
 The router returns these errors to the submitter. The network is unchanged; fix the config and submit again.
@@ -779,6 +877,7 @@ The router returns these errors to the submitter. The network is unchanged; fix 
 | `batch size differs between shared and orderer config`                                            | Change `AbsoluteMaxBytes` in both places                                                           |
 | `Attempted to set the batch size preferred max bytes (...) greater than the absolute max bytes`   | Lower `preferred_max_bytes` in `Orderer.values.BatchSize` to at most the new `absolute_max_bytes`  |
 | `smartbft RequestMaxBytes must be equal or greater than BatchingConfig RequestMaxBytes`           | Raise `SmartBFTConfig.RequestMaxBytes` as well                                                    |
+| `the request's size exceeds the maximum size: actual = A, limit = L`                              | The config TX is larger than `RequestMaxBytes`. See [A safe bound on `RequestMaxBytes`](#a-safe-bound-on-requestmaxbytes) |
 | `attempted to set the ... to a non-positive value`                                                | Batching timeouts must be positive durations                                                      |
 | `smartbft config validation failed`                                                               | An invalid SmartBFT value (for example `LeaderHeartbeatCount = 0`)                                |
 | `missing broadcast endpoint` / `missing deliver endpoint`                                         | Every orderer org's `Endpoints` must list a `broadcast` (router) and a `deliver` (assembler) address |
@@ -786,6 +885,8 @@ The router returns these errors to the submitter. The network is unchanged; fix 
 | `signing CA certificate ... is not among the orderer organization MSP root or intermediate certificates` | Every party `CACerts` entry must also appear in the org MSP `root_certs` or `intermediate_certs` (the MSP may keep extra CAs) |
 | `the certificate of node OU "orderer" is not one of the party's signing CA certificates`           | When Node OUs are enabled, a configured orderer OU CA must be in the party's `CACerts`            |
 | `failed to deserialize signing certificate of` / `failed to validate signing certificate of`      | Check that the org MSP can read the node's `sign_cert` and validate the node's identity. This check also runs with Node OUs disabled. |
+| `invalid known certificate of MSP <ID>`                                                           | A new or changed known certificate does not chain to the MSP's CAs, or has expired. When the TX removes a CA from the MSP, every known certificate must chain to the CAs that remain |
+| `error validating new bundle against old bundle`                                                  | An MSP of the new config cannot be set up, for example because the TX removes an ECDSA CA while a known certificate it issued is still in `known_certs`. Replace the known certificates of a removed CA ([5.8](#58-migrate-a-network-to-ml-dsa)) |
 | `certifiersIdentifier does not match`                                                             | The certificate's signing chain does not match the CA configured for its OU                       |
 | `does not have an OU that resolves to client, peer, orderer, or admin role`                       | The node's `sign_cert` has no valid MSP node OU role                                              |
 | `Failed adding OU`                                                                                | Check that the CA configured for the OU appears in the org MSP `root_certs` or `intermediate_certs`. See [5.5](#55-rotate-a-partys-ca-certificates), Step 2. |
