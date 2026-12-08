@@ -37,15 +37,16 @@ func Rebuild(logger *flogging.FabricLogger, t *Tracker, l *ledger.ConsensusLedge
 	for num := from; num < height; num++ {
 		block, status := it.Next()
 		if status != common.Status_SUCCESS {
-			logger.Panicf("Failed reading decision %d to rebuild the batch pruning tracker: %s", num, status)
+			logger.Panicf("Failed reading ledger block %d to rebuild the batch pruning tracker: %s", num, status)
 		}
 		proposal, err := state.ConsenterBlockToProposal(block)
 		if err != nil {
-			logger.Panicf("Failed reading decision %d to rebuild the batch pruning tracker: %v", num, err)
+			logger.Panicf("Failed extracting the proposal of ledger block %d to rebuild the batch pruning tracker: %v", num, err)
 		}
 		hdr := &state.Header{}
 		if err := hdr.Deserialize(proposal.Header); err != nil {
-			logger.Panicf("Failed reading decision %d to rebuild the batch pruning tracker: %v", num, err)
+			logger.Panicf("Failed deserializing the decision header of ledger block %d to rebuild the batch pruning tracker: %v",
+				num, err)
 		}
 		// The first decision added may be any decision, so a block holding another decision would go unnoticed.
 		if uint64(hdr.Num) != num {
