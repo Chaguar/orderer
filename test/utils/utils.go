@@ -628,9 +628,13 @@ type BlockPullerOptions struct {
 	Status           *common.Status
 	// Verifier verifies the consenters' signatures on the blocks. Leave it unset to skip that check: a typed nil, such
 	// as a nil *crypto.NodeSigVerifier, is not nil as an interface value, and panics when used.
-	Verifier     NodeSignatureVerifier
-	BlockHandler TestBlockHandler
-	Signer       identity.SignerSerializer
+	Verifier NodeSignatureVerifier
+	// UpdatableVerifier replaces Verifier, after each config block it verifies, by a verifier of the consenters
+	// of that block's config (NodeSigVerifierOfConfigBlock). Each block is then verified against the consenters of the
+	// config it was ordered under, as when a reconfiguration replaces their certificates.
+	UpdatableVerifier bool
+	BlockHandler      TestBlockHandler
+	Signer            identity.SignerSerializer
 }
 
 func PullFromAssemblers(t *testing.T, options *BlockPullerOptions) map[types.PartyID]*BlockPullerInfo {
@@ -664,7 +668,8 @@ func PullFromAssemblers(t *testing.T, options *BlockPullerOptions) map[types.Par
 	for _, partyID := range options.Parties {
 		waitForPullDone.Go(func() {
 			pullInfo, err := pullFromAssembler(t, options.UserConfig, partyID, options.StartBlock, options.EndBlock, (len(options.Parties)-1)/3, options.Transactions,
-				options.Blocks, options.Timeout, options.NeedVerification, options.Verifier, options.BlockHandler, options.Signer)
+				options.Blocks, options.Timeout, options.NeedVerification, options.Verifier, options.UpdatableVerifier,
+				options.BlockHandler, options.Signer)
 			lock.Lock()
 			defer lock.Unlock()
 			pullInfos[partyID] = pullInfo
@@ -697,7 +702,8 @@ func PullFromAssemblers(t *testing.T, options *BlockPullerOptions) map[types.Par
 
 func pullFromAssembler(t *testing.T, userConfig *armageddon.UserConfig, partyID types.PartyID,
 	startBlock uint64, endBlock uint64, fval, transactions, blocks, timeout int,
-	needVerification bool, sigVerifier NodeSignatureVerifier, blockHandler TestBlockHandler, signer identity.SignerSerializer,
+	needVerification bool, sigVerifier NodeSignatureVerifier, updatableVerifier bool, blockHandler TestBlockHandler,
+	signer identity.SignerSerializer,
 ) (*BlockPullerInfo, error) {
 	dc := client.NewDeliverClient(userConfig)
 	toCtx, toCancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
@@ -827,6 +833,11 @@ func pullFromAssembler(t *testing.T, userConfig *armageddon.UserConfig, partyID 
 				if err != nil {
 					return fmt.Errorf("failed updating block verification assistant with config block %d: %w", block.Header.Number, err)
 				}
+				if updatableVerifier {
+					if sigVerifier, err = NodeSigVerifierOfConfigBlock(block); err != nil {
+						return fmt.Errorf("failed building the signature verifier of config block %d: %w", block.Header.Number, err)
+					}
+				}
 			}
 		}
 
@@ -899,20 +910,39 @@ func BuildNodeSigVerifier(t *testing.T, configDir string) *crypto.NodeSigVerifie
 	require.NoError(t, err)
 	block, err := protoutil.UnmarshalBlock(data)
 	require.NoError(t, err)
-	envelope, err := protoutil.ExtractEnvelope(block, 0)
+	verifier, err := NodeSigVerifierOfConfigBlock(block)
 	require.NoError(t, err)
+	return verifier
+}
+
+// NodeSigVerifierOfConfigBlock returns a verifier of the consenters' signatures through the MSPs of the config in
+// configBlock. It holds the consenters of the config's consenter mapping, by their signing certificates.
+func NodeSigVerifierOfConfigBlock(configBlock *common.Block) (*crypto.NodeSigVerifier, error) {
+	envelope, err := protoutil.ExtractEnvelope(configBlock, 0)
+	if err != nil {
+		return nil, fmt.Errorf("failed extracting the config envelope: %w", err)
+	}
 	bundle, err := channelconfig.NewBundleFromEnvelope(envelope, factory.GetDefault())
-	require.NoError(t, err)
+	if err != nil {
+		return nil, fmt.Errorf("failed building the config bundle: %w", err)
+	}
 	ordererConfig, exists := bundle.OrdererConfig()
-	require.True(t, exists)
+	if !exists {
+		return nil, errors.New("the config has no orderer section")
+	}
 	partyMSPIDs, err := verify.PartyMSPIDs(ordererConfig.Consenters())
-	require.NoError(t, err)
+	if err != nil {
+		return nil, fmt.Errorf("failed mapping the parties to their MSP IDs: %w", err)
+	}
 
 	verifier := crypto.NewNodeSigVerifier(bundle.MSPManager(), partyMSPIDs)
 	for _, consenter := range ordererConfig.Consenters() {
-		require.NoError(t, verifier.AddNode(types.NewConsenterIdentity(types.PartyID(consenter.Id)), consenter.Identity))
+		id := types.NewConsenterIdentity(types.PartyID(consenter.Id))
+		if err := verifier.AddNode(id, consenter.Identity); err != nil {
+			return nil, fmt.Errorf("failed adding the %s: %w", id, err)
+		}
 	}
-	return verifier
+	return verifier, nil
 }
 
 func BuildVerifier(configDir string, partyID types.PartyID, logger *flogging.FabricLogger) *crypto.ECDSAVerifier {
