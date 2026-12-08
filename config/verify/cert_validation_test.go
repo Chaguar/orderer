@@ -7,13 +7,17 @@ SPDX-License-Identifier: Apache-2.0
 package verify
 
 import (
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +26,7 @@ import (
 	"github.com/Chaguar/common/common/channelconfig"
 	fabmsp "github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
+	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/hyperledger/fabric-protos-go-apiv2/msp"
 	"github.com/stretchr/testify/require"
@@ -612,18 +617,256 @@ func TestValidateKnownCerts(t *testing.T) {
 	}
 }
 
+func TestValidateKnownCerts_CACertRemoved(t *testing.T) {
+	now := time.Now()
+	notBefore, notAfter := now.Add(-time.Hour), now.Add(time.Hour)
+
+	for _, scheme := range []struct {
+		name   string
+		newKey func(t *testing.T) crypto.Signer
+	}{
+		{name: "ECDSA", newKey: func(t *testing.T) crypto.Signer {
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			require.NoError(t, err)
+			return key
+		}},
+		{name: "Ed25519", newKey: func(t *testing.T) crypto.Signer {
+			_, key, err := ed25519.GenerateKey(rand.Reader)
+			require.NoError(t, err)
+			return key
+		}},
+		{name: "ML-DSA-65", newKey: func(t *testing.T) crypto.Signer {
+			key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+			require.NoError(t, err)
+			return key
+		}},
+	} {
+		t.Run(scheme.name, func(t *testing.T) {
+			oldCAKey, newCAKey, intermediateCAKey := scheme.newKey(t), scheme.newKey(t), scheme.newKey(t)
+			oldCACert, oldCA := generateTestCAWithSigner(t, oldCAKey, nil, nil, notBefore, notAfter)
+			newCACert, newCA := generateTestCAWithSigner(t, newCAKey, nil, nil, notBefore, notAfter)
+			// A CA that issued none of the known certs.
+			_, otherCA := generateTestCAWithSigner(t, scheme.newKey(t), nil, nil, notBefore, notAfter)
+			// The old CA renewed: a new certificate over the same key, valid from before the known certs it issued, so
+			// they still chain to it.
+			_, renewedOldCA := generateTestCAWithSigner(t, oldCAKey, nil, nil, now.Add(-2*time.Hour), now.Add(2*time.Hour))
+			// The old CA renewed, valid only from after it issued the known certs.
+			_, lateRenewedOldCA := generateTestCAWithSigner(
+				t, oldCAKey, nil, nil, now.Add(-30*time.Second), now.Add(2*time.Hour))
+			intermediateCACert, intermediateCA := generateTestCAWithSigner(
+				t, intermediateCAKey, oldCACert, oldCAKey, notBefore, notAfter)
+
+			ofOldCA := generateTestSigningCert(t, oldCACert, oldCAKey, notBefore, notAfter)
+			expiredOfOldCA := generateTestSigningCert(t, oldCACert, oldCAKey, notBefore, now.Add(-time.Minute))
+			ofNewCA := generateTestSigningCert(t, newCACert, newCAKey, notBefore, notAfter)
+			ofIntermediateCA := generateTestSigningCert(t, intermediateCACert, intermediateCAKey, notBefore, notAfter)
+
+			roots := func(cas ...[]byte) [][]byte { return cas }
+			known := func(certs ...[]byte) [][]byte { return certs }
+
+			tests := []struct {
+				name       string
+				config     *common.Config
+				prev       *common.Config
+				wantErrors []string
+			}{
+				{
+					name:       "CA removed: an unchanged orderer org known cert it issued is rejected",
+					config:     knownCertsConfigWithCAs(t, roots(newCA), nil, known(ofOldCA, ofNewCA), nil),
+					prev:       knownCertsConfigWithCAs(t, roots(oldCA, newCA), nil, known(ofOldCA, ofNewCA), nil),
+					wantErrors: []string{"invalid known certificate of MSP OrdererOrgMSP", "certificate signed by unknown authority"},
+				},
+				{
+					name:       "CA removed: an unchanged application org known cert it issued is rejected",
+					config:     knownCertsConfigWithCAs(t, roots(newCA), nil, nil, known(ofOldCA)),
+					prev:       knownCertsConfigWithCAs(t, roots(oldCA, newCA), nil, nil, known(ofOldCA)),
+					wantErrors: []string{"invalid known certificate of MSP AppOrgMSP", "certificate signed by unknown authority"},
+				},
+				{
+					name:       "intermediate CA removed: an unchanged known cert it issued is rejected",
+					config:     knownCertsConfigWithCAs(t, roots(oldCA), nil, known(ofIntermediateCA), nil),
+					prev:       knownCertsConfigWithCAs(t, roots(oldCA), roots(intermediateCA), known(ofIntermediateCA), nil),
+					wantErrors: []string{"invalid known certificate of MSP OrdererOrgMSP", "certificate signed by unknown authority"},
+				},
+				{
+					name:       "CA removed: a known cert it issued, added in the same update, is rejected",
+					config:     knownCertsConfigWithCAs(t, roots(newCA), nil, known(ofNewCA, ofOldCA), nil),
+					prev:       knownCertsConfigWithCAs(t, roots(oldCA, newCA), nil, known(ofNewCA), nil),
+					wantErrors: []string{"invalid known certificate of MSP OrdererOrgMSP", "certificate signed by unknown authority"},
+				},
+				{
+					name:   "CA removed: an unchanged known cert of a remaining CA is accepted",
+					config: knownCertsConfigWithCAs(t, roots(newCA), nil, known(ofNewCA), nil),
+					prev:   knownCertsConfigWithCAs(t, roots(oldCA, newCA), nil, known(ofNewCA), nil),
+				},
+				{
+					name:   "CA removed: known certs reissued by the remaining CA in the same update are accepted",
+					config: knownCertsConfigWithCAs(t, roots(newCA), nil, known(ofNewCA), nil),
+					prev:   knownCertsConfigWithCAs(t, roots(oldCA, newCA), nil, known(ofOldCA), nil),
+				},
+				{
+					name:   "CA replaced with the known certs in one update, as an application org may: accepted",
+					config: knownCertsConfigWithCAs(t, roots(newCA), nil, nil, known(ofNewCA)),
+					prev:   knownCertsConfigWithCAs(t, roots(oldCA), nil, nil, known(ofOldCA)),
+				},
+				{
+					name:   "CA renewed, valid from before the known cert: an unchanged expired known cert is accepted",
+					config: knownCertsConfigWithCAs(t, roots(renewedOldCA), nil, known(expiredOfOldCA), nil),
+					prev:   knownCertsConfigWithCAs(t, roots(oldCA), nil, known(expiredOfOldCA), nil),
+				},
+				{
+					// The MSP rejects the identity of such a known cert too: it validates it at its NotBefore.
+					name:   "CA renewed, valid from after the known cert: an unchanged known cert is rejected",
+					config: knownCertsConfigWithCAs(t, roots(lateRenewedOldCA), nil, known(ofOldCA), nil),
+					prev:   knownCertsConfigWithCAs(t, roots(oldCA), nil, known(ofOldCA), nil),
+					wantErrors: []string{
+						"invalid known certificate of MSP OrdererOrgMSP", "verified at its NotBefore", "not yet valid",
+					},
+				},
+				{
+					// The previous config holds a known cert that chains to none of its CAs.
+					name:   "CA added, none removed: an unchanged known cert is not verified again",
+					config: knownCertsConfigWithCAs(t, roots(oldCA, otherCA), nil, known(ofNewCA), nil),
+					prev:   knownCertsConfigWithCAs(t, roots(oldCA), nil, known(ofNewCA), nil),
+				},
+				{
+					// The same CA cert in another PEM encoding is not removed.
+					name: "CA re-encoded, none removed: an unchanged known cert is not verified again",
+					config: knownCertsConfigWithCAs(
+						t, roots([]byte(strings.ReplaceAll(string(oldCA), "\n", "\r\n"))), nil, known(ofNewCA), nil),
+					prev: knownCertsConfigWithCAs(t, roots(oldCA), nil, known(ofNewCA), nil),
+				},
+			}
+
+			for _, tc := range tests {
+				t.Run(tc.name, func(t *testing.T) {
+					err := validateKnownCerts(tc.config, tc.prev)
+					if len(tc.wantErrors) == 0 {
+						require.NoError(t, err)
+						return
+					}
+
+					for _, expected := range tc.wantErrors {
+						require.ErrorContains(t, err, expected)
+					}
+				})
+			}
+		})
+	}
+}
+
+// TestValidateKnownCerts_CACertReplacedAsMSPValidates checks that when an update replaces the CA certificate that
+// issued an unchanged known certificate with another certificate over the same key, validateKnownCerts accepts the
+// known certificate exactly when the MSP validates its identity. The MSP validates an identity at its certificate's
+// NotBefore, so it rejects one that a renewed CA certificate becomes valid only after, and accepts one whose CA
+// certificate expired after it issued it. The known certificate is ML-DSA-signed, which the MSP setup does not verify.
+func TestValidateKnownCerts_CACertReplacedAsMSPValidates(t *testing.T) {
+	now := time.Now()
+	caKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+	caCert, ca := generateTestCAWithSigner(t, caKey, nil, nil, now.Add(-48*time.Hour), now.Add(48*time.Hour))
+	knownCert := generateTestSigningCert(t, caCert, caKey, now.Add(-24*time.Hour), now.Add(24*time.Hour), "client")
+
+	for _, tc := range []struct {
+		name      string
+		notBefore time.Time // of the replacing CA certificate
+		notAfter  time.Time // of the replacing CA certificate
+		wantValid bool
+	}{
+		{
+			name:      "renewed, valid from before the known cert",
+			notBefore: now.Add(-36 * time.Hour),
+			notAfter:  now.Add(96 * time.Hour),
+			wantValid: true,
+		},
+		{
+			name:      "renewed, valid from after the known cert",
+			notBefore: now.Add(-time.Minute),
+			notAfter:  now.Add(96 * time.Hour),
+		},
+		{
+			name:      "expired after it issued the known cert",
+			notBefore: now.Add(-48 * time.Hour),
+			notAfter:  now.Add(-time.Hour),
+			wantValid: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, replacingCA := generateTestCAWithSigner(t, caKey, nil, nil, tc.notBefore, tc.notAfter)
+
+			mspErr := validateIdentityWithMSP(t, replacingCA, knownCert)
+			err := validateKnownCerts(
+				knownCertsConfigWithCAs(t, [][]byte{replacingCA}, nil, [][]byte{knownCert}, nil),
+				knownCertsConfigWithCAs(t, [][]byte{ca}, nil, [][]byte{knownCert}, nil),
+			)
+			if tc.wantValid {
+				require.NoError(t, mspErr)
+				require.NoError(t, err)
+			} else {
+				require.Error(t, mspErr)
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
+// validateIdentityWithMSP validates the identity of cert, which must have the client OU, through an MSP that trusts
+// the root CA rootCA.
+func validateIdentityWithMSP(t *testing.T, rootCA, cert []byte) error {
+	t.Helper()
+
+	ouIdentifier := func(ou string) *msp.FabricOUIdentifier {
+		return &msp.FabricOUIdentifier{OrganizationalUnitIdentifier: ou}
+	}
+	mspConfig := &msp.MSPConfig{
+		Type: int32(fabmsp.FABRIC),
+		Config: protoutil.MarshalOrPanic(&msppb.FabricMSPConfig{
+			Name:      "OrdererOrgMSP",
+			RootCerts: [][]byte{rootCA},
+			FabricNodeOus: &msp.FabricNodeOUs{
+				Enable:              true,
+				ClientOuIdentifier:  ouIdentifier("client"),
+				PeerOuIdentifier:    ouIdentifier("peer"),
+				AdminOuIdentifier:   ouIdentifier("admin"),
+				OrdererOuIdentifier: ouIdentifier("orderer"),
+			},
+		}),
+	}
+	orgMSP, err := fabmsp.New(
+		&fabmsp.BCCSPNewOpts{NewBaseOpts: fabmsp.NewBaseOpts{Version: fabmsp.MSPv3_0}}, factory.GetDefault())
+	require.NoError(t, err)
+	require.NoError(t, orgMSP.Setup(mspConfig))
+
+	id, err := orgMSP.DeserializeIdentity(msppb.NewIdentity("OrdererOrgMSP", cert))
+	if err != nil {
+		return err
+	}
+	return id.Validate()
+}
+
 // knownCertsConfig returns a config with one orderer organization and one application organization,
 // whose MSPs trust the given root CA and hold the given known certificates.
 func knownCertsConfig(t *testing.T, rootCA []byte, ordererKnownCerts, appKnownCerts [][]byte) *common.Config {
+	t.Helper()
+
+	return knownCertsConfigWithCAs(t, [][]byte{rootCA}, nil, ordererKnownCerts, appKnownCerts)
+}
+
+// knownCertsConfigWithCAs returns a config with one orderer organization and one application organization,
+// whose MSPs trust the given root and intermediate CAs and hold the given known certificates.
+func knownCertsConfigWithCAs(
+	t *testing.T, rootCAs, intermediateCAs, ordererKnownCerts, appKnownCerts [][]byte,
+) *common.Config {
 	t.Helper()
 
 	org := func(mspID string, knownCerts [][]byte) map[string]*common.ConfigGroup {
 		mspConfig := &msp.MSPConfig{
 			Type: int32(fabmsp.FABRIC),
 			Config: protoutil.MarshalOrPanic(&msppb.FabricMSPConfig{
-				Name:       mspID,
-				RootCerts:  [][]byte{rootCA},
-				KnownCerts: knownCerts,
+				Name:              mspID,
+				RootCerts:         rootCAs,
+				IntermediateCerts: intermediateCAs,
+				KnownCerts:        knownCerts,
 			}),
 		}
 
@@ -648,6 +891,15 @@ func generateTestCAWithKey(t *testing.T, notBefore, notAfter time.Time) (*x509.C
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
+	cert, certPEM := generateTestCAWithSigner(t, priv, nil, nil, notBefore, notAfter)
+	return cert, priv, certPEM
+}
+
+// generateTestCAWithSigner returns a CA certificate over key, of any signature scheme, and its PEM encoding. The CA
+// is a root, self-signed, when issuer is nil, and otherwise an intermediate that issuer signs with issuerKey.
+func generateTestCAWithSigner(
+	t *testing.T, key crypto.Signer, issuer *x509.Certificate, issuerKey crypto.Signer, notBefore, notAfter time.Time,
+) (*x509.Certificate, []byte) {
 	serialNumber, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
 
@@ -663,15 +915,19 @@ func generateTestCAWithKey(t *testing.T, notBefore, notAfter time.Time) (*x509.C
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 	}
+	if issuer == nil {
+		issuer, issuerKey = &template, key
+	} else {
+		template.Subject.CommonName = "Test Intermediate CA"
+	}
 
-	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
+	certDER, err := x509.CreateCertificate(rand.Reader, &template, issuer, key.Public(), issuerKey)
 	require.NoError(t, err)
 
 	cert, err := x509.ParseCertificate(certDER)
 	require.NoError(t, err)
 
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
-	return cert, priv, certPEM
+	return cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
 }
 
 func generateTestTLSCert(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, notBefore, notAfter time.Time, eku ...x509.ExtKeyUsage) []byte {
@@ -705,14 +961,19 @@ func generateTestTLSCert(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.Pr
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
 }
 
-func generateTestSigningCert(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, notBefore, notAfter time.Time, ous ...string) []byte {
+func generateTestSigningCert(
+	t *testing.T, caCert *x509.Certificate, caKey crypto.Signer, notBefore, notAfter time.Time, ous ...string,
+) []byte {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 
 	return generateTestSigningCertWithKey(t, caCert, caKey, &priv.PublicKey, notBefore, notAfter, ous...)
 }
 
-func generateTestSigningCertWithKey(t *testing.T, caCert *x509.Certificate, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey, notBefore, notAfter time.Time, ous ...string) []byte {
+func generateTestSigningCertWithKey(
+	t *testing.T, caCert *x509.Certificate, caKey crypto.Signer, pub *ecdsa.PublicKey,
+	notBefore, notAfter time.Time, ous ...string,
+) []byte {
 	serialNumber, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
 

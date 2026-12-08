@@ -7,10 +7,12 @@ SPDX-License-Identifier: Apache-2.0
 package verify
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/Chaguar/common/api/msppb"
@@ -167,11 +169,27 @@ func validateUniqueSigningCerts(parties []*ordererpb.PartyConfig) error {
 	return nil
 }
 
-// validateKnownCerts verifies the known certificates of every orderer and application organization MSP in config:
-// each must be a PEM-encoded certificate that chains to the MSP's root or intermediate CA certificates, with
-// expiration enforced. A known certificate that prev already holds in the same MSP is skipped, so only added and
-// changed known certificates are checked; a nil prev checks them all. It is skipped also when the MSP's CA
-// certificates changed: the MSP setup already rejects an ECDSA-signed known certificate that does not chain to them.
+// validateKnownCerts verifies the known certificates of every orderer and application organization MSP in config.
+// Each must be a PEM-encoded certificate that chains to the MSP's root or intermediate CA certificates. Which known
+// certificates are verified depends on prev, the previous config, which is nil for a genesis config:
+//   - A known certificate that prev does not hold in the same MSP, one that is added or changed, is always verified,
+//     with expiration enforced. With a nil prev, every known certificate is added.
+//   - A known certificate that prev holds in the same MSP, one that is unchanged, is verified only when config removes
+//     a root or intermediate CA certificate from the MSP, so that it chains to the CA certificates that remain. It is
+//     verified at its NotBefore, so a known certificate that expired after it was added does not block the update.
+//
+// So when config removes a CA certificate from an MSP, all of the MSP's known certificates must chain to the CA
+// certificates that remain.
+//
+// The MSP also verifies the chain of an identity's certificate at the certificate's NotBefore, a second after it
+// (getValidityOptsForCert), so an unchanged known certificate is verified as the MSP verifies its identity. Its CA
+// certificates must have been valid at its NotBefore, not now: one that has expired since is accepted, but a CA
+// certificate renewed over the same key that becomes valid only after the known certificate's NotBefore is rejected,
+// as the MSP rejects the known certificate's identity under it. Such a renewal must reissue the known certificates or
+// keep the renewed CA certificate's NotBefore before theirs.
+//
+// The MSP setup does not reject an unchanged known certificate that no longer chains to the MSP's CA certificates,
+// unless it is ECDSA-signed: it checks the chain only while it rewrites an ECDSA signature to low-S (sanitizeCert).
 func validateKnownCerts(config, prev *common.Config) error {
 	mspConfigs, err := orgMSPConfigs(config)
 	if err != nil {
@@ -196,22 +214,56 @@ func validateKnownCerts(config, prev *common.Config) error {
 		}
 
 		prevMSPConfig := prevMSPConfigs[mspID]
+		caRemoved := caCertRemoved(prevMSPConfig, mspConfig)
 		prevKnownCerts := make(map[string]struct{}, len(prevMSPConfig.GetKnownCerts()))
 		for _, cert := range prevMSPConfig.GetKnownCerts() {
 			prevKnownCerts[string(cert)] = struct{}{}
 		}
 
 		for _, cert := range mspConfig.KnownCerts {
-			if _, unchanged := prevKnownCerts[string(cert)]; unchanged {
+			_, unchanged := prevKnownCerts[string(cert)]
+			if unchanged && !caRemoved {
 				continue
 			}
-			if err := verifyCert(cert, opts, false); err != nil {
+			if err := verifyCert(cert, opts, unchanged); err != nil {
+				if unchanged {
+					return fmt.Errorf("invalid known certificate of MSP %s, verified at its NotBefore: %w", mspID, err)
+				}
 				return fmt.Errorf("invalid known certificate of MSP %s: %w", mspID, err)
 			}
 		}
 	}
 
 	return nil
+}
+
+// caCertRemoved reports whether next lacks a root or intermediate CA certificate that prev holds. A nil prev, of an
+// MSP that the update adds, holds none.
+func caCertRemoved(prev, next *msppb.FabricMSPConfig) bool {
+	return certRemoved(prev.GetRootCerts(), next.GetRootCerts()) ||
+		certRemoved(prev.GetIntermediateCerts(), next.GetIntermediateCerts())
+}
+
+// certRemoved reports whether next lacks a certificate that prev holds. It compares the DER encodings, so a certificate
+// that next holds in another PEM encoding is not removed.
+func certRemoved(prev, next [][]byte) bool {
+	for _, cert := range prev {
+		der := certDER(cert)
+		if !slices.ContainsFunc(next, func(c []byte) bool { return bytes.Equal(certDER(c), der) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// certDER returns the DER encoding of the first PEM block of cert, as the MSP reads it, or cert itself when it holds
+// no PEM block.
+func certDER(cert []byte) []byte {
+	block, _ := pem.Decode(cert)
+	if block == nil {
+		return cert
+	}
+	return block.Bytes
 }
 
 // orgMSPConfigs returns the Fabric MSP config of every orderer and application organization, keyed by MSP ID.
