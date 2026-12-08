@@ -16,12 +16,12 @@ import (
 
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/types"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
-	"github.com/Chaguar/orderer/node/crypto"
 	test_utils "github.com/Chaguar/orderer/test/utils"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/client"
+	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	"github.com/Chaguar/orderer/testutil/signutil"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/onsi/gomega/gexec"
@@ -85,10 +85,8 @@ func TestSubmitReceiveAndVerifySignaturesAssemblerBlocks(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, uc)
 
-	logger := testutil.CreateLogger(t, 0)
-
 	// 4.
-	verifier := test_utils.BuildVerifier(dir, types.PartyID(1), logger)
+	verifier := test_utils.BuildNodeSigVerifier(t, dir)
 
 	// 5.
 	totalTxNumber := 500
@@ -276,7 +274,7 @@ func TestSubmitTXWithKnownCertID(t *testing.T) {
 	privKeyBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: block.Bytes})
 	unknownPrivKey, err := tx.CreateECDSAPrivateKey(privKeyBytes)
 	require.NoError(t, err)
-	unknownSigner := (*crypto.ECDSASigner)(unknownPrivKey)
+	unknownSigner := (*ecdsautil.ECDSASigner)(unknownPrivKey)
 
 	txContent2 := tx.PrepareTxWithTimestamp(2, 64, []byte("unknownCertIDTx"))
 	envUnknown := tx.CreateSignedStructuredEnvelopeWithCertID(txContent2, unknownSigner, unknownClientPair.Cert, mspID)

@@ -22,17 +22,17 @@ import (
 	"github.com/Chaguar/orderer/config"
 	"github.com/Chaguar/orderer/node/batcher"
 	"github.com/Chaguar/orderer/node/comm"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	nodeconfig "github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/consensus"
 	"github.com/Chaguar/orderer/node/consensus/state"
-	"github.com/Chaguar/orderer/node/crypto"
 	"github.com/Chaguar/orderer/node/ledger"
 	protos "github.com/Chaguar/orderer/node/protos/comm"
 	configMocks "github.com/Chaguar/orderer/test/mocks"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/configutil"
+	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	"github.com/Chaguar/orderer/testutil/signutil"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
@@ -292,13 +292,13 @@ func recoverNode(t *testing.T, setup consensusTestSetup, nodeIndex int, ca tlsge
 func createAndSubmitRequestWithConfigSeq(node *consensus.Consensus, sk *ecdsa.PrivateKey, id types.PartyID, shard types.ShardID, digest []byte, primary types.PartyID, primarySK *ecdsa.PrivateKey, sequence types.BatchSequence, configSeq types.ConfigSequence) error {
 	var primarySignature []byte
 	if id != primary {
-		primaryBAF, err := batcher.CreateBAF(crypto.ECDSASigner(*primarySK), primary, shard, digest, primary, sequence, configSeq, 1, nil)
+		primaryBAF, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*primarySK), primary, shard, digest, primary, sequence, configSeq, 1, nil)
 		if err != nil {
 			return err
 		}
 		primarySignature = primaryBAF.Signature()
 	}
-	baf, err := batcher.CreateBAF(crypto.ECDSASigner(*sk), id, shard, digest, primary, sequence, configSeq, 1, primarySignature)
+	baf, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk), id, shard, digest, primary, sequence, configSeq, 1, primarySignature)
 	if err != nil {
 		return err
 	}

@@ -18,8 +18,8 @@ import (
 	"github.com/Chaguar/orderer/common/utils"
 	orderer_config "github.com/Chaguar/orderer/config"
 	"github.com/Chaguar/orderer/node/assembler"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	"github.com/Chaguar/orderer/node/config"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/stretchr/testify/require"

@@ -13,11 +13,11 @@ import (
 	policyMocks "github.com/Chaguar/orderer/common/policy/mocks"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/assembler"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	"github.com/Chaguar/orderer/node/config"
 	configMocks "github.com/Chaguar/orderer/test/mocks"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/signutil"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/stretchr/testify/require"
 )
 

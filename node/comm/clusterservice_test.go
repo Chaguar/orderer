@@ -18,7 +18,7 @@ import (
 
 	"github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/tools/cryptogen"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"

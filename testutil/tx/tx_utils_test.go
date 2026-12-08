@@ -16,7 +16,7 @@ import (
 
 	"github.com/Chaguar/common/api/msppb"
 	"github.com/Chaguar/common/protoutil"
-	"github.com/Chaguar/orderer/node/crypto"
+	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/stretchr/testify/require"
@@ -184,7 +184,7 @@ func requireValidTxID(t *testing.T, payloadBytes []byte) string {
 	return chdr.TxId
 }
 
-func createTestSigner(t *testing.T) (*crypto.ECDSASigner, []byte) {
+func createTestSigner(t *testing.T) (*ecdsautil.ECDSASigner, []byte) {
 	ca, err := tlsgen.NewCA()
 	require.NoError(t, err)
 	keyPair, err := ca.NewClientCertKeyPair()
@@ -193,5 +193,5 @@ func createTestSigner(t *testing.T) (*crypto.ECDSASigner, []byte) {
 	require.NotNil(t, block)
 	privateKey, err := CreateECDSAPrivateKey(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: block.Bytes}))
 	require.NoError(t, err)
-	return (*crypto.ECDSASigner)(privateKey), keyPair.Cert
+	return (*ecdsautil.ECDSASigner)(privateKey), keyPair.Cert
 }

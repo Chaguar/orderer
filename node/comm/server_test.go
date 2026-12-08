@@ -24,8 +24,8 @@ import (
 
 	"github.com/Chaguar/orderer/node/comm"
 	testgrpc "github.com/Chaguar/orderer/node/comm/testdata/grpc"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	"github.com/Chaguar/orderer/testutil"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"

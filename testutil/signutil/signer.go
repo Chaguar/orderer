@@ -26,7 +26,7 @@ import (
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/common/protoutil/identity"
 	"github.com/Chaguar/common/utils/certificate"
-	"github.com/Chaguar/orderer/node/crypto"
+	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
 	"github.com/hyperledger/fabric-protos-go-apiv2/msp"
@@ -59,7 +59,7 @@ func NewTestSigner(keyPath, certPath, mspID string) (*TestSigner, error) {
 		IdBytes: certBytes,
 	}
 
-	return &TestSigner{signer: crypto.ECDSASigner(*privateKey), creator: sid}, nil
+	return &TestSigner{signer: ecdsautil.ECDSASigner(*privateKey), creator: sid}, nil
 }
 
 func (s TestSigner) Sign(message []byte) ([]byte, error) {
@@ -154,7 +154,7 @@ func NewSignerOfCert(t *testing.T, key *ecdsa.PrivateKey, signCert []byte, mspID
 	require.True(t, key.PublicKey.Equal(cert.PublicKey), "signCert does not hold the public key of key")
 
 	return &TestSigner{
-		signer:  crypto.ECDSASigner(*key),
+		signer:  ecdsautil.ECDSASigner(*key),
 		creator: &msp.SerializedIdentity{Mspid: mspID, IdBytes: signCert},
 	}
 }
@@ -190,7 +190,7 @@ func newSignerOfKey(t *testing.T, key *ecdsa.PrivateKey, mspID string, notBefore
 	require.NotNil(t, certPEM)
 
 	return &TestSigner{
-		signer:  crypto.ECDSASigner(*key),
+		signer:  ecdsautil.ECDSASigner(*key),
 		creator: &msp.SerializedIdentity{Mspid: mspID, IdBytes: certPEM},
 	}, certPEM
 }

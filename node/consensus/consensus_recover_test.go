@@ -12,8 +12,8 @@ import (
 
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/common/utils"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	"github.com/Chaguar/orderer/testutil"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/grpclog"
 )

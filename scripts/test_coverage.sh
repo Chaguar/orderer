@@ -49,13 +49,12 @@ filtered=$(mktemp)
 
 sed -E -f - "$profile" > "$filtered" <<'EOF'
 # Kept: test helpers that are linked into the shipped armageddon binary.
-/\/testutil\/(fabric|tx|signutil)\//b
+/\/testutil\/(fabric|tx|signutil|ecdsautil)\//b
 /\/cmd\/.*\/main\.go/d
 /\.pb\.go/d
 /\/(mocks?|fakes?)\//d
 /\/test\/utils\//d
 /\/testutil\//d
-/\/node\/comm\/tlsgen\//d
 EOF
 mv "$filtered" "$profile"
 

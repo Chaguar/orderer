@@ -14,10 +14,10 @@ import (
 	"github.com/Chaguar/orderer/common/operations"
 	"github.com/Chaguar/orderer/common/requestfilter"
 	"github.com/Chaguar/orderer/common/types"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	"github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/stub"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/stretchr/testify/require"
 )
 

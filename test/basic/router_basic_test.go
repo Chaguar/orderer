@@ -21,12 +21,12 @@ import (
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/common/utils"
 	config "github.com/Chaguar/orderer/config"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
-	"github.com/Chaguar/orderer/node/crypto"
 	test_utils "github.com/Chaguar/orderer/test/utils"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/client"
+	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	"github.com/Chaguar/orderer/testutil/signutil"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/onsi/gomega/gexec"
 	"github.com/stretchr/testify/require"
@@ -264,7 +264,7 @@ func TestVerifySignedTxsByRouterSingleParty(t *testing.T) {
 	fakeCA, err := tlsgen.NewCA()
 	require.NoError(t, err)
 	fakeSigner := fakeCA.Signer().(*ecdsa.PrivateKey)
-	env := tx.CreateSignedStructuredEnvelope(txContent, (*crypto.ECDSASigner)(fakeSigner), fakeCA.CertBytes(), org)
+	env := tx.CreateSignedStructuredEnvelope(txContent, (*ecdsautil.ECDSASigner)(fakeSigner), fakeCA.CertBytes(), org)
 	err = broadcastClient.SendTx(env)
 	require.ErrorContains(t, err, "signature did not satisfy policy /Channel/Writers\n")
 }

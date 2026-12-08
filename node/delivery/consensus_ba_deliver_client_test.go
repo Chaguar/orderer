@@ -13,7 +13,6 @@ import (
 
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/orderer/common/types"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	"github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	"github.com/Chaguar/orderer/node/delivery"
@@ -23,6 +22,7 @@ import (
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/configutil"
 	"github.com/Chaguar/orderer/testutil/signutil"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/stretchr/testify/require"

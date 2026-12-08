@@ -70,8 +70,7 @@ func TestSubmitConfigTxSignedByAdminUnderAdmincerts(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, uc)
 
-	logger := testutil.CreateLogger(t, 0)
-	verifier := utils.BuildVerifier(dir, types.PartyID(1), logger)
+	verifier := utils.BuildNodeSigVerifier(t, dir)
 
 	broadcastClient := client.NewBroadcastTxClient(uc, 10*time.Second)
 	defer broadcastClient.Stop()
@@ -100,15 +99,16 @@ func TestSubmitConfigTxSignedByAdminUnderAdmincerts(t *testing.T) {
 	totalBlocks := 2 // genesis + config block
 	statusSuccess := common.Status_UNKNOWN
 	utils.PullFromAssemblers(t, &utils.BlockPullerOptions{
-		UserConfig: uc,
-		Parties:    []types.PartyID{types.PartyID(submittingPartyID)},
-		StartBlock: uint64(0),
-		Status:     &statusSuccess,
-		Verifier:   verifier,
-		Blocks:     totalBlocks,
-		Timeout:    90,
-		ErrString:  "cancelled pull from assembler: %d",
-		LogString:  "configuration block 1 partyID %d verified with",
-		Signer:     signutil.CreateTestSigner(t, "org1", dir),
+		UserConfig:        uc,
+		Parties:           []types.PartyID{types.PartyID(submittingPartyID)},
+		StartBlock:        uint64(0),
+		Status:            &statusSuccess,
+		Verifier:          verifier,
+		UpdatableVerifier: true,
+		Blocks:            totalBlocks,
+		Timeout:           90,
+		ErrString:         "cancelled pull from assembler: %d",
+		LogString:         "configuration block 1 partyID %d verified with",
+		Signer:            signutil.CreateTestSigner(t, "org1", dir),
 	})
 }

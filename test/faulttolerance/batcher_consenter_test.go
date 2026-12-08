@@ -13,11 +13,11 @@ import (
 
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/common/utils"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	"github.com/Chaguar/orderer/node/config"
 	test_utils "github.com/Chaguar/orderer/test/utils"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/pinning"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/Chaguar/orderer/testutil/tx"
 
 	"github.com/stretchr/testify/require"
