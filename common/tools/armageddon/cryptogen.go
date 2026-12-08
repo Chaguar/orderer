@@ -7,9 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package armageddon
 
 import (
-	"crypto"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
@@ -22,8 +20,6 @@ import (
 	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/config/generate"
-	"github.com/Chaguar/orderer/internal/cryptogen/ca"
-	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/cockroachdb/errors"
 )
 
@@ -203,9 +199,9 @@ func CopyFile(src, dst string) error {
 }
 
 // CreateNewCertificateFromCA issues a certificate of certType for commonName, with a new private key, signed by the CA
-// in caCertPath and caPrivateKeyPath, and writes them to pathToNewCert and pathToNewPrivateKey. The certificate type
-// sets what the certificate is for, and commonName, the subject common name, the node it belongs to, for example
-// "router" or "batcher1". The certificate types are:
+// in caCertPath and caPrivateKeyPath, which must be in the same directory, and writes them to pathToNewCert and
+// pathToNewPrivateKey. The certificate type sets what the certificate is for, and commonName, the subject common
+// name, the node it belongs to, for example "router" or "batcher1". The certificate types are:
 //   - "tls": a TLS certificate that serves both as a client and as a server certificate;
 //   - "tls-server": a TLS certificate that serves only as a server certificate;
 //   - "tls-client": a TLS certificate that serves only as a client certificate;
@@ -236,36 +232,15 @@ func CreateNewCertificateFromCA(caCertPath string, caPrivateKeyPath string, cert
 		return nil, fmt.Errorf("unsupported cert type: %s", certType)
 	}
 
-	caCertBytes, err := utils.ReadPem(caCertPath)
+	// cryptogen loads a CA from the directory that holds its certificate and its private key.
+	caDir := filepath.Dir(caCertPath)
+	if filepath.Dir(caPrivateKeyPath) != caDir {
+		return nil, fmt.Errorf("the CA certificate %s and private key %s are not in the same directory",
+			caCertPath, caPrivateKeyPath)
+	}
+	ca, err := cryptogen.LoadCA(caDir)
 	if err != nil {
 		return nil, err
-	}
-
-	caCert, err := utils.Parsex509Cert(caCertBytes)
-	if err != nil {
-		return nil, err
-	}
-
-	caPrivKeyBytes, err := utils.ReadPem(caPrivateKeyPath)
-	if err != nil {
-		return nil, err
-	}
-
-	caPrivateKey, err := tx.CreateECDSAPrivateKey(caPrivKeyBytes)
-	if err != nil {
-		return nil, err
-	}
-
-	ca := &ca.CA{
-		Name:               "ca",
-		Country:            "US",
-		Province:           "California",
-		Locality:           "San Francisco",
-		OrganizationalUnit: "ARMA",
-		StreetAddress:      "addr",
-		PostalCode:         "12345",
-		Signer:             caPrivateKey,
-		SignCert:           caCert,
 	}
 
 	// create a new private key
@@ -279,7 +254,13 @@ func CreateNewCertificateFromCA(caCertPath string, caPrivateKeyPath string, cert
 	}
 
 	newCertDir := filepath.Dir(pathToNewCert)
-	_, err = ca.SignCertificate(newCertDir, commonName, orgUnits, nodesIPs, GetPublicKey(privateKey), ku, extKeyUsages)
+	_, err = ca.SignCertificate(newCertDir, commonName, cryptogen.SignCertParams{
+		OrgUnits:       orgUnits,
+		AlternateNames: nodesIPs,
+		KeyUsage:       ku,
+		ExtKeyUsage:    extKeyUsages,
+		PublicKey:      &privateKey.PublicKey,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -300,15 +281,4 @@ func CreateNewCertificateFromCA(caCertPath string, caPrivateKeyPath string, cert
 	}
 
 	return newCertBytes, nil
-}
-
-func GetPublicKey(priv crypto.PrivateKey) crypto.PublicKey {
-	switch kk := priv.(type) {
-	case *ecdsa.PrivateKey:
-		return &kk.PublicKey
-	case ed25519.PrivateKey:
-		return kk.Public()
-	default:
-		panic("unsupported key algorithm")
-	}
 }
