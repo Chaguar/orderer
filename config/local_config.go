@@ -114,7 +114,8 @@ type GeneralConfig struct {
 	LocalMSPID string `yaml:"LocalMSPID,omitempty"`
 	// BCCSP configures the blockchain crypto service providers
 	BCCSP *factory.FactoryOpts `yaml:"BCCSP,omitempty"`
-	// LogSpec controls the logging level of the node
+	// LogSpec controls the logging level of the node. The consenter and the batcher put "msp.identity=error" in
+	// front of it when it leaves msp.identity at a default level of info or warn (see docs/monitoring/metrics.md).
 	LogSpec string `yaml:"LogSpec,omitempty"`
 	// ClientSignatureVerificationRequired specifies if the router and batcher will validate the signature in the requests.
 	// The request structure, including its TxID and channel ID, is checked regardless.
