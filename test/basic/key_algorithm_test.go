@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package basic
 
 import (
+	"crypto/ed25519"
 	"crypto/mldsa"
 	"fmt"
 	"os"
@@ -27,20 +28,52 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Scenario:
+// Scenario, for each key algorithm (Ed25519 and ML-DSA-65):
 //  1. Generate a network of 4 parties and one shard with mutual TLS and client signature verification, whose crypto
-//     material is all ML-DSA-65: the CAs, the signing and TLS keys of every node, and the users. Expect the signing
-//     and TLS certificates of a consenter to carry ML-DSA-65 keys.
+//     material is all of the key algorithm: the CAs, the signing and TLS keys of every node, and the users. Expect the
+//     signing and TLS certificates of a consenter to carry keys of the key algorithm.
 //  2. Run the Arma nodes, and wait for all of them to start.
 //  3. Submit transactions signed by the client user of party 1 to the router of every party.
 //  4. Expect every transaction to be accepted.
 //  5. Pull the blocks from the assembler of every party, with a request signed by the client user of party 1, and
-//     expect every transaction in them, and every block to carry the ML-DSA signatures of at least 2f+1 consenters.
-func TestNetworkWithMLDSA(t *testing.T) {
-	armaBinaryPath, err := gexec.BuildWithEnvironment("github.com/Chaguar/orderer/cmd/arma", []string{"GOPRIVATE=" + os.Getenv("GOPRIVATE")})
+//     expect every transaction in them, and every block to carry the signatures of at least 2f+1 consenters.
+func TestNetworkWithKeyAlgorithm(t *testing.T) {
+	armaBinaryPath, err := gexec.BuildWithEnvironment("github.com/Chaguar/orderer/cmd/arma",
+		[]string{"GOPRIVATE=" + os.Getenv("GOPRIVATE")})
 	require.NoError(t, err)
-	defer gexec.CleanupBuildArtifacts()
+	t.Cleanup(gexec.CleanupBuildArtifacts)
 
+	for _, tc := range []struct {
+		name         string
+		keyAlgorithm string
+		// requireKey requires publicKey, a certificate's public key, to be of keyAlgorithm.
+		requireKey func(t *testing.T, publicKey any)
+	}{
+		{
+			name:         "Ed25519",
+			keyAlgorithm: cryptogen.ED25519,
+			requireKey: func(t *testing.T, publicKey any) {
+				_, ok := publicKey.(ed25519.PublicKey)
+				require.Truef(t, ok, "a %T key", publicKey)
+			},
+		},
+		{
+			name:         "ML-DSA-65",
+			keyAlgorithm: cryptogen.MLDSA65,
+			requireKey: func(t *testing.T, publicKey any) {
+				mldsaKey, ok := publicKey.(*mldsa.PublicKey)
+				require.Truef(t, ok, "a %T key", publicKey)
+				require.Equal(t, mldsa.MLDSA65(), mldsaKey.Parameters())
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runNetworkWithKeyAlgorithm(t, armaBinaryPath, tc.keyAlgorithm, tc.requireKey)
+		})
+	}
+}
+
+func runNetworkWithKeyAlgorithm(t *testing.T, armaBinaryPath, keyAlgorithm string, requireKey func(*testing.T, any)) {
 	numOfParties := 4
 	numOfShards := 1
 	parties := make([]types.PartyID, 0, numOfParties)
@@ -52,10 +85,10 @@ func TestNetworkWithMLDSA(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")
 	netInfo := testutil.CreateNetwork(t, configPath, numOfParties, numOfShards, "mTLS", "mTLS")
-	defer netInfo.CleanUp()
+	t.Cleanup(netInfo.CleanUp)
 	armageddon.NewCLI().Run([]string{
 		"generate", "--config", configPath, "--output", dir, "--clientSignatureVerificationRequired",
-		"--keyAlgorithm", cryptogen.MLDSA65,
+		"--keyAlgorithm", keyAlgorithm,
 	})
 	consenterDir := filepath.Join(dir, "crypto", "ordererOrganizations", "org1", "orderers", "party1", "consenter")
 	for _, certPath := range []string{
@@ -66,15 +99,13 @@ func TestNetworkWithMLDSA(t *testing.T) {
 		require.NoError(t, err)
 		cert, err := utils.Parsex509Cert(certPEM)
 		require.NoError(t, err)
-		publicKey, ok := cert.PublicKey.(*mldsa.PublicKey)
-		require.Truef(t, ok, "%s has a %T key", certPath, cert.PublicKey)
-		require.Equal(t, mldsa.MLDSA65(), publicKey.Parameters(), certPath)
+		requireKey(t, cert.PublicKey)
 	}
 
 	// 2.
 	readyChan := make(chan string, len(netInfo))
 	armaNetwork := testutil.RunArmaNodes(t, dir, armaBinaryPath, readyChan, netInfo)
-	defer armaNetwork.Stop()
+	t.Cleanup(armaNetwork.Stop)
 	testutil.WaitReady(t, readyChan, len(netInfo), 10)
 
 	// 3. and 4.
@@ -89,7 +120,7 @@ func TestNetworkWithMLDSA(t *testing.T) {
 
 	const numOfTxs = 20
 	for i := range numOfTxs {
-		txContent := tx.PrepareTxWithTimestamp(i, 64, []byte("mldsa"))
+		txContent := tx.PrepareTxWithTimestamp(i, 64, []byte(keyAlgorithm))
 		env := tx.CreateSignedStructuredEnvelope(txContent, signer, certBytes, fmt.Sprintf("org%d", submittingParty))
 		require.NotNil(t, env)
 		require.NoError(t, broadcastClient.SendTx(env))
