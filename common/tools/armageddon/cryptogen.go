@@ -7,10 +7,13 @@ SPDX-License-Identifier: Apache-2.0
 package armageddon
 
 import (
+	"crypto"
 	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"os"
@@ -199,9 +202,10 @@ func CopyFile(src, dst string) error {
 }
 
 // CreateNewCertificateFromCA issues a certificate of certType for commonName, with a new private key, signed by the CA
-// in caCertPath and caPrivateKeyPath, which must be in the same directory, and writes them to pathToNewCert and
-// pathToNewPrivateKey. The certificate type sets what the certificate is for, and commonName, the subject common
-// name, the node it belongs to, for example "router" or "batcher1". The certificate types are:
+// whose certificate is at caCertPath and whose private key is at caPrivateKeyPath, and writes them to pathToNewCert
+// and pathToNewPrivateKey. The new key has the algorithm of the CA's key, and its file is readable only by its owner.
+// The certificate type sets what the certificate is for, and commonName, the subject common name, the node it belongs
+// to, for example "router" or "batcher1". The certificate types are:
 //   - "tls": a TLS certificate that serves both as a client and as a server certificate;
 //   - "tls-server": a TLS certificate that serves only as a server certificate;
 //   - "tls-client": a TLS certificate that serves only as a client certificate;
@@ -232,25 +236,52 @@ func CreateNewCertificateFromCA(caCertPath string, caPrivateKeyPath string, cert
 		return nil, fmt.Errorf("unsupported cert type: %s", certType)
 	}
 
-	// cryptogen loads a CA from the directory that holds its certificate and its private key.
-	caDir := filepath.Dir(caCertPath)
-	if filepath.Dir(caPrivateKeyPath) != caDir {
-		return nil, fmt.Errorf("the CA certificate %s and private key %s are not in the same directory",
-			caCertPath, caPrivateKeyPath)
-	}
-	ca, err := cryptogen.LoadCA(caDir)
+	caCertPEM, err := utils.ReadPem(caCertPath)
 	if err != nil {
 		return nil, err
 	}
-
-	// create a new private key
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caCert, err := utils.Parsex509Cert(caCertPEM)
 	if err != nil {
-		return nil, fmt.Errorf("failed creating a new private key, err: %s", err)
+		return nil, fmt.Errorf("failed parsing the CA certificate %s: %w", caCertPath, err)
+	}
+	caKeyPEM, err := utils.ReadPem(caPrivateKeyPath)
+	if err != nil {
+		return nil, err
+	}
+	caKeyBlock, _ := pem.Decode(caKeyPEM)
+	if caKeyBlock == nil || caKeyBlock.Type != "PRIVATE KEY" {
+		return nil, fmt.Errorf("no PEM private key in %s", caPrivateKeyPath)
+	}
+	caKey, err := x509.ParsePKCS8PrivateKey(caKeyBlock.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("failed parsing the CA private key %s: %w", caPrivateKeyPath, err)
+	}
+	var caSigner crypto.Signer
+	switch k := caKey.(type) {
+	case *ecdsa.PrivateKey:
+		// cryptogen's signer issues the low-S ECDSA signatures that Fabric requires.
+		caSigner = &cryptogen.ECDSASigner{PrivateKey: k}
+	case ed25519.PrivateKey:
+		caSigner = &cryptogen.ED25519Signer{PrivateKey: k}
+	case *mldsa.PrivateKey:
+		caSigner = k
+	default:
+		return nil, fmt.Errorf("unsupported CA private key type %T in %s", caKey, caPrivateKeyPath)
+	}
+	caPublicKey, ok := caCert.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	if !ok || !caPublicKey.Equal(caSigner.Public()) {
+		return nil, fmt.Errorf("the CA private key %s is not the key of the certificate %s",
+			caPrivateKeyPath, caCertPath)
+	}
+	ca := &cryptogen.CAParams{SignCert: caCert, Signer: caSigner}
+
+	privateKey, err := newPrivateKey(ca.SignCert.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed creating a new private key: %w", err)
 	}
 	privateKeyBytes, err := x509.MarshalPKCS8PrivateKey(privateKey)
 	if err != nil {
-		return nil, fmt.Errorf("failed marshaling private key, err: %s", err)
+		return nil, fmt.Errorf("failed marshaling private key: %w", err)
 	}
 
 	newCertDir := filepath.Dir(pathToNewCert)
@@ -259,7 +290,7 @@ func CreateNewCertificateFromCA(caCertPath string, caPrivateKeyPath string, cert
 		AlternateNames: nodesIPs,
 		KeyUsage:       ku,
 		ExtKeyUsage:    extKeyUsages,
-		PublicKey:      &privateKey.PublicKey,
+		PublicKey:      privateKey.Public(),
 	})
 	if err != nil {
 		return nil, err
@@ -270,7 +301,8 @@ func CreateNewCertificateFromCA(caCertPath string, caPrivateKeyPath string, cert
 		return nil, err
 	}
 
-	err = utils.WritePEMToFile(pathToNewPrivateKey, "PRIVATE KEY", privateKeyBytes)
+	privateKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateKeyBytes})
+	err = os.WriteFile(pathToNewPrivateKey, privateKeyPEM, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -281,4 +313,31 @@ func CreateNewCertificateFromCA(caCertPath string, caPrivateKeyPath string, cert
 	}
 
 	return newCertBytes, nil
+}
+
+// newPrivateKey generates a private key of the algorithm of the public key pub: ECDSA on the same curve, Ed25519,
+// or ML-DSA with the same parameters.
+func newPrivateKey(pub crypto.PublicKey) (crypto.Signer, error) {
+	switch k := pub.(type) {
+	case *ecdsa.PublicKey:
+		priv, err := ecdsa.GenerateKey(k.Curve, rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		return priv, nil
+	case ed25519.PublicKey:
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		return priv, nil
+	case *mldsa.PublicKey:
+		priv, err := mldsa.GenerateKey(k.Parameters())
+		if err != nil {
+			return nil, err
+		}
+		return priv, nil
+	default:
+		return nil, fmt.Errorf("unsupported CA public key type %T", pub)
+	}
 }

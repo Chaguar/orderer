@@ -39,7 +39,7 @@ func TestGenerateCryptoConfig(t *testing.T) {
 // TestCreateNewSignCertificateFromCAIsValidOrgIdentity verifies that a signing certificate issued by
 // CreateNewCertificateFromCA is a valid identity of its org MSP, both when the MSP classifies identities
 // by node OUs (the default) and when it conveys admin authority by admincerts, and for networks whose
-// crypto material, CAs included, has Ed25519 or ML-DSA keys.
+// crypto material, CAs included, has Ed25519 or ML-DSA keys. The new key has the algorithm of the CA's key.
 func TestCreateNewSignCertificateFromCAIsValidOrgIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -66,6 +66,9 @@ func TestCreateNewSignCertificateFromCAIsValidOrgIdentity(t *testing.T) {
 				filepath.Join(certDir, "sign-cert.pem"), filepath.Join(certDir, "priv_sk"), []string{"127.0.0.1"},
 			)
 			require.NoError(t, err)
+			cert, err := utils.Parsex509Cert(newSignCert)
+			require.NoError(t, err)
+			require.Equal(t, tc.keyAlgorithm, keyAlgorithm(t, cert.PublicKey))
 
 			id, err := orgMSP.DeserializeIdentity(msppb.NewIdentity("org1", newSignCert))
 			require.NoError(t, err)
@@ -144,20 +147,42 @@ func TestCreateNewCertificateFromEd25519CA(t *testing.T) {
 	}
 }
 
-// TestCreateNewCertificateFromCAKeyInAnotherDirectory verifies that CreateNewCertificateFromCA rejects a CA whose
-// certificate and private key are not in the same directory, as it loads the CA from that directory.
-func TestCreateNewCertificateFromCAKeyInAnotherDirectory(t *testing.T) {
+// TestCreateNewCertificateFromCAFiles verifies that CreateNewCertificateFromCA loads the CA from the two files it is
+// given, whatever their names and whatever else their directories hold, rejects a private key that is not the key of
+// the CA certificate, and writes the new private key readable only by its owner.
+func TestCreateNewCertificateFromCAFiles(t *testing.T) {
 	caDir := t.TempDir()
-	require.NoError(t, cryptogen.BuildCA(caDir, &cryptogen.CAParams{Name: "ca", Organization: "org1", KeyAlgorithm: cryptogen.ECDSA}))
+	ca := &cryptogen.CAParams{Name: "ca", Organization: "org1", KeyAlgorithm: cryptogen.ECDSA}
+	require.NoError(t, cryptogen.BuildCA(caDir, ca))
 	otherCADir := t.TempDir()
-	require.NoError(t, cryptogen.BuildCA(otherCADir, &cryptogen.CAParams{Name: "ca", Organization: "org2", KeyAlgorithm: cryptogen.ECDSA}))
+	require.NoError(t, cryptogen.BuildCA(otherCADir, &cryptogen.CAParams{
+		Name: "a-other-ca", Organization: "org2", KeyAlgorithm: cryptogen.ECDSA,
+	}))
 
+	// The CA key under another name, in another directory, and another CA's certificate that sorts first.
+	keyDir := t.TempDir()
+	key, err := os.ReadFile(filepath.Join(caDir, cryptogen.PrivateKeyFile))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(keyDir, "ca.key"), key, 0o600))
+	otherCACert := "a-other-ca" + cryptogen.CertSuffix
+	require.NoError(t, os.Rename(filepath.Join(otherCADir, otherCACert), filepath.Join(caDir, otherCACert)))
+
+	caCertPath := filepath.Join(caDir, "ca"+cryptogen.CertSuffix)
 	certDir := t.TempDir()
-	_, err := armageddon.CreateNewCertificateFromCA(
-		filepath.Join(caDir, "ca"+cryptogen.CertSuffix), filepath.Join(otherCADir, cryptogen.PrivateKeyFile), "tls", "router",
-		filepath.Join(certDir, "cert.pem"), filepath.Join(certDir, "priv_sk"), []string{"127.0.0.1"},
-	)
-	require.ErrorContains(t, err, "same directory")
+	keyPath := filepath.Join(certDir, "priv_sk")
+	certPEM, err := armageddon.CreateNewCertificateFromCA(caCertPath, filepath.Join(keyDir, "ca.key"), "tls", "router",
+		filepath.Join(certDir, "cert.pem"), keyPath, []string{"127.0.0.1"})
+	require.NoError(t, err)
+	cert, err := utils.Parsex509Cert(certPEM)
+	require.NoError(t, err)
+	require.NoError(t, cert.CheckSignatureFrom(ca.SignCert))
+	keyInfo, err := os.Stat(keyPath)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), keyInfo.Mode().Perm())
+
+	_, err = armageddon.CreateNewCertificateFromCA(caCertPath, filepath.Join(otherCADir, cryptogen.PrivateKeyFile),
+		"tls", "router", filepath.Join(certDir, "cert2.pem"), filepath.Join(certDir, "priv_sk2"), []string{"127.0.0.1"})
+	require.ErrorContains(t, err, "is not the key of the certificate")
 }
 
 // TestGenerateCryptoConfigAssignsRoleOUs verifies that, with node OUs enabled, every certificate generated for an
