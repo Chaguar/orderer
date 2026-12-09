@@ -19,8 +19,8 @@ import (
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/assembler"
 	"github.com/Chaguar/orderer/node/consensus/state"
-	"github.com/Chaguar/orderer/node/crypto"
 	"github.com/Chaguar/orderer/testutil"
+	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -212,17 +212,17 @@ func TestDecisionReporterStop(t *testing.T) {
 }
 
 // newReporterSigner returns a signer for the assembler of the reporter's party, and a verifier that knows its key.
-func newReporterSigner(t *testing.T) (crypto.ECDSASigner, crypto.ECDSAVerifier) {
+func newReporterSigner(t *testing.T) (ecdsautil.ECDSASigner, ecdsautil.ECDSAVerifier) {
 	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	signer := crypto.ECDSASigner(*sk)
-	verifier := make(crypto.ECDSAVerifier)
+	signer := ecdsautil.ECDSASigner(*sk)
+	verifier := make(ecdsautil.ECDSAVerifier)
 	verifier[types.NewAssemblerIdentity(reporterParty)] = signer.PublicKey
 	return signer, verifier
 }
 
 // newDecisionReporter creates a reporter of the reporter's party and config sequence that sends through senders.
-func newDecisionReporter(t *testing.T, signer crypto.ECDSASigner, senders []*mocks.FakeSender, step types.DecisionNum, last *state.OrderingInformation) *assembler.DecisionReporter {
+func newDecisionReporter(t *testing.T, signer ecdsautil.ECDSASigner, senders []*mocks.FakeSender, step types.DecisionNum, last *state.OrderingInformation) *assembler.DecisionReporter {
 	var ss []controlevent.Sender
 	for _, s := range senders {
 		ss = append(ss, s)

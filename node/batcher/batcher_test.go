@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"github.com/Chaguar/orderer/common/types"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	node_utils "github.com/Chaguar/orderer/node/utils"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/block"
 	"github.com/Chaguar/orderer/testutil/pinning"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 

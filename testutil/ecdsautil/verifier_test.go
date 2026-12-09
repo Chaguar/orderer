@@ -4,7 +4,7 @@ Copyright IBM Corp. All Rights Reserved.
 SPDX-License-Identifier: Apache-2.0
 */
 
-package crypto_test
+package ecdsautil_test
 
 import (
 	"crypto/ecdsa"
@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/Chaguar/orderer/common/types"
-	"github.com/Chaguar/orderer/node/crypto"
+	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/stretchr/testify/require"
 )
@@ -110,10 +110,10 @@ func TestParsePublicKeyToPEM(t *testing.T) {
 
 			if tt.expectPanic {
 				require.Panics(t, func() {
-					crypto.ParsePublicKeyFromPEM(pubKeyPEM, types.NewBatcherIdentity(partyID, shardID), logger)
+					ecdsautil.ParsePublicKeyFromPEM(pubKeyPEM, types.NewBatcherIdentity(partyID, shardID), logger)
 				}, "Expected panic for test case: %s", tt.name)
 			} else {
-				parsedKey := crypto.ParsePublicKeyFromPEM(pubKeyPEM, types.NewBatcherIdentity(partyID, shardID), logger)
+				parsedKey := ecdsautil.ParsePublicKeyFromPEM(pubKeyPEM, types.NewBatcherIdentity(partyID, shardID), logger)
 				if tt.validateKey != nil {
 					tt.validateKey(t, parsedKey)
 				}
@@ -127,19 +127,19 @@ func TestAddPublicKeyToVerifier(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		setup       func(t *testing.T) (crypto.ECDSAVerifier, []byte, types.ShardID, types.PartyID)
+		setup       func(t *testing.T) (ecdsautil.ECDSAVerifier, []byte, types.ShardID, types.PartyID)
 		expectPanic bool
-		validate    func(t *testing.T, verifier crypto.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID)
+		validate    func(t *testing.T, verifier ecdsautil.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID)
 	}{
 		{
 			name: "Success",
-			setup: func(t *testing.T) (crypto.ECDSAVerifier, []byte, types.ShardID, types.PartyID) {
-				verifier := make(crypto.ECDSAVerifier)
+			setup: func(t *testing.T) (ecdsautil.ECDSAVerifier, []byte, types.ShardID, types.PartyID) {
+				verifier := make(ecdsautil.ECDSAVerifier)
 				pubKeyPEM, _ := generateTestECDSAKey(t)
 				return verifier, pubKeyPEM, types.ShardID(1), types.PartyID(2)
 			},
 			expectPanic: false,
-			validate: func(t *testing.T, verifier crypto.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID) {
+			validate: func(t *testing.T, verifier ecdsautil.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID) {
 				key := types.NodeIdentity{Role: types.RoleBatcher, ShardID: shardID, PartyID: partyID}
 				_, exists := verifier[key]
 				require.True(t, exists, "Key should exist in verifier")
@@ -148,8 +148,8 @@ func TestAddPublicKeyToVerifier(t *testing.T) {
 		},
 		{
 			name: "MultipleKeys",
-			setup: func(t *testing.T) (crypto.ECDSAVerifier, []byte, types.ShardID, types.PartyID) {
-				verifier := make(crypto.ECDSAVerifier)
+			setup: func(t *testing.T) (ecdsautil.ECDSAVerifier, []byte, types.ShardID, types.PartyID) {
+				verifier := make(ecdsautil.ECDSAVerifier)
 				// Add first two keys
 				for i := 0; i < 2; i++ {
 					pubKeyPEM, _ := generateTestECDSAKey(t)
@@ -160,7 +160,7 @@ func TestAddPublicKeyToVerifier(t *testing.T) {
 				return verifier, pubKeyPEM, types.ShardID(2), types.PartyID(3)
 			},
 			expectPanic: false,
-			validate: func(t *testing.T, verifier crypto.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID) {
+			validate: func(t *testing.T, verifier ecdsautil.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID) {
 				require.Equal(t, 3, len(verifier), "Verifier should contain 3 keys")
 				for i := 0; i < 3; i++ {
 					key := types.NodeIdentity{Role: types.RoleBatcher, ShardID: types.ShardID(i), PartyID: types.PartyID(i + 1)}
@@ -171,8 +171,8 @@ func TestAddPublicKeyToVerifier(t *testing.T) {
 		},
 		{
 			name: "DifferentRoles",
-			setup: func(t *testing.T) (crypto.ECDSAVerifier, []byte, types.ShardID, types.PartyID) {
-				verifier := make(crypto.ECDSAVerifier)
+			setup: func(t *testing.T) (ecdsautil.ECDSAVerifier, []byte, types.ShardID, types.PartyID) {
+				verifier := make(ecdsautil.ECDSAVerifier)
 				// A batcher (which belongs to a shard) and a consenter (which does not) are distinct
 				// keys even at the same party.
 				identities := []types.NodeIdentity{
@@ -188,26 +188,26 @@ func TestAddPublicKeyToVerifier(t *testing.T) {
 				return verifier, pubKeyPEM, types.ShardID(2), types.PartyID(2)
 			},
 			expectPanic: false,
-			validate: func(t *testing.T, verifier crypto.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID) {
+			validate: func(t *testing.T, verifier ecdsautil.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID) {
 				require.Equal(t, 3, len(verifier))
 			},
 		},
 		{
 			name: "InvalidKey",
-			setup: func(t *testing.T) (crypto.ECDSAVerifier, []byte, types.ShardID, types.PartyID) {
-				verifier := make(crypto.ECDSAVerifier)
+			setup: func(t *testing.T) (ecdsautil.ECDSAVerifier, []byte, types.ShardID, types.PartyID) {
+				verifier := make(ecdsautil.ECDSAVerifier)
 				invalidPEM := []byte("not a valid PEM")
 				return verifier, invalidPEM, types.ShardID(1), types.PartyID(2)
 			},
 			expectPanic: true,
-			validate: func(t *testing.T, verifier crypto.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID) {
+			validate: func(t *testing.T, verifier ecdsautil.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID) {
 				require.Equal(t, 0, len(verifier), "Verifier should be empty after failed add")
 			},
 		},
 		{
 			name: "OverwriteExistingKey",
-			setup: func(t *testing.T) (crypto.ECDSAVerifier, []byte, types.ShardID, types.PartyID) {
-				verifier := make(crypto.ECDSAVerifier)
+			setup: func(t *testing.T) (ecdsautil.ECDSAVerifier, []byte, types.ShardID, types.PartyID) {
+				verifier := make(ecdsautil.ECDSAVerifier)
 				shardID := types.ShardID(1)
 				partyID := types.PartyID(2)
 				// Add first key
@@ -218,7 +218,7 @@ func TestAddPublicKeyToVerifier(t *testing.T) {
 				return verifier, pubKeyPEM2, shardID, partyID
 			},
 			expectPanic: false,
-			validate: func(t *testing.T, verifier crypto.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID) {
+			validate: func(t *testing.T, verifier ecdsautil.ECDSAVerifier, shardID types.ShardID, partyID types.PartyID) {
 				require.Equal(t, 1, len(verifier), "Verifier should still contain only 1 key")
 				key := types.NodeIdentity{Role: types.RoleBatcher, ShardID: shardID, PartyID: partyID}
 				_, exists := verifier[key]
@@ -256,11 +256,11 @@ func TestVerifySignatureRole(t *testing.T) {
 
 	pubKeyPEM, privateKey, _ := generateTestECDSAKeyPair(t)
 
-	verifier := make(crypto.ECDSAVerifier)
+	verifier := make(ecdsautil.ECDSAVerifier)
 	verifier.AddPublicKeyToVerifier(pubKeyPEM, types.NewAssemblerIdentity(partyID), logger)
 
 	msg := []byte("a message signed by the assembler")
-	signer := crypto.ECDSASigner(*privateKey)
+	signer := ecdsautil.ECDSASigner(*privateKey)
 	sig, err := signer.Sign(msg)
 	require.NoError(t, err)
 

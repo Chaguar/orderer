@@ -34,14 +34,12 @@ import (
 	policyMocks "github.com/Chaguar/orderer/common/policy/mocks"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/types"
-	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/config"
 	"github.com/Chaguar/orderer/config/verify"
 	ordererRulesMocks "github.com/Chaguar/orderer/config/verify/mocks"
 	"github.com/Chaguar/orderer/node/assembler"
 	"github.com/Chaguar/orderer/node/batcher"
 	"github.com/Chaguar/orderer/node/comm"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	node_config "github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/consensus"
 	consensusMocks "github.com/Chaguar/orderer/node/consensus/mocks"
@@ -56,6 +54,7 @@ import (
 	"github.com/Chaguar/orderer/testutil/configutil"
 	"github.com/Chaguar/orderer/testutil/pinning"
 	"github.com/Chaguar/orderer/testutil/signutil"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
@@ -923,38 +922,6 @@ func NodeSigVerifierOfConfigBlock(configBlock *common.Block) (*crypto.NodeSigVer
 		}
 	}
 	return verifier, nil
-}
-
-func BuildVerifier(configDir string, partyID types.PartyID, logger *flogging.FabricLogger) *crypto.ECDSAVerifier {
-	localConfig, _, err := config.LoadLocalConfig(filepath.Join(configDir, fmt.Sprintf("config/party%d/local_config_consenter.yaml", int(partyID))), logger)
-	if err != nil {
-		logger.Panicf("Failed loading local config: %v", err)
-	}
-	sharedConfig, _, err := config.LoadSharedConfig(filepath.Join(configDir, "bootstrap/shared_config.yaml"))
-	if err != nil {
-		logger.Panicf("Failed loading shared config: %v", err)
-	}
-
-	conf := &config.Configuration{
-		LocalConfig:  localConfig,
-		SharedConfig: sharedConfig,
-	}
-	consenterInfos := conf.ExtractConsenters()
-
-	verifier := make(crypto.ECDSAVerifier)
-	for _, ci := range consenterInfos {
-		cert, err := utils.Parsex509Cert(ci.SignCert)
-		if err != nil {
-			logger.Panicf("Failed parsing the signing certificate of consenter %d: %v", ci.PartyID, err)
-		}
-		publicKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
-		if !ok {
-			logger.Panicf("The signing certificate of consenter %d has a %T key, not an ECDSA one", ci.PartyID, cert.PublicKey)
-		}
-		verifier[types.NewConsenterIdentity(ci.PartyID)] = *publicKey
-	}
-
-	return &verifier
 }
 
 func SendTransactions(t *testing.T, routers []*router.Router, assembler *assembler.Assembler) {

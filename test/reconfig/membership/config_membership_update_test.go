@@ -367,14 +367,15 @@ func TestRemoveParty(t *testing.T) {
 
 	// Pull blocks to verify all transactions are included
 	test_utils.PullFromAssemblers(t, &test_utils.BlockPullerOptions{
-		UserConfig:   uc,
-		Parties:      parties,
-		Transactions: totalTxNumber,
-		ErrString:    "cancelled pull from assembler: %d; pull ended: failed to receive a deliver response: rpc error: code = Canceled desc = grpc: the client connection is closing",
-		Timeout:      120,
-		Status:       &statusUnknown,
-		Signer:       pullRequestSigner,
-		Verifier:     test_utils.BuildVerifier(dir, types.PartyID(1), testutil.CreateLogger(t, 1)),
+		UserConfig:        uc,
+		Parties:           parties,
+		Transactions:      totalTxNumber,
+		ErrString:         "cancelled pull from assembler: %d; pull ended: failed to receive a deliver response: rpc error: code = Canceled desc = grpc: the client connection is closing",
+		Timeout:           120,
+		Status:            &statusUnknown,
+		Signer:            pullRequestSigner,
+		Verifier:          test_utils.BuildNodeSigVerifier(t, dir),
+		UpdatableVerifier: true,
 	})
 
 	// Create config update to remove a party
@@ -438,14 +439,15 @@ func TestRemoveParty(t *testing.T) {
 
 	// Pull blocks to verify all transactions are included
 	test_utils.PullFromAssemblers(t, &test_utils.BlockPullerOptions{
-		UserConfig:   uc,
-		Parties:      remainingParties,
-		Transactions: totalTxNumber*2 + 1, // including config update tx
-		Timeout:      120,
-		ErrString:    "cancelled pull from assembler: %d; pull ended: failed to receive a deliver response: rpc error: code = Canceled desc = grpc: the client connection is closing",
-		Status:       &statusUnknown,
-		Signer:       signutil.CreateTestSigner(t, "org1", dir),
-		Verifier:     test_utils.BuildVerifier(dir, types.PartyID(1), testutil.CreateLogger(t, 1)),
+		UserConfig:        uc,
+		Parties:           remainingParties,
+		Transactions:      totalTxNumber*2 + 1, // including config update tx
+		Timeout:           120,
+		ErrString:         "cancelled pull from assembler: %d; pull ended: failed to receive a deliver response: rpc error: code = Canceled desc = grpc: the client connection is closing",
+		Status:            &statusUnknown,
+		Signer:            signutil.CreateTestSigner(t, "org1", dir),
+		Verifier:          test_utils.BuildNodeSigVerifier(t, dir),
+		UpdatableVerifier: true,
 	})
 
 	armaNetwork.StopParties(remainingParties)
@@ -527,14 +529,15 @@ func TestAddNewParty(t *testing.T) {
 	pullRequestSigner := signutil.CreateTestSigner(t, "org1", dir)
 	statusUnknown := common.Status_UNKNOWN
 	test_utils.PullFromAssemblers(t, &test_utils.BlockPullerOptions{
-		UserConfig:   userConfig,
-		Parties:      parties,
-		Transactions: totalTxNumber,
-		Timeout:      120,
-		ErrString:    "cancelled pull from assembler: %d; pull ended: failed to receive a deliver response: rpc error: code = Canceled desc = grpc: the client connection is closing",
-		Status:       &statusUnknown,
-		Signer:       pullRequestSigner,
-		Verifier:     test_utils.BuildVerifier(dir, types.PartyID(1), testutil.CreateLogger(t, 1)),
+		UserConfig:        userConfig,
+		Parties:           parties,
+		Transactions:      totalTxNumber,
+		Timeout:           120,
+		ErrString:         "cancelled pull from assembler: %d; pull ended: failed to receive a deliver response: rpc error: code = Canceled desc = grpc: the client connection is closing",
+		Status:            &statusUnknown,
+		Signer:            pullRequestSigner,
+		Verifier:          test_utils.BuildNodeSigVerifier(t, dir),
+		UpdatableVerifier: true,
 	})
 
 	// Create config update to add a party
@@ -558,15 +561,16 @@ func TestAddNewParty(t *testing.T) {
 	newConfigBlockPath := filepath.Join(configBlockStoreDir, "config.block")
 
 	test_utils.PullFromAssemblers(t, &test_utils.BlockPullerOptions{
-		UserConfig:   userConfig,
-		Parties:      parties,
-		Transactions: totalTxNumber + 1, // include the config block
-		Timeout:      120,
-		ErrString:    "cancelled pull from assembler: %d; pull ended: failed to receive a deliver response: rpc error: code = Canceled desc = grpc: the client connection is closing",
-		Status:       &statusUnknown,
-		Signer:       pullRequestSigner,
-		Verifier:     test_utils.BuildVerifier(dir, types.PartyID(1), testutil.CreateLogger(t, 1)),
-		BlockHandler: &exportConfigBlockToFile{configSeq: 1, path: newConfigBlockPath},
+		UserConfig:        userConfig,
+		Parties:           parties,
+		Transactions:      totalTxNumber + 1, // include the config block
+		Timeout:           120,
+		ErrString:         "cancelled pull from assembler: %d; pull ended: failed to receive a deliver response: rpc error: code = Canceled desc = grpc: the client connection is closing",
+		Status:            &statusUnknown,
+		Signer:            pullRequestSigner,
+		Verifier:          test_utils.BuildNodeSigVerifier(t, dir),
+		UpdatableVerifier: true,
+		BlockHandler:      &exportConfigBlockToFile{configSeq: 1, path: newConfigBlockPath},
 	})
 
 	t.Log("Verify the config block file was created")
@@ -651,14 +655,15 @@ func TestAddNewParty(t *testing.T) {
 	pullRequestSigner = signutil.CreateTestSigner(t, "org1", dir)
 	statusUnknown = common.Status_UNKNOWN
 	test_utils.PullFromAssemblers(t, &test_utils.BlockPullerOptions{
-		UserConfig:   userConfig,
-		Parties:      parties,
-		Transactions: totalTxNumber*2 + 2, // including the config tx and the single tx
-		Timeout:      120,
-		ErrString:    "cancelled pull from assembler: %d; pull ended: failed to receive a deliver response: rpc error: code = Canceled desc = grpc: the client connection is closing",
-		Status:       &statusUnknown,
-		Signer:       pullRequestSigner,
-		Verifier:     test_utils.BuildVerifier(dir, types.PartyID(1), testutil.CreateLogger(t, 1)),
+		UserConfig:        userConfig,
+		Parties:           parties,
+		Transactions:      totalTxNumber*2 + 2, // including the config tx and the single tx
+		Timeout:           120,
+		ErrString:         "cancelled pull from assembler: %d; pull ended: failed to receive a deliver response: rpc error: code = Canceled desc = grpc: the client connection is closing",
+		Status:            &statusUnknown,
+		Signer:            pullRequestSigner,
+		Verifier:          test_utils.BuildNodeSigVerifier(t, dir),
+		UpdatableVerifier: true,
 	})
 }
 

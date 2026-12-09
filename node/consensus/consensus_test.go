@@ -36,12 +36,12 @@ import (
 	configrequest_mocks "github.com/Chaguar/orderer/node/consensus/configrequest/mocks"
 	consensus_mocks "github.com/Chaguar/orderer/node/consensus/mocks"
 	"github.com/Chaguar/orderer/node/consensus/state"
-	"github.com/Chaguar/orderer/node/crypto"
 	"github.com/Chaguar/orderer/node/ledger"
 	protos "github.com/Chaguar/orderer/node/protos/comm"
 	stateprotos "github.com/Chaguar/orderer/node/protos/state"
 	configMocks "github.com/Chaguar/orderer/test/mocks"
 	"github.com/Chaguar/orderer/testutil"
+	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/hyperledger/SmartBFT/pkg/consensus"
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
@@ -75,32 +75,32 @@ func TestConsensus(t *testing.T) {
 	dig := make([]byte, 32-3)
 
 	dig123 := append([]byte{1, 2, 3}, dig...)
-	baf123id1p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sk1), 1, 1, dig123, 1, 1, 0, 0, nil)
+	baf123id1p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk1), 1, 1, dig123, 1, 1, 0, 0, nil)
 	assert.NoError(t, err)
-	baf123id2p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sk2), 2, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
+	baf123id2p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk2), 2, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
 	assert.NoError(t, err)
-	baf123id3p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sk3), 3, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
+	baf123id3p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk3), 3, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
 	assert.NoError(t, err)
-	baf123id4p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sk4), 4, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
+	baf123id4p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk4), 4, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
 	assert.NoError(t, err)
 
 	dig124 := append([]byte{1, 2, 4}, dig...)
-	baf124id2p2s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sk2), 2, 2, dig124, 2, 1, 0, 0, nil)
+	baf124id2p2s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk2), 2, 2, dig124, 2, 1, 0, 0, nil)
 	assert.NoError(t, err)
-	baf124id1p2s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sk1), 1, 2, dig124, 2, 1, 0, 0, baf124id2p2s1.Signature())
+	baf124id1p2s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk1), 1, 2, dig124, 2, 1, 0, 0, baf124id2p2s1.Signature())
 	assert.NoError(t, err)
 
 	dig125 := append([]byte{1, 2, 5}, dig...)
-	baf125id1p1s2, err := batcher.CreateBAF(crypto.ECDSASigner(*sk1), 1, 1, dig125, 1, 2, 0, 0, nil)
+	baf125id1p1s2, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk1), 1, 1, dig125, 1, 2, 0, 0, nil)
 	assert.NoError(t, err)
-	baf125id2p1s2, err := batcher.CreateBAF(crypto.ECDSASigner(*sk2), 2, 1, dig125, 1, 2, 0, 0, baf125id1p1s2.Signature())
+	baf125id2p1s2, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk2), 2, 1, dig125, 1, 2, 0, 0, baf125id1p1s2.Signature())
 	assert.NoError(t, err)
 
 	// Create equivocating BAFs - primary 1 sends different digest for same sequence in shard 1
 	dig126 := append([]byte{1, 2, 6}, dig...)
-	baf126id1p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sk1), 1, 1, dig126, 1, 1, 0, 0, nil)
+	baf126id1p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk1), 1, 1, dig126, 1, 1, 0, 0, nil)
 	assert.NoError(t, err)
-	baf126id4p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sk4), 4, 1, dig126, 1, 1, 0, 0, baf126id1p1s1.Signature())
+	baf126id4p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk4), 4, 1, dig126, 1, 1, 0, 0, baf126id1p1s1.Signature())
 	assert.NoError(t, err)
 
 	for _, tst := range []struct {
@@ -186,7 +186,7 @@ func TestConsensus(t *testing.T) {
 		},
 	} {
 		t.Run(tst.name, func(t *testing.T) {
-			verifier := make(crypto.ECDSAVerifier)
+			verifier := make(ecdsautil.ECDSAVerifier)
 
 			initialState := &state.State{
 				Shards:     []state.ShardTerm{{Shard: 1}, {Shard: 2}},
@@ -304,8 +304,8 @@ func roleForShard(shard arma_types.ShardID) arma_types.NodeRole {
 	return arma_types.RoleBatcher
 }
 
-func makeConsensusNode(t *testing.T, sk *ecdsa.PrivateKey, partyID arma_types.PartyID, network network, initialState *state.State, nodes []uint64, verifier crypto.ECDSAVerifier, dir string) (*node_consensus.Consensus, func()) {
-	signer := crypto.ECDSASigner(*sk)
+func makeConsensusNode(t *testing.T, sk *ecdsa.PrivateKey, partyID arma_types.PartyID, network network, initialState *state.State, nodes []uint64, verifier ecdsautil.ECDSAVerifier, dir string) (*node_consensus.Consensus, func()) {
+	signer := ecdsautil.ECDSASigner(*sk)
 
 	for _, shard := range []arma_types.ShardID{0, 1, 2} {
 		verifier[arma_types.NodeIdentity{Role: roleForShard(shard), PartyID: partyID, ShardID: shard}] = signer.PublicKey
@@ -463,7 +463,7 @@ func TestAssembleProposalAndVerify(t *testing.T) {
 	db, err := badb.NewBatchAttestationDB(dir, logger)
 	assert.NoError(t, err)
 
-	verifier := make(crypto.ECDSAVerifier)
+	verifier := make(ecdsautil.ECDSAVerifier)
 
 	bundle := &configMocks.FakeConfigResources{}
 	configtxValidator := &policyMocks.FakeConfigtxValidator{}
@@ -497,13 +497,13 @@ func TestAssembleProposalAndVerify(t *testing.T) {
 
 		sks[i] = sk
 
-		signer := crypto.ECDSASigner(*sk)
+		signer := ecdsautil.ECDSASigner(*sk)
 		for _, shard := range []arma_types.ShardID{0, 1, 2} {
 			verifier[arma_types.NodeIdentity{Role: roleForShard(shard), PartyID: arma_types.PartyID(i + 1), ShardID: shard}] = signer.PublicKey
 		}
 	}
 
-	signer1 := crypto.ECDSASigner(*sks[0])
+	signer1 := ecdsautil.ECDSASigner(*sks[0])
 	complaint1 := &state.Complaint{ShardTerm: state.ShardTerm{Shard: 1}, Signer: 1}
 	sig, err := signer1.Sign(complaint1.ToBeSigned())
 	require.NoError(t, err)
@@ -514,13 +514,13 @@ func TestAssembleProposalAndVerify(t *testing.T) {
 	require.NoError(t, err)
 	complaint1ConfigSeq1.Signature = sig
 
-	signer2 := crypto.ECDSASigner(*sks[1])
+	signer2 := ecdsautil.ECDSASigner(*sks[1])
 	complaint2 := &state.Complaint{ShardTerm: state.ShardTerm{Shard: 1}, Signer: 2}
 	sig, err = signer2.Sign(complaint2.ToBeSigned())
 	require.NoError(t, err)
 	complaint2.Signature = sig
 
-	signer3 := crypto.ECDSASigner(*sks[2])
+	signer3 := ecdsautil.ECDSASigner(*sks[2])
 	complaint3 := &state.Complaint{ShardTerm: state.ShardTerm{Shard: 1}, Signer: 3}
 	sig, err = signer3.Sign(complaint3.ToBeSigned())
 	require.NoError(t, err)
@@ -534,40 +534,40 @@ func TestAssembleProposalAndVerify(t *testing.T) {
 	dig := make([]byte, 32-3)
 
 	dig123 := append([]byte{1, 2, 3}, dig...)
-	baf123id1p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 0, 0, nil)
+	baf123id1p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 0, 0, nil)
 	assert.NoError(t, err)
-	baf123id2p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[1]), 2, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
+	baf123id2p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[1]), 2, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
 	assert.NoError(t, err)
-	baf123id3p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[2]), 3, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
+	baf123id3p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[2]), 3, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
 	assert.NoError(t, err)
-	baf123id4p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[3]), 4, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
+	baf123id4p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[3]), 4, 1, dig123, 1, 1, 0, 0, baf123id1p1s1.Signature())
 	assert.NoError(t, err)
-	baf123id1p1s1cs1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 1, 0, baf123id1p1s1.Signature())
+	baf123id1p1s1cs1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 1, 0, baf123id1p1s1.Signature())
 	assert.NoError(t, err)
-	baf123id2p1s1cs1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[1]), 2, 1, dig123, 1, 1, 1, 0, baf123id1p1s1.Signature())
+	baf123id2p1s1cs1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[1]), 2, 1, dig123, 1, 1, 1, 0, baf123id1p1s1.Signature())
 	assert.NoError(t, err)
 
 	dig124 := append([]byte{1, 2, 4}, dig...)
-	baf124id1p1s2, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[0]), 1, 1, dig124, 1, 2, 0, 0, nil)
+	baf124id1p1s2, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[0]), 1, 1, dig124, 1, 2, 0, 0, nil)
 	assert.NoError(t, err)
-	baf124id3p1s2, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[2]), 3, 1, dig124, 1, 2, 0, 0, baf124id1p1s2.Signature())
+	baf124id3p1s2, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[2]), 3, 1, dig124, 1, 2, 0, 0, baf124id1p1s2.Signature())
 	assert.NoError(t, err)
-	baf124id4p1s2, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[3]), 4, 1, dig124, 1, 2, 0, 0, baf124id1p1s2.Signature())
+	baf124id4p1s2, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[3]), 4, 1, dig124, 1, 2, 0, 0, baf124id1p1s2.Signature())
 	assert.NoError(t, err)
-	baf124id4p1s2noSig, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[3]), 4, 1, dig124, 1, 2, 0, 0, nil)
+	baf124id4p1s2noSig, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[3]), 4, 1, dig124, 1, 2, 0, 0, nil)
 	assert.NoError(t, err)
 
 	dig125 := append([]byte{1, 2, 5}, dig...)
-	baf125id1p1s3, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[0]), 1, 1, dig125, 1, 3, 0, 0, nil)
+	baf125id1p1s3, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[0]), 1, 1, dig125, 1, 3, 0, 0, nil)
 	assert.NoError(t, err)
 
 	// Create equivocating BAFs - primary 1 sends different digest for same sequence in shard 1
 	dig126 := append([]byte{1, 2, 6}, dig...)
-	baf126id1p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[0]), 1, 1, dig126, 1, 1, 0, 0, nil)
+	baf126id1p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[0]), 1, 1, dig126, 1, 1, 0, 0, nil)
 	assert.NoError(t, err)
-	baf126id3p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[2]), 3, 1, dig126, 1, 1, 0, 0, baf126id1p1s1.Signature())
+	baf126id3p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[2]), 3, 1, dig126, 1, 1, 0, 0, baf126id1p1s1.Signature())
 	assert.NoError(t, err)
-	baf126id4p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[3]), 4, 1, dig126, 1, 1, 0, 0, baf126id1p1s1.Signature())
+	baf126id4p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[3]), 4, 1, dig126, 1, 1, 0, 0, baf126id1p1s1.Signature())
 	assert.NoError(t, err)
 
 	for _, tst := range []struct {
@@ -865,8 +865,8 @@ func TestVerifyRequestAcceptsStaleConfigSeq(t *testing.T) {
 
 	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	signer := crypto.ECDSASigner(*sk)
-	verifier := make(crypto.ECDSAVerifier)
+	signer := ecdsautil.ECDSASigner(*sk)
+	verifier := make(ecdsautil.ECDSAVerifier)
 	for _, shard := range []arma_types.ShardID{0, 1, 2} {
 		verifier[arma_types.NodeIdentity{Role: roleForShard(shard), PartyID: arma_types.PartyID(1), ShardID: shard}] = signer.PublicKey
 	}
@@ -926,14 +926,14 @@ func TestVerifyRequestAssemblerDecisionReport(t *testing.T) {
 
 	assemblerSK, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	assemblerSigner := crypto.ECDSASigner(*assemblerSK)
+	assemblerSigner := ecdsautil.ECDSASigner(*assemblerSK)
 
 	consenterSK, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	consenterSigner := crypto.ECDSASigner(*consenterSK)
+	consenterSigner := ecdsautil.ECDSASigner(*consenterSK)
 
 	// Only party 1's assembler key is registered as an assembler; party 1's consenter has its own key.
-	verifier := make(crypto.ECDSAVerifier)
+	verifier := make(ecdsautil.ECDSAVerifier)
 	verifier[arma_types.NewAssemblerIdentity(arma_types.PartyID(1))] = assemblerSigner.PublicKey
 	verifier[arma_types.NewConsenterIdentity(arma_types.PartyID(1))] = consenterSigner.PublicKey
 
@@ -956,7 +956,7 @@ func TestVerifyRequestAssemblerDecisionReport(t *testing.T) {
 		return (&state.ControlEvent{AssemblerReport: r}).Bytes()
 	}
 
-	signedReportOf := func(t *testing.T, signer crypto.ECDSASigner, party arma_types.PartyID, configSeq arma_types.ConfigSequence, decisionNum arma_types.DecisionNum) *state.AssemblerDecisionReport {
+	signedReportOf := func(t *testing.T, signer ecdsautil.ECDSASigner, party arma_types.PartyID, configSeq arma_types.ConfigSequence, decisionNum arma_types.DecisionNum) *state.AssemblerDecisionReport {
 		report := &state.AssemblerDecisionReport{Party: party, DecisionNum: decisionNum, ConfigSeq: configSeq}
 		sig, err := signer.Sign(report.ToBeSigned())
 		require.NoError(t, err)
@@ -964,11 +964,11 @@ func TestVerifyRequestAssemblerDecisionReport(t *testing.T) {
 		return report
 	}
 
-	signedReportAt := func(t *testing.T, signer crypto.ECDSASigner, party arma_types.PartyID, configSeq arma_types.ConfigSequence) *state.AssemblerDecisionReport {
+	signedReportAt := func(t *testing.T, signer ecdsautil.ECDSASigner, party arma_types.PartyID, configSeq arma_types.ConfigSequence) *state.AssemblerDecisionReport {
 		return signedReportOf(t, signer, party, configSeq, lastCommitted)
 	}
 
-	signedReport := func(t *testing.T, signer crypto.ECDSASigner, party arma_types.PartyID) *state.AssemblerDecisionReport {
+	signedReport := func(t *testing.T, signer ecdsautil.ECDSASigner, party arma_types.PartyID) *state.AssemblerDecisionReport {
 		return signedReportAt(t, signer, party, currentConfigSeq)
 	}
 
@@ -1076,7 +1076,7 @@ func TestVerifyProposalAcceptsOneBehindBAFAndSkipsOtherStaleCEs(t *testing.T) {
 	db, err := badb.NewBatchAttestationDB(dir, logger)
 	require.NoError(t, err)
 
-	verifier := make(crypto.ECDSAVerifier)
+	verifier := make(ecdsautil.ECDSAVerifier)
 
 	bundle := &configMocks.FakeConfigResources{}
 	configtxValidator := &policyMocks.FakeConfigtxValidator{}
@@ -1092,7 +1092,7 @@ func TestVerifyProposalAcceptsOneBehindBAFAndSkipsOtherStaleCEs(t *testing.T) {
 		sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		require.NoError(t, err)
 		sks[i] = sk
-		signer := crypto.ECDSASigner(*sk)
+		signer := ecdsautil.ECDSASigner(*sk)
 		for _, shard := range []arma_types.ShardID{0, 1, 2} {
 			verifier[arma_types.NodeIdentity{Role: roleForShard(shard), PartyID: arma_types.PartyID(i + 1), ShardID: shard}] = signer.PublicKey
 		}
@@ -1103,13 +1103,13 @@ func TestVerifyProposalAcceptsOneBehindBAFAndSkipsOtherStaleCEs(t *testing.T) {
 
 	// A BAF one config behind (configSeq 0 while current is 1). primary == signer (party 1), so
 	// verifyCE checks only the signer signature.
-	oneBehindBAF, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 0, 0, nil)
+	oneBehindBAF, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 0, 0, nil)
 	require.NoError(t, err)
 
 	// A complaint one config behind (ConfigSeq 0), modeling one retained across the config bump. The
 	// revival exception must not admit it to verifyCE.
 	oneBehindComplaint := &state.Complaint{ShardTerm: state.ShardTerm{Shard: 1}, Signer: 1, ConfigSeq: 0}
-	sig, err := crypto.ECDSASigner(*sks[0]).Sign(oneBehindComplaint.ToBeSigned())
+	sig, err := ecdsautil.ECDSASigner(*sks[0]).Sign(oneBehindComplaint.ToBeSigned())
 	require.NoError(t, err)
 	oneBehindComplaint.Signature = sig
 
@@ -1185,8 +1185,8 @@ func TestVerifyProposalRejectsMalformedRequest(t *testing.T) {
 
 	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	signer := crypto.ECDSASigner(*sk)
-	verifier := make(crypto.ECDSAVerifier)
+	signer := ecdsautil.ECDSASigner(*sk)
+	verifier := make(ecdsautil.ECDSAVerifier)
 	verifier[arma_types.NodeIdentity{Role: roleForShard(1), PartyID: 1, ShardID: 1}] = signer.PublicKey
 
 	validBAF, err := batcher.CreateBAF(signer, 1, 1, make([]byte, 32), 1, 1, 0, 0, nil)
@@ -1289,7 +1289,7 @@ func TestVerifyProposalReleasesLockWhenApplyingConfigFails(t *testing.T) {
 		Arma:                   &node_consensus.Consenter{DB: db, Logger: logger},
 		State:                  initialState,
 		Logger:                 logger,
-		SigVerifier:            make(crypto.ECDSAVerifier),
+		SigVerifier:            make(ecdsautil.ECDSAVerifier),
 		Config:                 &nodeconfig.ConsenterNodeConfig{Consenters: testConsenters(4), Bundle: bundle},
 		ConfigApplier:          mockConfigApplier,
 		ConfigRequestValidator: &configrequest_mocks.FakeConfigRequestValidator{},
@@ -1493,7 +1493,7 @@ func TestVerifyProposal(t *testing.T) {
 	db, err := badb.NewBatchAttestationDB(dir, logger)
 	assert.NoError(t, err)
 
-	verifier := make(crypto.ECDSAVerifier)
+	verifier := make(ecdsautil.ECDSAVerifier)
 
 	numOfParties := 4
 
@@ -1505,7 +1505,7 @@ func TestVerifyProposal(t *testing.T) {
 
 		sks[i] = sk
 
-		signer := crypto.ECDSASigner(*sk)
+		signer := ecdsautil.ECDSASigner(*sk)
 		for _, shard := range []arma_types.ShardID{0, 1, 2} {
 			verifier[arma_types.NodeIdentity{Role: roleForShard(shard), PartyID: arma_types.PartyID(i + 1), ShardID: shard}] = signer.PublicKey
 		}
@@ -1544,9 +1544,9 @@ func TestVerifyProposal(t *testing.T) {
 	dig := make([]byte, 32-3)
 
 	dig123 := append([]byte{1, 2, 3}, dig...)
-	baf123id1p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 0, 1, nil)
+	baf123id1p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 0, 1, nil)
 	assert.NoError(t, err)
-	baf123id2p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[1]), 2, 1, dig123, 1, 1, 0, 1, baf123id1p1s1.Signature())
+	baf123id2p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[1]), 2, 1, dig123, 1, 1, 0, 1, baf123id1p1s1.Signature())
 	assert.NoError(t, err)
 
 	ces := []state.ControlEvent{{BAF: baf123id1p1s1}, {BAF: baf123id2p1s1}}
@@ -1615,9 +1615,9 @@ func TestVerifyProposal(t *testing.T) {
 	// under the wrong role is caught.
 	assemblerSK, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	assemblerSigner := crypto.ECDSASigner(*assemblerSK)
+	assemblerSigner := ecdsautil.ECDSASigner(*assemblerSK)
 	verifier[arma_types.NewAssemblerIdentity(arma_types.PartyID(2))] = assemblerSigner.PublicKey
-	payloadWithReportOf := func(signer crypto.ECDSASigner, party arma_types.PartyID, configSeq arma_types.ConfigSequence, decisionNum arma_types.DecisionNum) ([][]byte, []byte) {
+	payloadWithReportOf := func(signer ecdsautil.ECDSASigner, party arma_types.PartyID, configSeq arma_types.ConfigSequence, decisionNum arma_types.DecisionNum) ([][]byte, []byte) {
 		assemblerReport := &state.AssemblerDecisionReport{Party: party, DecisionNum: decisionNum, ConfigSeq: configSeq}
 		sig, err := signer.Sign(assemblerReport.ToBeSigned())
 		require.NoError(t, err)
@@ -1627,10 +1627,10 @@ func TestVerifyProposal(t *testing.T) {
 		brsWithReport := arma_types.BatchedRequests(reqsWithReport)
 		return reqsWithReport, brsWithReport.Serialize()
 	}
-	payloadWithReportAt := func(signer crypto.ECDSASigner, party arma_types.PartyID, configSeq arma_types.ConfigSequence) ([][]byte, []byte) {
+	payloadWithReportAt := func(signer ecdsautil.ECDSASigner, party arma_types.PartyID, configSeq arma_types.ConfigSequence) ([][]byte, []byte) {
 		return payloadWithReportOf(signer, party, configSeq, proposalNum-1)
 	}
-	payloadWithReport := func(signer crypto.ECDSASigner, party arma_types.PartyID) ([][]byte, []byte) {
+	payloadWithReport := func(signer ecdsautil.ECDSASigner, party arma_types.PartyID) ([][]byte, []byte) {
 		return payloadWithReportAt(signer, party, 0) // the verification sequence in this test is 0
 	}
 	reqsWithReport, payload := payloadWithReport(assemblerSigner, 2)
@@ -1654,7 +1654,7 @@ func TestVerifyProposal(t *testing.T) {
 	// 1c. a proposal carrying a report signed with the party's consenter key (not its assembler key)
 	// is rejected.
 	t.Log("proposal with forged assembler decision report")
-	_, payload = payloadWithReport(crypto.ECDSASigner(*sks[1]), 2)
+	_, payload = payloadWithReport(ecdsautil.ECDSASigner(*sks[1]), 2)
 	_, err = c.VerifyProposal(smartbft_types.Proposal{Header: header.Serialize(), Payload: payload, Metadata: mBytes})
 	require.ErrorContains(t, err, "invalid assembler decision report signature")
 
@@ -1669,7 +1669,7 @@ func TestVerifyProposal(t *testing.T) {
 	// proposal (so a report signed under an old config, whose key a reconfig rotated, cannot stall
 	// consensus). It is still reported in reqInfos, so SmartBFT removes it from its request pool.
 	t.Log("proposal with assembler decision report from another config sequence")
-	reqsWithStaleReport, payload := payloadWithReportAt(crypto.ECDSASigner(*sks[1]), 2, 1)
+	reqsWithStaleReport, payload := payloadWithReportAt(ecdsautil.ECDSASigner(*sks[1]), 2, 1)
 	infosWithStaleReport, err := c.VerifyProposal(smartbft_types.Proposal{Header: header.Serialize(), Payload: payload, Metadata: mBytes})
 	require.NoError(t, err)
 	require.Len(t, infosWithStaleReport, len(reqsWithStaleReport))
@@ -1892,7 +1892,7 @@ func TestSignProposal(t *testing.T) {
 	db, err := badb.NewBatchAttestationDB(dir, logger)
 	assert.NoError(t, err)
 
-	verifier := make(crypto.ECDSAVerifier)
+	verifier := make(ecdsautil.ECDSAVerifier)
 
 	numOfParties := 4
 
@@ -1904,7 +1904,7 @@ func TestSignProposal(t *testing.T) {
 
 		sks[i] = sk
 
-		signer := crypto.ECDSASigner(*sk)
+		signer := ecdsautil.ECDSASigner(*sk)
 		for _, shard := range []arma_types.ShardID{0, 1, 2} {
 			verifier[arma_types.NodeIdentity{Role: roleForShard(shard), PartyID: arma_types.PartyID(i + 1), ShardID: shard}] = signer.PublicKey
 		}
@@ -1945,7 +1945,7 @@ func TestSignProposal(t *testing.T) {
 		State:       &initialState,
 		Logger:      logger,
 		SigVerifier: verifier,
-		Signer:      crypto.ECDSASigner(*sks[0]),
+		Signer:      ecdsautil.ECDSASigner(*sks[0]),
 		Config: &nodeconfig.ConsenterNodeConfig{
 			PartyId:   1,
 			BFTConfig: smartbft_types.Configuration{SelfID: 1},
@@ -1963,9 +1963,9 @@ func TestSignProposal(t *testing.T) {
 	dig := make([]byte, 32-3)
 
 	dig123 := append([]byte{1, 2, 3}, dig...)
-	baf123id1p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 0, 0, nil)
+	baf123id1p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 0, 0, nil)
 	assert.NoError(t, err)
-	baf123id2p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[1]), 2, 1, dig123, 1, 1, 0, 0, nil)
+	baf123id2p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[1]), 2, 1, dig123, 1, 1, 0, 0, nil)
 	assert.NoError(t, err)
 
 	ces := []state.ControlEvent{{BAF: baf123id1p1s1}, {BAF: baf123id2p1s1}}
@@ -2015,14 +2015,14 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 
 	numOfParties := 4
 	sks := make([]*ecdsa.PrivateKey, numOfParties)
-	verifier := make(crypto.ECDSAVerifier)
+	verifier := make(ecdsautil.ECDSAVerifier)
 
 	for i := 0; i < numOfParties; i++ {
 		sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		require.NoError(t, err)
 		sks[i] = sk
 
-		signer := crypto.ECDSASigner(*sk)
+		signer := ecdsautil.ECDSASigner(*sk)
 		for _, shard := range []arma_types.ShardID{0, 1, 2} {
 			verifier[arma_types.NodeIdentity{Role: roleForShard(shard), PartyID: arma_types.PartyID(i + 1), ShardID: shard}] = signer.PublicKey
 		}
@@ -2063,7 +2063,7 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 		State:       &initialState,
 		Logger:      logger,
 		SigVerifier: verifier,
-		Signer:      crypto.ECDSASigner(*sks[0]),
+		Signer:      ecdsautil.ECDSASigner(*sks[0]),
 		Config: &nodeconfig.ConsenterNodeConfig{
 			PartyId:   1,
 			BFTConfig: smartbft_types.Configuration{SelfID: 1},
@@ -2075,9 +2075,9 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 	// Create a valid proposal for testing
 	dig := make([]byte, 32-3)
 	dig123 := append([]byte{1, 2, 3}, dig...)
-	baf123id1p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 0, 0, nil)
+	baf123id1p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[0]), 1, 1, dig123, 1, 1, 0, 0, nil)
 	require.NoError(t, err)
-	baf123id2p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sks[1]), 2, 1, dig123, 1, 1, 0, 0, nil)
+	baf123id2p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sks[1]), 2, 1, dig123, 1, 1, 0, 0, nil)
 	require.NoError(t, err)
 
 	ces := []state.ControlEvent{{BAF: baf123id1p1s1}, {BAF: baf123id2p1s1}}
@@ -2351,7 +2351,7 @@ func TestConsensusStartStop(t *testing.T) {
 	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	assert.NoError(t, err)
 
-	verifier := make(crypto.ECDSAVerifier)
+	verifier := make(ecdsautil.ECDSAVerifier)
 
 	initialAppContext := &common.BlockHeader{
 		Number:       1,
@@ -2386,7 +2386,7 @@ func TestConsensusStartStop(t *testing.T) {
 	commitEvent.Add(1)
 	dig := make([]byte, 32-3)
 	dig123 := append([]byte{1, 2, 3}, dig...)
-	baf123id1p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sk), 1, 1, dig123, 1, 1, 0, 0, nil)
+	baf123id1p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk), 1, 1, dig123, 1, 1, 0, 0, nil)
 	assert.NoError(t, err)
 
 	ce1 := &state.ControlEvent{BAF: baf123id1p1s1}
@@ -2446,7 +2446,7 @@ func TestConsensusStartStop(t *testing.T) {
 
 	// 3. Valid request after recovery node
 	dig124 := append([]byte{1, 2, 4}, dig...)
-	baf124id1p1s2, err := batcher.CreateBAF(crypto.ECDSASigner(*sk), 1, 1, dig124, 1, 2, 0, 0, nil)
+	baf124id1p1s2, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk), 1, 1, dig124, 1, 2, 0, 0, nil)
 	assert.NoError(t, err)
 	ce2 := &state.ControlEvent{BAF: baf124id1p1s2}
 	commitEvent.Add(1)
@@ -2492,7 +2492,7 @@ func TestConsensusSoftStop(t *testing.T) {
 	// submit request and verify block is committed
 	dig := make([]byte, 32-3)
 	dig123 := append([]byte{1, 2, 3}, dig...)
-	baf123id1p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sk), 1, 1, dig123, 1, 1, 0, 0, nil)
+	baf123id1p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk), 1, 1, dig123, 1, 1, 0, 0, nil)
 	assert.NoError(t, err)
 
 	ce1 := &state.ControlEvent{BAF: baf123id1p1s1}
@@ -2515,7 +2515,7 @@ func TestConsensusSoftStop(t *testing.T) {
 
 	// submitting new requests should now fail
 	dig124 := append([]byte{1, 2, 4}, dig...)
-	baf124id1p1s1, err := batcher.CreateBAF(crypto.ECDSASigner(*sk), 1, 1, dig124, 1, 2, 0, 0, nil)
+	baf124id1p1s1, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk), 1, 1, dig124, 1, 2, 0, 0, nil)
 	assert.NoError(t, err)
 
 	ce2 := &state.ControlEvent{BAF: baf124id1p1s1}
@@ -2554,7 +2554,7 @@ func TestOnSubmitDropsInvalidRequest(t *testing.T) {
 
 	// a valid request is still ordered, alone in its block
 	dig := append([]byte{1, 2, 3}, make([]byte, 32-3)...)
-	baf, err := batcher.CreateBAF(crypto.ECDSASigner(*sk), 1, 1, dig, 1, 1, 0, 0, nil)
+	baf, err := batcher.CreateBAF(ecdsautil.ECDSASigner(*sk), 1, 1, dig, 1, 1, 0, 0, nil)
 	require.NoError(t, err)
 	ce := &state.ControlEvent{BAF: baf}
 	require.NoError(t, c.OnSubmit("arma", 2, &orderer.SubmitRequest{Payload: &common.Envelope{Payload: ce.Bytes()}}))
@@ -2583,7 +2583,7 @@ func startSingleConsensusNode(t *testing.T) (*node_consensus.Consensus, *ecdsa.P
 	}
 
 	network := make(map[uint64]*node_consensus.Consensus)
-	c, cleanup := makeConsensusNode(t, sk, arma_types.PartyID(1), network, initialState, []uint64{1}, make(crypto.ECDSAVerifier), t.TempDir())
+	c, cleanup := makeConsensusNode(t, sk, arma_types.PartyID(1), network, initialState, []uint64{1}, make(ecdsautil.ECDSAVerifier), t.TempDir())
 	t.Cleanup(cleanup)
 
 	listener := &storageListener{c: make(chan *common.Block, 100)}

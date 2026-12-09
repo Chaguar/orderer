@@ -4,7 +4,7 @@ Copyright IBM Corp. All Rights Reserved.
 SPDX-License-Identifier: Apache-2.0
 */
 
-package crypto_test
+package ecdsautil_test
 
 import (
 	"crypto/ecdsa"
@@ -12,7 +12,7 @@ import (
 
 	"github.com/Chaguar/common/common/util"
 	"github.com/Chaguar/orderer/internal/cryptogen/csp"
-	"github.com/Chaguar/orderer/node/crypto"
+	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	"github.com/hyperledger/fabric-lib-go/bccsp/utils"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +23,7 @@ func TestECDSASigner(t *testing.T) {
 	cryptoPrivateKey, err := csp.GeneratePrivateKey(dir, "ecdsa")
 	require.NoError(t, err)
 	ecdsaPrivateKey := cryptoPrivateKey.(*ecdsa.PrivateKey)
-	signer := crypto.ECDSASigner(*ecdsaPrivateKey)
+	signer := ecdsautil.ECDSASigner(*ecdsaPrivateKey)
 
 	// Sign a message
 	msg := []byte("foo")

@@ -19,9 +19,9 @@ import (
 	"github.com/Chaguar/orderer/node/batcher"
 	nodeconfig "github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/consensus/state"
-	"github.com/Chaguar/orderer/node/crypto"
 	configMocks "github.com/Chaguar/orderer/test/mocks"
 	"github.com/Chaguar/orderer/testutil"
+	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/SmartBFT/smartbftprotos"
 	"github.com/stretchr/testify/require"
@@ -45,14 +45,14 @@ func (s heightStorage) Height() uint64 {
 func TestVerifyCEConcurrentWithReconfig(t *testing.T) {
 	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	signer := crypto.ECDSASigner(*sk)
+	signer := ecdsautil.ECDSASigner(*sk)
 
-	newConfig := func(seq uint64) (*nodeconfig.ConsenterNodeConfig, crypto.ECDSAVerifier) {
+	newConfig := func(seq uint64) (*nodeconfig.ConsenterNodeConfig, ecdsautil.ECDSAVerifier) {
 		configtxValidator := &policyMocks.FakeConfigtxValidator{}
 		configtxValidator.SequenceReturns(seq)
 		bundle := &configMocks.FakeConfigResources{}
 		bundle.ConfigtxValidatorReturns(configtxValidator)
-		verifier := crypto.ECDSAVerifier{
+		verifier := ecdsautil.ECDSAVerifier{
 			types.NewBatcherIdentity(1, 1): signer.PublicKey,
 			types.NewAssemblerIdentity(1):  signer.PublicKey,
 		}
@@ -127,7 +127,7 @@ func TestVerifyCEConcurrentWithReconfig(t *testing.T) {
 // reconfiguringVerifier verifies a signature and then replaces c.Config under c.lock, as a dynamic
 // reconfiguration (configureConsensus) would while VerifyProposal verifies the proposal's requests.
 type reconfiguringVerifier struct {
-	crypto.ECDSAVerifier
+	ecdsautil.ECDSAVerifier
 	c         *Consensus
 	newConfig *nodeconfig.ConsenterNodeConfig
 }
@@ -147,7 +147,7 @@ func (v *reconfiguringVerifier) VerifySignature(id types.NodeIdentity, msg, sig 
 func TestVerifyProposalRejectsReconfigDuringRequestVerification(t *testing.T) {
 	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	signer := crypto.ECDSASigner(*sk)
+	signer := ecdsautil.ECDSASigner(*sk)
 
 	newConfig := func(seq uint64) *nodeconfig.ConsenterNodeConfig {
 		configtxValidator := &policyMocks.FakeConfigtxValidator{}
@@ -162,7 +162,7 @@ func TestVerifyProposalRejectsReconfigDuringRequestVerification(t *testing.T) {
 		Config: newConfig(0),
 	}
 	c.SigVerifier = &reconfiguringVerifier{
-		ECDSAVerifier: crypto.ECDSAVerifier{types.NewBatcherIdentity(1, 1): signer.PublicKey},
+		ECDSAVerifier: ecdsautil.ECDSAVerifier{types.NewBatcherIdentity(1, 1): signer.PublicKey},
 		c:             c,
 		newConfig:     newConfig(1),
 	}

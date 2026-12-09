@@ -15,10 +15,10 @@ import (
 
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/batcher"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	node_config "github.com/Chaguar/orderer/node/config"
 	protos "github.com/Chaguar/orderer/node/protos/comm"
 	"github.com/Chaguar/orderer/testutil"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 )

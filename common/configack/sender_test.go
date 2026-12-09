@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/Chaguar/orderer/common/types"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	protos "github.com/Chaguar/orderer/node/protos/comm"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/stub"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/stretchr/testify/require"
 )
 

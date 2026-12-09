@@ -64,10 +64,8 @@ func TestSubmitReceiveAndVerifySignaturesConfigBlock(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, uc)
 
-	logger := testutil.CreateLogger(t, 0)
-
 	// 5. Builds a signature verifier from the consenter information
-	verifier := utils.BuildVerifier(dir, types.PartyID(1), logger)
+	verifier := utils.BuildNodeSigVerifier(t, dir)
 
 	// 6. Creates a broadcast client to submit transactions and submits a configuration transaction based on the genesis block
 	broadcastClient := client.NewBroadcastTxClient(uc, 10*time.Second)
@@ -97,14 +95,15 @@ func TestSubmitReceiveAndVerifySignaturesConfigBlock(t *testing.T) {
 	// 7. Pulls and verifies blocks from assemblers, ensuring the configuration block's signatures are valid
 	statusSuccess := common.Status_UNKNOWN
 	utils.PullFromAssemblers(t, &utils.BlockPullerOptions{
-		UserConfig: uc,
-		Parties:    []types.PartyID{types.PartyID(submittingPartyID)},
-		StartBlock: uint64(0),
-		Status:     &statusSuccess,
-		Verifier:   verifier,
-		Blocks:     totalBlocks,
-		ErrString:  "cancelled pull from assembler: %d",
-		LogString:  "configuration block 1 partyID %d verified with",
-		Signer:     signutil.CreateTestSigner(t, "org1", dir),
+		UserConfig:        uc,
+		Parties:           []types.PartyID{types.PartyID(submittingPartyID)},
+		StartBlock:        uint64(0),
+		Status:            &statusSuccess,
+		Verifier:          verifier,
+		UpdatableVerifier: true,
+		Blocks:            totalBlocks,
+		ErrString:         "cancelled pull from assembler: %d",
+		LogString:         "configuration block 1 partyID %d verified with",
+		Signer:            signutil.CreateTestSigner(t, "org1", dir),
 	})
 }

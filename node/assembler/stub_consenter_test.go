@@ -18,11 +18,11 @@ import (
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/comm"
-	"github.com/Chaguar/orderer/node/comm/tlsgen"
 	"github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	protos "github.com/Chaguar/orderer/node/protos/comm"
 	"github.com/Chaguar/orderer/testutil"
+	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"

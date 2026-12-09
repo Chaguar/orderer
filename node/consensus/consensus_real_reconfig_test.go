@@ -28,12 +28,12 @@ import (
 	batcher_node "github.com/Chaguar/orderer/node/batcher"
 	consensus_node "github.com/Chaguar/orderer/node/consensus"
 	"github.com/Chaguar/orderer/node/consensus/state"
-	"github.com/Chaguar/orderer/node/crypto"
 	"github.com/Chaguar/orderer/node/ledger"
 	protos "github.com/Chaguar/orderer/node/protos/comm"
 	node_utils "github.com/Chaguar/orderer/node/utils"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/configutil"
+	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/stretchr/testify/require"
@@ -539,13 +539,13 @@ func TestConsensusWithRealConfigUpdate(t *testing.T) {
 func sendSimpleRequest(t *testing.T, consensusNodes []*consensus_node.Consensus, privateKey, primaryPrivateKey *ecdsa.PrivateKey, batcherID, primaryID types.PartyID, configSeqToSend types.ConfigSequence, expectedBlockNumber uint64, expectedError string) {
 	var primarySignature []byte
 	if batcherID != primaryID {
-		primaryBAF, err := batcher_node.CreateBAF((*crypto.ECDSASigner)(primaryPrivateKey), primaryID, 1, digest123, primaryID, 0, configSeqToSend, 1, nil)
+		primaryBAF, err := batcher_node.CreateBAF((*ecdsautil.ECDSASigner)(primaryPrivateKey), primaryID, 1, digest123, primaryID, 0, configSeqToSend, 1, nil)
 		require.NoError(t, err)
 		primarySignature = primaryBAF.Signature()
 		require.NotNil(t, primarySignature, "primary sig is nil")
 		require.NotEmpty(t, primarySignature, "primary sig is empty")
 	}
-	baf, err := batcher_node.CreateBAF((*crypto.ECDSASigner)(privateKey), batcherID, 1, digest123, primaryID, 0, configSeqToSend, 1, primarySignature)
+	baf, err := batcher_node.CreateBAF((*ecdsautil.ECDSASigner)(privateKey), batcherID, 1, digest123, primaryID, 0, configSeqToSend, 1, primarySignature)
 	require.NoError(t, err)
 	controlEvent := &state.ControlEvent{BAF: baf}
 	err = consensusNodes[0].SubmitRequest(controlEvent.Bytes())
