@@ -272,6 +272,8 @@ Metrics:
 
 The metrics are then served at `http://<host>:<ListenPort>/metrics`. The same port also serves `/healthz`, `/version` and `/logspec`.
 
+The consenter and the batcher put `msp.identity=error` in front of `General.LogSpec`. They verify other nodes' signatures through the MSP, which logs a warning for every invalid signature, and they already log each failure themselves, naming the node. To get the MSP's warnings back, set the level of `msp.identity` in `General.LogSpec`, for example `msp.identity=warn:info`. A spec set at runtime through `/logspec` replaces the whole spec, this default included, so add `msp.identity=error` to it to keep the MSP's warnings out.
+
 ---
 
 ## Pulling the Metrics

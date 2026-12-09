@@ -111,7 +111,8 @@ func launchConsensus(stop chan struct{}) func(configFile *os.File) {
 			panic(fmt.Sprintf("error launching consensus, err: %s", err))
 		}
 
-		if err := activateLogSpec(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
+		logSpec := withQuietMSPIdentity(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec)
+		if err := activateLogSpec(logSpec); err != nil {
 			panic(fmt.Sprintf("error launching consensus, err: %s", err))
 		}
 
@@ -156,7 +157,8 @@ func launchBatcher(stop chan struct{}) func(configFile *os.File) {
 			panic(fmt.Sprintf("error launching batcher, err: %s", err))
 		}
 
-		if err := activateLogSpec(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
+		logSpec := withQuietMSPIdentity(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec)
+		if err := activateLogSpec(logSpec); err != nil {
 			panic(fmt.Sprintf("error launching batcher, err: %s", err))
 		}
 
@@ -242,6 +244,21 @@ func activateLogSpec(logSpec string) error {
 		return fmt.Errorf("failed to activate General.LogSpec: %w", err)
 	}
 	return nil
+}
+
+// quietMSPIdentityLogSpec turns the MSP identity logger down to errors. The consenter and the batcher verify other
+// nodes' signatures through the MSP, which logs a warning for every invalid signature, and every caller already logs
+// the failure with the node's identity. Without it, a faulty node that sends badly signed messages would log each
+// failure twice.
+const quietMSPIdentityLogSpec = "msp.identity=error"
+
+// withQuietMSPIdentity puts quietMSPIdentityLogSpec in front of logSpec. A later term for the same logger wins, so an
+// operator can still choose the level of msp.identity in General.LogSpec, e.g. "msp.identity=warn:info".
+func withQuietMSPIdentity(logSpec string) string {
+	if logSpec == "" {
+		return quietMSPIdentityLogSpec
+	}
+	return quietMSPIdentityLogSpec + ":" + logSpec
 }
 
 func (cli *CLI) Run(args []string) <-chan struct{} {
