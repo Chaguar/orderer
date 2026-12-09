@@ -555,7 +555,7 @@ func TestValidateNewConfig_SigningCAConsistency(t *testing.T) {
 			})
 
 			err := rules.ValidateNewConfig(env, factory.GetDefault(), types.PartyID(1))
-			require.ErrorContains(t, err, "failed to validate signing certificate of")
+			require.ErrorContains(t, err, "invalid signing certificate of")
 			require.ErrorContains(t, err, "certifiersIdentifier does not match")
 		})
 	})

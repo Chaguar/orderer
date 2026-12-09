@@ -21,6 +21,7 @@ import (
 	"github.com/Chaguar/common/common/util"
 	"github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
+	"github.com/Chaguar/orderer/node/crypto"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/hyperledger/fabric-protos-go-apiv2/orderer"
@@ -315,21 +316,12 @@ func (c *ClusterService) ConfigureNodeCerts(newNodes []*common.Consenter, config
 	return nil
 }
 
-// deserializeMemberIdentity deserializes the identity of a member, as NewMemberIdentity built it, through configMSPs,
-// and validates it. Validation applies to every signature scheme the checks that deserialization applies only to
-// ECDSA-signed certificates: the chain to the MSP's CA certificates, its CRLs, its node OUs, and the public key
-// algorithms its version accepts.
+// deserializeMemberIdentity unmarshals the identity of a member, as NewMemberIdentity built it, and deserializes and
+// validates it through configMSPs (crypto.ValidatedIdentity).
 func deserializeMemberIdentity(configMSPs msp.IdentityDeserializer, identity []byte) (msp.Identity, error) {
 	serialized := &msppb.Identity{}
 	if err := proto.Unmarshal(identity, serialized); err != nil {
 		return nil, fmt.Errorf("failed unmarshalling the identity: %w", err)
 	}
-	mspIdentity, err := configMSPs.DeserializeIdentity(serialized)
-	if err != nil {
-		return nil, fmt.Errorf("failed deserializing the identity: %w", err)
-	}
-	if err := mspIdentity.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid identity: %w", err)
-	}
-	return mspIdentity, nil
+	return crypto.ValidatedIdentity(configMSPs, serialized)
 }

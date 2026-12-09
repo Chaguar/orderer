@@ -384,7 +384,7 @@ func TestValidateSigningCAConsistency(t *testing.T) {
 			nodeCert:    oldNode,
 			batcherCert: newNode,
 			wantErrors: []string{
-				"failed to validate signing certificate of batcher",
+				"invalid signing certificate of batcher",
 				"certifiersIdentifier does not match",
 			},
 		},

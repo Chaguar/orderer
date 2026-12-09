@@ -23,6 +23,7 @@ import (
 	fabmsp "github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
 	arma_types "github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/node/crypto"
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
@@ -755,12 +756,8 @@ func validateSigningCAConsistency(parties []*ordererpb.PartyConfig, partyOrgMap 
 
 		// Validate each node's signing certificate against the org MSP, even with Node OUs disabled.
 		for _, sc := range partySignCerts(party) {
-			id, err := org.MSP().DeserializeIdentity(msppb.NewIdentity(org.MSPID(), sc.cert))
-			if err != nil {
-				return fmt.Errorf("failed to deserialize signing certificate of %s for organization %s: %w", sc.node, orgName, err)
-			}
-			if err := id.Validate(); err != nil {
-				return fmt.Errorf("failed to validate signing certificate of %s for organization %s: %w", sc.node, orgName, err)
+			if _, err := crypto.ValidatedIdentity(org.MSP(), msppb.NewIdentity(org.MSPID(), sc.cert)); err != nil {
+				return fmt.Errorf("invalid signing certificate of %s for organization %s: %w", sc.node, orgName, err)
 			}
 		}
 

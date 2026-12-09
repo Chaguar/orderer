@@ -47,22 +47,15 @@ func NewNodeSigVerifier(configMSPs msp.IdentityDeserializer, partyMSPIDs map[typ
 	}
 }
 
-// AddNode deserializes the node's signing certificate through the MSP of its party, validates it once, and adds it
-// to the verifier.
-//
-// It validates the identity because deserialization alone checks the certificate chain only for ECDSA-signed
-// certificates. Validation applies the same checks to every scheme: the chain to the MSP's CA certificates, its
-// CRLs, its node OUs, and the public key algorithms its version accepts.
+// AddNode deserializes the node's signing certificate through the MSP of its party, validates it once
+// (ValidatedIdentity), and adds it to the verifier.
 func (v *NodeSigVerifier) AddNode(id types.NodeIdentity, signCert []byte) error {
 	mspID, exists := v.partyMSPIDs[id.PartyID]
 	if !exists {
 		return fmt.Errorf("no MSP ID for the party of %s", id)
 	}
-	identity, err := v.configMSPs.DeserializeIdentity(msppb.NewIdentity(mspID, signCert))
+	identity, err := ValidatedIdentity(v.configMSPs, msppb.NewIdentity(mspID, signCert))
 	if err != nil {
-		return fmt.Errorf("failed deserializing the identity of %s: %w", id, err)
-	}
-	if err := identity.Validate(); err != nil {
 		return fmt.Errorf("invalid identity of %s: %w", id, err)
 	}
 	v.nodeMSPIdentities[id] = identity
@@ -79,4 +72,19 @@ func (v *NodeSigVerifier) VerifySignature(id types.NodeIdentity, msg, sig []byte
 		return fmt.Errorf("invalid signature of %s: %w", id, err)
 	}
 	return nil
+}
+
+// ValidatedIdentity deserializes identity through msps, and validates it. Deserialization alone checks the certificate
+// chain only for ECDSA-signed certificates; validation applies the same checks to every signature scheme: the chain to
+// the MSP's CA certificates, its CRLs, its node OUs, and the public key algorithms its version accepts. Every node
+// identity that the orderer verifies or accepts in a config goes through it.
+func ValidatedIdentity(msps msp.IdentityDeserializer, identity *msppb.Identity) (msp.Identity, error) {
+	mspIdentity, err := msps.DeserializeIdentity(identity)
+	if err != nil {
+		return nil, fmt.Errorf("failed deserializing the identity: %w", err)
+	}
+	if err := mspIdentity.Validate(); err != nil {
+		return nil, fmt.Errorf("the identity does not validate: %w", err)
+	}
+	return mspIdentity, nil
 }
