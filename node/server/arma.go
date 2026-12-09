@@ -9,6 +9,7 @@ package arma
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/Chaguar/orderer/common/controlevent"
 	msp "github.com/Chaguar/orderer/common/msputils"
@@ -21,6 +22,7 @@ import (
 	"github.com/Chaguar/orderer/node/router"
 	"github.com/Chaguar/orderer/node/utils"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
+	"go.uber.org/zap/zapcore"
 	"google.golang.org/grpc/grpclog"
 	"gopkg.in/alecthomas/kingpin.v2"
 )
@@ -111,8 +113,7 @@ func launchConsensus(stop chan struct{}) func(configFile *os.File) {
 			panic(fmt.Sprintf("error launching consensus, err: %s", err))
 		}
 
-		logSpec := withQuietMSPIdentity(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec)
-		if err := activateLogSpec(logSpec); err != nil {
+		if err := activateLogSpecQuietingMSPIdentity(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
 			panic(fmt.Sprintf("error launching consensus, err: %s", err))
 		}
 
@@ -157,8 +158,7 @@ func launchBatcher(stop chan struct{}) func(configFile *os.File) {
 			panic(fmt.Sprintf("error launching batcher, err: %s", err))
 		}
 
-		logSpec := withQuietMSPIdentity(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec)
-		if err := activateLogSpec(logSpec); err != nil {
+		if err := activateLogSpecQuietingMSPIdentity(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
 			panic(fmt.Sprintf("error launching batcher, err: %s", err))
 		}
 
@@ -246,19 +246,60 @@ func activateLogSpec(logSpec string) error {
 	return nil
 }
 
-// quietMSPIdentityLogSpec turns the MSP identity logger down to errors. The consenter and the batcher verify other
-// nodes' signatures through the MSP, which logs a warning for every invalid signature, and every caller already logs
-// the failure with the node's identity. Without it, a faulty node that sends badly signed messages would log each
-// failure twice.
+// quietMSPIdentityLogSpec turns the MSP identity logger down to errors. The consenter and the batcher verify the
+// signatures of other nodes through the MSP, which logs a warning with the signer's certificate for every invalid
+// signature. When the signature is checked against a node's identity (BAFs, complaints, assembler reports,
+// consensus messages, the cluster auth handshake), the caller also logs the failure and names the node, so a faulty
+// node would otherwise get each failure logged twice. When it is checked through a policy (block signatures during
+// sync, the request signature filter, Deliver access control), the policy logs only the signature's index in its set,
+// so with this term the certificate of a bad signer is no longer logged there.
 const quietMSPIdentityLogSpec = "msp.identity=error"
 
-// withQuietMSPIdentity puts quietMSPIdentityLogSpec in front of logSpec. A later term for the same logger wins, so an
-// operator can still choose the level of msp.identity in General.LogSpec, e.g. "msp.identity=warn:info".
-func withQuietMSPIdentity(logSpec string) string {
-	if logSpec == "" {
-		return quietMSPIdentityLogSpec
+// activateLogSpecQuietingMSPIdentity activates logSpec, with quietMSPIdentityLogSpec in front of it when
+// withQuietMSPIdentity adds it.
+func activateLogSpecQuietingMSPIdentity(logSpec string) error {
+	spec, err := withQuietMSPIdentity(logSpec)
+	if err != nil {
+		return fmt.Errorf("failed to activate General.LogSpec: %w", err)
 	}
-	return quietMSPIdentityLogSpec + ":" + logSpec
+	return activateLogSpec(spec)
+}
+
+// withQuietMSPIdentity returns logSpec with quietMSPIdentityLogSpec in front of it when logSpec leaves msp.identity
+// at a default level of info or warn. It returns logSpec unchanged when logSpec sets the level of msp.identity
+// itself, when its default is debug, which must reach msp.identity too, or when its default is error or above,
+// which is already as quiet. It validates logSpec before adding anything, so an error quotes only logSpec.
+func withQuietMSPIdentity(logSpec string) (string, error) {
+	levels := &flogging.LoggerLevels{}
+	if err := levels.ActivateSpec(logSpec); err != nil {
+		return "", err
+	}
+	defaultLevel := levels.DefaultLevel()
+	if (defaultLevel != zapcore.InfoLevel && defaultLevel != zapcore.WarnLevel) || setsMSPIdentityLevel(logSpec) {
+		return logSpec, nil
+	}
+	if logSpec == "" {
+		return quietMSPIdentityLogSpec, nil
+	}
+	return quietMSPIdentityLogSpec + ":" + logSpec, nil
+}
+
+// setsMSPIdentityLevel reports whether the valid spec logSpec has a term for a name that flogging looks the level of
+// msp.identity up by: "msp.identity." (the exact name), "msp.identity", or its parent "msp".
+func setsMSPIdentityLevel(logSpec string) bool {
+	for field := range strings.SplitSeq(logSpec, ":") {
+		loggers, _, isLoggerTerm := strings.Cut(field, "=")
+		if !isLoggerTerm {
+			continue
+		}
+		for name := range strings.SplitSeq(loggers, ",") {
+			switch name {
+			case "msp", "msp.identity", "msp.identity.":
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (cli *CLI) Run(args []string) <-chan struct{} {

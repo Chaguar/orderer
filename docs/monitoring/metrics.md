@@ -272,7 +272,12 @@ Metrics:
 
 The metrics are then served at `http://<host>:<ListenPort>/metrics`. The same port also serves `/healthz`, `/version` and `/logspec`.
 
-The consenter and the batcher put `msp.identity=error` in front of `General.LogSpec`. They verify other nodes' signatures through the MSP, which logs a warning for every invalid signature, and they already log each failure themselves, naming the node. To get the MSP's warnings back, set the level of `msp.identity` in `General.LogSpec`, for example `msp.identity=warn:info`. A spec set at runtime through `/logspec` replaces the whole spec, this default included, so add `msp.identity=error` to it to keep the MSP's warnings out.
+The consenter and the batcher put `msp.identity=error` in front of `General.LogSpec` when the spec leaves `msp.identity` at a default level of `info` or `warn`. They verify other nodes' signatures through the MSP, whose `msp.identity` logger warns for every invalid signature, naming the signer's certificate (subject, issuer and serial number).
+
+- When a signature is checked against a node's identity (BAFs, complaints, assembler decision reports, consensus messages and the cluster auth handshake), the node also logs the failure itself and names the node, so without the term each failure would be logged twice.
+- When a signature is checked through a policy (block signatures during sync, the request signature filter, and Deliver access control), the policy's warning gives only the signature's index in its set. With the term, the certificate of a bad signer is not logged there. To see it, set `msp.identity=warn` in `General.LogSpec`.
+
+The term is not added when `General.LogSpec` has a term of its own for `msp.identity` or `msp` (for example `msp.identity=warn:info`), when its default is `debug`, so that `msp.identity` logs at debug too, or when its default is `error` or above. `GET /logspec` returns the spec in effect, the term included. A spec set at runtime with `PUT /logspec` replaces the whole spec, the term included: to go back to the startup spec, for example after a `PUT` of `debug`, `PUT` the spec that `GET /logspec` returned at startup, such as `msp.identity=error:info`, not just `info`.
 
 ---
 
