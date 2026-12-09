@@ -51,9 +51,9 @@ func TestBuildVerifier(t *testing.T) {
 				for _, node := range network.nodes {
 					err := verifier.VerifySignature(node.id, msg, sig)
 					if node.id == signingNode.id {
-						require.NoError(t, err, "signature of %s", signingNode.id)
+						require.NoErrorf(t, err, "signature of %s", signingNode.id)
 					} else {
-						require.ErrorContains(t, err, "invalid signature of "+node.id.String(), "signature of %s", signingNode.id)
+						require.ErrorContainsf(t, err, "invalid signature of "+node.id.String(), "signature of %s", signingNode.id)
 					}
 				}
 			}
