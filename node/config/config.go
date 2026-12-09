@@ -39,7 +39,6 @@ type BatcherInfo struct {
 	PartyID    types.PartyID
 	Endpoint   string
 	TLSCACerts []RawBytes
-	PublicKey  RawBytes
 	// SignCert is the node's PEM-encoded signing certificate.
 	SignCert RawBytes
 	TLSCert  RawBytes
@@ -63,9 +62,8 @@ type Party struct {
 }
 
 type ConsenterInfo struct {
-	PartyID   types.PartyID
-	Endpoint  string
-	PublicKey RawBytes
+	PartyID  types.PartyID
+	Endpoint string
 	// SignCert is the node's PEM-encoded signing certificate.
 	SignCert   RawBytes
 	TLSCACerts []RawBytes
@@ -75,7 +73,6 @@ type AssemblerInfo struct {
 	PartyID    types.PartyID
 	Endpoint   string
 	TLSCACerts []RawBytes
-	PublicKey  RawBytes
 	// SignCert is the node's PEM-encoded signing certificate.
 	SignCert RawBytes
 	TLSCert  RawBytes
@@ -166,7 +163,6 @@ type BatcherNodeConfig struct {
 	TLSPrivateKeyFile                   RawBytes
 	TLSCertificateFile                  RawBytes
 	ClientRootCAs                       [][]byte
-	SigningPrivateKey                   RawBytes
 	MemPoolMaxSize                      uint64
 	BatchMaxSize                        uint32
 	BatchMaxBytes                       uint32
@@ -197,7 +193,6 @@ type ConsenterNodeConfig struct {
 	TLSPrivateKeyFile                   RawBytes
 	TLSCertificateFile                  RawBytes
 	ClientRootCAs                       [][]byte
-	SigningPrivateKey                   RawBytes
 	WALDir                              string
 	BFTConfig                           smartbft_types.Configuration
 	MonitoringInterval                  int32

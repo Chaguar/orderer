@@ -121,7 +121,6 @@ func NewStubConsentersAndInfo(t *testing.T, numOfParties int) ([]node_config.Con
 			PartyID:    types.PartyID(i + 1),
 			Endpoint:   node.server.Address(),
 			TLSCACerts: []node_config.RawBytes{certificateAuthority.CertBytes()},
-			PublicKey:  node.key,
 		})
 	}
 

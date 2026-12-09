@@ -11,8 +11,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/x509"
-	"encoding/pem"
 	"net"
 	"path"
 	"testing"
@@ -55,8 +53,6 @@ type node struct {
 	*comm.GRPCServer
 	TLSCert []byte
 	TLSKey  []byte
-	sk      *ecdsa.PrivateKey
-	pk      node_config.RawBytes
 	// signer signs the requests of the node with the key of signCert.
 	signer   *signutil.TestSigner
 	signCert []byte
@@ -66,12 +62,10 @@ func createNodes(t *testing.T, ca tlsgen.CA, num int) []*node {
 	var result []*node
 
 	var sks []*ecdsa.PrivateKey
-	var pks []node_config.RawBytes
 
 	for i := 0; i < num; i++ {
-		sk, rawPK := keygen(t)
+		sk := keygen(t)
 		sks = append(sks, sk)
-		pks = append(pks, pem.EncodeToMemory(&pem.Block{Bytes: rawPK, Type: "PUBLIC KEY"}))
 
 	}
 
@@ -89,7 +83,7 @@ func createNodes(t *testing.T, ca tlsgen.CA, num int) []*node {
 		signer, signCert := signutil.NewSignerOfKey(t, sks[i], "org")
 
 		result = append(result, &node{
-			GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, pk: pks[i], sk: sks[i], signer: signer, signCert: signCert,
+			GRPCServer: srv, TLSKey: kp.Key, TLSCert: kp.Cert, signer: signer, signCert: signCert,
 		})
 	}
 	return result
@@ -103,7 +97,6 @@ func createBatchersInfo(num int, nodes []*node, ca tlsgen.CA) []node_config.Batc
 			Endpoint:   nodes[i].Address(),
 			TLSCert:    nodes[i].TLSCert,
 			TLSCACerts: []node_config.RawBytes{ca.CertBytes()},
-			PublicKey:  nodes[i].pk,
 			SignCert:   nodes[i].signCert,
 		})
 	}
@@ -128,7 +121,6 @@ func createConsenterInfo(partyID types.PartyID, n *node, ca tlsgen.CA) node_conf
 		PartyID:    partyID,
 		Endpoint:   n.Address(),
 		TLSCACerts: []node_config.RawBytes{ca.CertBytes()},
-		PublicKey:  n.pk,
 	}
 }
 
@@ -146,8 +138,6 @@ func createBatchers(t *testing.T, num int, shardID types.ShardID, batcherNodes [
 		logger := testutil.CreateLogger(t, int(parties[i]))
 		loggers = append(loggers, logger)
 
-		key, err := x509.MarshalPKCS8PrivateKey(batcherNodes[i].sk)
-		require.NoError(t, err)
 		signer := batcherNodes[i].signer
 
 		bundle := &configMocks.FakeConfigResources{}
@@ -173,7 +163,6 @@ func createBatchers(t *testing.T, num int, shardID types.ShardID, batcherNodes [
 			ConfigStorePath:                     configStorePath,
 			PartyId:                             parties[i],
 			ShardId:                             shardID,
-			SigningPrivateKey:                   node_config.RawBytes(pem.EncodeToMemory(&pem.Block{Bytes: key})),
 			TLSPrivateKeyFile:                   batcherNodes[i].TLSKey,
 			TLSCertificateFile:                  batcherNodes[i].TLSCert,
 			MemPoolMaxSize:                      1000000,
@@ -235,8 +224,6 @@ func recoverBatcher(t *testing.T, ca tlsgen.CA, logger *flogging.FabricLogger, c
 		signCert: batcherNode.signCert,
 		TLSCert:  batcherNode.TLSCert,
 		TLSKey:   batcherNode.TLSKey,
-		sk:       batcherNode.sk,
-		pk:       batcherNode.pk,
 	}
 	var err error
 	newBatcherNode.GRPCServer, err = newGRPCServer(batcherNode.Address(), ca, &tlsgen.CertKeyPair{
@@ -271,13 +258,10 @@ func grpcRegisterAndStart(b *batcher.Batcher, n *node) {
 	}()
 }
 
-func keygen(t *testing.T) (*ecdsa.PrivateKey, []byte) {
+func keygen(t *testing.T) *ecdsa.PrivateKey {
 	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-
-	rawPK, err := x509.MarshalPKIXPublicKey(&sk.PublicKey)
-	require.NoError(t, err)
-	return sk, rawPK
+	return sk
 }
 
 func newGRPCServer(addr string, ca tlsgen.CA, kp *tlsgen.CertKeyPair) (*comm.GRPCServer, error) {

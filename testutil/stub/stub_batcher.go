@@ -131,7 +131,6 @@ func NewStubBatchersAndInfos(t *testing.T, numParties int, shardIDs []types.Shar
 				PartyID:    batcher.partyID,
 				Endpoint:   batcher.server.Address(),
 				TLSCACerts: []nodeconfig.RawBytes{partiesCAs[i].CertBytes()},
-				PublicKey:  batcher.key,
 				TLSCert:    batcher.certificate,
 			}
 			batcherInfos = append(batcherInfos, batcherInfo)

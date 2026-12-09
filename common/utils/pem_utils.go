@@ -43,33 +43,6 @@ func WritePEMToFile(path string, pemType string, bytes []byte) error {
 	return nil
 }
 
-// GetPublicKeyFromCertificate returns the PEM-encoded public key of a PEM-encoded signing certificate. A PEM public
-// key is returned as is.
-func GetPublicKeyFromCertificate(nodeCert []byte) ([]byte, error) {
-	block, _ := pem.Decode(nodeCert)
-	if block == nil {
-		return nil, errors.New("the signing certificate is not PEM-encoded")
-	}
-
-	switch block.Type {
-	case "PUBLIC KEY":
-		return nodeCert, nil
-	case "CERTIFICATE":
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("failed parsing the signing certificate: %w", err)
-		}
-		// MarshalPKIXPublicKey accepts every key type x509 parses, so the certificate may use any signature scheme.
-		der, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
-		if err != nil {
-			return nil, fmt.Errorf("failed marshaling the public key of the signing certificate: %w", err)
-		}
-		return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), nil
-	default:
-		return nil, fmt.Errorf("unexpected PEM block %q in the signing certificate", block.Type)
-	}
-}
-
 func Parsex509Cert(certBytes []byte) (*x509.Certificate, error) {
 	pbl, _ := pem.Decode(certBytes)
 	if pbl == nil || pbl.Bytes == nil {

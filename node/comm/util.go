@@ -9,7 +9,6 @@ package comm
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -678,28 +677,6 @@ func GetTLSSessionBinding(ctx context.Context, bindingPayload []byte) ([]byte, e
 	}
 
 	return tlsBinding, nil
-}
-
-func VerifySignature(identity, msgHash, signature []byte) error {
-	block, _ := pem.Decode(identity)
-	if block == nil {
-		return fmt.Errorf("identity %s is not a PEM encoded public key", string(identity))
-	}
-	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
-	if err != nil {
-		return err
-	}
-	pubKey, isECDSA := pub.(*ecdsa.PublicKey)
-	if !isECDSA {
-		return errors.New("not valid public key")
-	}
-
-	validSignature := ecdsa.VerifyASN1(pubKey, msgHash, signature)
-
-	if !validSignature {
-		return errors.New("signature invalid")
-	}
-	return nil
 }
 
 func SHA256Digest(data []byte) []byte {
