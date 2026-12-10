@@ -1,0 +1,440 @@
+/*
+Copyright IBM Corp. All Rights Reserved.
+
+SPDX-License-Identifier: Apache-2.0
+*/
+
+package batchpruning
+
+import (
+	"math/rand/v2"
+	"testing"
+
+	"github.com/Chaguar/common/protoutil"
+	"github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/common/utils"
+	"github.com/Chaguar/orderer/node/consensus/state"
+	"github.com/Chaguar/orderer/node/ledger"
+	"github.com/Chaguar/orderer/testutil/tx"
+	"github.com/hyperledger/fabric-protos-go-apiv2/common"
+	"github.com/stretchr/testify/require"
+)
+
+// commit is one batch of <shard, primary> with the given seq, committed in decision. Two commits of one seq
+// stand for two digests of it.
+type commit struct {
+	shard    types.ShardID
+	primary  types.PartyID
+	seq      types.BatchSequence
+	decision types.DecisionNum
+}
+
+// trackerOf adds the commits to a new tracker, one decision at a time and in decision order, as the
+// consenter does.
+func trackerOf(commits ...commit) *Tracker {
+	x := &Tracker{}
+	byDecision := make(map[types.DecisionNum][]BatchKey)
+	var last types.DecisionNum
+	for _, c := range commits {
+		byDecision[c.decision] = append(byDecision[c.decision], BatchKey{Shard: c.shard, Primary: c.primary, Seq: c.seq})
+		last = max(last, c.decision)
+	}
+	for d := types.DecisionNum(0); d <= last; d++ {
+		if err := x.add(d, byDecision[d]); err != nil {
+			panic(err)
+		}
+	}
+	return x
+}
+
+// prunePointFunc returns the prune points of the map, 0 for a <shard, primary> it does not hold.
+func prunePointFunc(
+	prunePoints map[ledgerKey]types.BatchSequence,
+) func(types.ShardID, types.PartyID) types.BatchSequence {
+	return func(shard types.ShardID, primary types.PartyID) types.BatchSequence {
+		return prunePoints[ledgerKey{shard: shard, primary: primary}]
+	}
+}
+
+func TestAdvance(t *testing.T) {
+	for _, tst := range []struct {
+		name        string
+		commits     []commit
+		pruned      types.DecisionNum
+		durable     types.DecisionNum
+		prunePoints map[ledgerKey]types.BatchSequence
+		committing  []BatchKey
+		want        types.DecisionNum
+		wantPoints  []state.PrunePoint
+	}{
+		{
+			name:       "unbroken run",
+			commits:    []commit{{1, 1, 0, 1}, {1, 1, 1, 2}, {1, 1, 2, 3}},
+			durable:    3,
+			want:       3,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 3}},
+		},
+		{
+			name:       "two primaries, sorted",
+			commits:    []commit{{1, 2, 0, 1}, {1, 1, 0, 2}, {1, 1, 1, 3}},
+			durable:    3,
+			want:       3,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 2}, {Shard: 1, Primary: 2, Seq: 1}},
+		},
+		{
+			name:       "only up to the durable watermark",
+			commits:    []commit{{1, 1, 0, 1}, {1, 1, 1, 2}, {1, 1, 2, 3}},
+			durable:    2,
+			want:       2,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 2}},
+		},
+		{
+			name:       "a gap stops the prune decision",
+			commits:    []commit{{1, 1, 0, 1}, {1, 1, 1, 2}, {1, 1, 3, 3}},
+			durable:    3,
+			want:       2,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 2}},
+		},
+		{
+			name:    "a gap of one primary stops every primary",
+			commits: []commit{{1, 1, 0, 1}, {1, 2, 1, 1}, {1, 1, 1, 2}},
+			durable: 2,
+			want:    0,
+		},
+		{
+			name:       "out-of-order commits, before the run closes",
+			commits:    []commit{{1, 1, 0, 1}, {1, 1, 2, 2}, {1, 1, 1, 3}, {1, 1, 3, 4}},
+			durable:    2,
+			want:       1,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 1}},
+		},
+		{
+			name:       "out-of-order commits, past a broken decision",
+			commits:    []commit{{1, 1, 0, 1}, {1, 1, 2, 2}, {1, 1, 1, 3}, {1, 1, 3, 4}},
+			durable:    3,
+			want:       3,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 3}},
+		},
+		{
+			name:       "decisions without batches",
+			commits:    []commit{{1, 1, 0, 1}},
+			durable:    5,
+			want:       5,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 1}},
+		},
+		{
+			name:       "a second digest above the durable watermark",
+			commits:    []commit{{1, 1, 0, 1}, {1, 1, 1, 2}, {1, 1, 2, 3}, {1, 1, 1, 4}},
+			durable:    3,
+			want:       1,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 1}},
+		},
+		{
+			name:       "a second digest within the durable watermark",
+			commits:    []commit{{1, 1, 0, 1}, {1, 1, 1, 2}, {1, 1, 2, 3}, {1, 1, 1, 4}},
+			durable:    4,
+			want:       4,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 3}},
+		},
+		{
+			name:       "a second digest rules out only the decisions before it",
+			commits:    []commit{{1, 1, 0, 1}, {1, 1, 1, 2}, {1, 1, 1, 3}, {1, 1, 2, 4}, {1, 1, 4, 5}},
+			durable:    5,
+			want:       4,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 3}},
+		},
+		{
+			name:       "two digests in one decision",
+			commits:    []commit{{1, 1, 0, 1}, {1, 1, 1, 2}, {1, 1, 1, 2}},
+			durable:    2,
+			want:       2,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 2}},
+		},
+		{
+			name:       "a second digest in the decision being decided",
+			commits:    []commit{{1, 1, 0, 1}, {1, 1, 1, 2}},
+			durable:    2,
+			committing: []BatchKey{{1, 1, 1}},
+			want:       1,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 1}},
+		},
+		{
+			name:       "a new batch in the decision being decided",
+			commits:    []commit{{1, 1, 0, 1}, {1, 1, 1, 2}},
+			durable:    2,
+			committing: []BatchKey{{1, 1, 2}},
+			want:       2,
+			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 2}},
+		},
+		{
+			// Seq 0 of primary 1 commits again in decision 4, so decisions 2 and 3 are ruled out. Decision 1,
+			// just before its first commit, has a broken run for primary 2: the prune decision does not land
+			// there, or seq 1 of primary 2 would be pruned above its prune point of 0.
+			name:    "never lands where a run is broken",
+			commits: []commit{{1, 2, 1, 1}, {1, 2, 0, 2}, {1, 1, 0, 2}, {1, 1, 1, 3}, {1, 1, 0, 4}},
+			durable: 3,
+			want:    0,
+		},
+		{
+			name:        "seqs below the prune point count as covered",
+			commits:     []commit{{1, 1, 3, 1}, {1, 1, 5, 2}},
+			durable:     2,
+			prunePoints: map[ledgerKey]types.BatchSequence{{1, 1}: 5},
+			want:        2,
+			wantPoints:  []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 6}},
+		},
+		{
+			name:        "no rise without a new seq",
+			commits:     []commit{{1, 1, 3, 1}},
+			durable:     1,
+			prunePoints: map[ledgerKey]types.BatchSequence{{1, 1}: 5},
+			want:        1,
+		},
+		{
+			name:    "the durable watermark is not above the prune decision",
+			commits: []commit{{1, 1, 0, 4}},
+			pruned:  3,
+			durable: 3,
+			want:    3,
+		},
+	} {
+		t.Run(tst.name, func(t *testing.T) {
+			x := trackerOf(tst.commits...)
+			got, points := x.Advance(tst.pruned, tst.durable, prunePointFunc(tst.prunePoints), tst.committing)
+			require.Equal(t, tst.want, got)
+			require.ElementsMatch(t, tst.wantPoints, points)
+		})
+	}
+}
+
+// TestAdvanceAfterDropThrough verifies that advancing twice, dropping the decisions at or below the first prune
+// decision in between as a commit does, gives the same prune decision and prune points as advancing once.
+func TestAdvanceAfterDropThrough(t *testing.T) {
+	commits := []commit{{1, 1, 0, 1}, {1, 2, 0, 2}, {1, 1, 2, 3}, {1, 1, 1, 4}, {1, 2, 1, 5}}
+	once, oncePoints := trackerOf(commits...).Advance(0, 5, prunePointFunc(nil), nil)
+	require.Equal(t, types.DecisionNum(5), once)
+
+	x := trackerOf(commits...)
+	first, firstPoints := x.Advance(0, 3, prunePointFunc(nil), nil)
+	require.Equal(t, types.DecisionNum(2), first)
+	x.DropThrough(first)
+	require.Equal(t, 3, x.Size())
+
+	prunePoints := make(map[ledgerKey]types.BatchSequence)
+	for _, p := range firstPoints {
+		prunePoints[ledgerKey{shard: p.Shard, primary: p.Primary}] = p.Seq
+	}
+	second, secondPoints := x.Advance(first, 5, prunePointFunc(prunePoints), nil)
+	require.Equal(t, once, second)
+	require.ElementsMatch(t, oncePoints, secondPoints)
+}
+
+// TestDropThrough verifies that DropThrough removes the decisions at or below its argument, and only those.
+func TestDropThrough(t *testing.T) {
+	x := trackerOf(commit{1, 1, 0, 1}, commit{1, 2, 0, 1}, commit{1, 1, 1, 3}, commit{1, 1, 2, 4})
+	require.Equal(t, 4, x.Size())
+
+	x.DropThrough(0)
+	require.Equal(t, 4, x.Size())
+
+	x.DropThrough(2)
+	require.Equal(t, 2, x.Size())
+	require.Equal(t, []decision{
+		{num: 3, batches: []BatchKey{{1, 1, 1}}},
+		{num: 4, batches: []BatchKey{{1, 1, 2}}},
+	}, x.decisions)
+
+	x.DropThrough(10)
+	require.Zero(t, x.Size())
+	require.Empty(t, x.decisions)
+}
+
+// TestAddOutOfOrderDecision verifies that the first decision added may be any decision, as when a restarting
+// consenter replays from its last state, but that afterwards a skipped, repeated or older decision is reported
+// and changes nothing.
+func TestAddOutOfOrderDecision(t *testing.T) {
+	x := &Tracker{}
+	require.NoError(t, x.add(7, nil))
+	require.NoError(t, x.add(8, []BatchKey{{1, 1, 0}}))
+
+	require.ErrorContains(t, x.add(10, []BatchKey{{1, 1, 1}}), "decision 10 added when decision 9 was expected")
+	require.ErrorContains(t, x.add(8, []BatchKey{{1, 1, 5}}), "decision 8 added when decision 9 was expected")
+	require.ErrorContains(t, x.add(7, nil), "decision 7 added when decision 9 was expected")
+	require.Equal(t, 1, x.Size())
+
+	require.NoError(t, x.add(9, nil))
+}
+
+// TestAdvanceMatchesDefinition compares Advance, on random commits, with a direct check of the two conditions
+// on every decision from the durable watermark down.
+func TestAdvanceMatchesDefinition(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(1, 2))
+	for iteration := range 3000 {
+		// The tracker holds only the decisions after the prune decision.
+		pruned := types.DecisionNum(rnd.IntN(4))
+		var commits []commit
+		for d := pruned + 1; d <= 12; d++ {
+			for range rnd.IntN(4) {
+				commits = append(commits, commit{1, types.PartyID(1 + rnd.IntN(3)), types.BatchSequence(rnd.IntN(7)), d})
+			}
+		}
+		var committing []BatchKey
+		for range rnd.IntN(3) {
+			committing = append(committing, BatchKey{1, types.PartyID(1 + rnd.IntN(3)), types.BatchSequence(rnd.IntN(7))})
+		}
+		prunePoints := map[ledgerKey]types.BatchSequence{}
+		for p := types.PartyID(1); p <= 3; p++ {
+			prunePoints[ledgerKey{1, p}] = types.BatchSequence(rnd.IntN(3))
+		}
+		durable := pruned + types.DecisionNum(rnd.IntN(int(13-pruned)))
+
+		want, wantPoints := advanceByDefinition(commits, pruned, durable, prunePoints, committing)
+		got, points := trackerOf(commits...).Advance(pruned, durable, prunePointFunc(prunePoints), committing)
+		require.Equal(t, want, got, "iteration %d", iteration)
+		require.ElementsMatch(t, wantPoints, points, "iteration %d", iteration)
+	}
+}
+
+// advanceByDefinition returns the highest decision d, from pruned up to durable, at which every primary's
+// seqs at or above its prune point, committed after pruned and up to d, form an unbroken run from the prune
+// point, and no batch committed in those decisions commits again after d or in committing.
+func advanceByDefinition(
+	commits []commit,
+	pruned, durable types.DecisionNum,
+	prunePoints map[ledgerKey]types.BatchSequence,
+	committing []BatchKey,
+) (types.DecisionNum, []state.PrunePoint) {
+	for d := durable; d > pruned; d-- {
+		points, unbroken := runsAt(commits, pruned, d, prunePoints)
+		if unbroken && !committedAgain(commits, pruned, d, committing) {
+			return d, points
+		}
+	}
+	return pruned, nil
+}
+
+// runsAt returns, for each primary with a seq at or above its prune point committed after pruned and up to d,
+// the end of the run from its prune point, and whether every such run is unbroken.
+func runsAt(
+	commits []commit, pruned, d types.DecisionNum, prunePoints map[ledgerKey]types.BatchSequence,
+) ([]state.PrunePoint, bool) {
+	seqs := map[ledgerKey]map[types.BatchSequence]bool{}
+	for _, c := range commits {
+		ledger := ledgerKey{c.shard, c.primary}
+		if c.decision <= pruned || c.decision > d || c.seq < prunePoints[ledger] {
+			continue
+		}
+		if seqs[ledger] == nil {
+			seqs[ledger] = map[types.BatchSequence]bool{}
+		}
+		seqs[ledger][c.seq] = true
+	}
+
+	unbroken := true
+	var points []state.PrunePoint
+	for ledger, s := range seqs {
+		end := prunePoints[ledger] + types.BatchSequence(len(s))
+		for seq := range s {
+			unbroken = unbroken && seq < end
+		}
+		points = append(points, state.PrunePoint{Shard: ledger.shard, Primary: ledger.primary, Seq: end})
+	}
+	return points, unbroken
+}
+
+// committedAgain reports whether a batch committed after pruned and up to d commits again after d or in
+// committing.
+func committedAgain(commits []commit, pruned, d types.DecisionNum, committing []BatchKey) bool {
+	later := map[BatchKey]bool{}
+	for _, c := range commits {
+		if c.decision > d {
+			later[BatchKey{c.shard, c.primary, c.seq}] = true
+		}
+	}
+	for _, key := range committing {
+		later[key] = true
+	}
+	for _, c := range commits {
+		if c.decision > pruned && c.decision <= d && later[BatchKey{c.shard, c.primary, c.seq}] {
+			return true
+		}
+	}
+	return false
+}
+
+func TestAddDecision(t *testing.T) {
+	batch := state.NewAvailableBatch(1, 1, 4, []byte{1})
+
+	t.Run("data blocks", func(t *testing.T) {
+		x := &Tracker{}
+		require.NoError(t, x.AddDecision(headerWithBatches(t, 7, batch, state.NewAvailableBatch(2, 1, 0, []byte{2}))))
+		require.Equal(t, []decision{{num: 7, batches: []BatchKey{{1, 1, 4}, {1, 2, 0}}}}, x.decisions)
+	})
+
+	// The config block of a config decision is not a batch: its metadata is not read, even when it would not
+	// parse as a batch's.
+	t.Run("config decision", func(t *testing.T) {
+		x := &Tracker{}
+		hdr := headerWithBatches(t, 7, batch)
+		configBlock := protoutil.NewBlock(1, nil)
+		configBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER] = []byte{0xff, 0xff, 0xff}
+		hdr.AvailableCommonBlocks = append(hdr.AvailableCommonBlocks, configBlock)
+		hdr.DecisionNumOfLastConfigBlock = 7
+
+		require.NoError(t, x.AddDecision(hdr))
+		require.Equal(t, []decision{{num: 7, batches: []BatchKey{{1, 1, 4}}}}, x.decisions)
+	})
+
+	t.Run("genesis", func(t *testing.T) {
+		x := &Tracker{}
+		genesis := tx.CreateConfigBlock(0, []byte{3})
+		genesis.Metadata.Metadata[common.BlockMetadataIndex_ORDERER] = utils.GenesisBlockMetadataBytes()
+
+		require.NoError(t, x.AddDecision(&state.Header{Num: 0, AvailableCommonBlocks: []*common.Block{genesis}}))
+		require.Zero(t, x.Size())
+	})
+
+	t.Run("unverified signatures metadata is not read", func(t *testing.T) {
+		x := &Tracker{}
+		hdr := headerWithBatches(t, 7, batch)
+		hdr.AvailableCommonBlocks[0].Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = []byte{0xff, 0xff, 0xff}
+
+		require.NoError(t, x.AddDecision(hdr))
+		require.Equal(t, 1, x.Size())
+	})
+
+	t.Run("malformed orderer metadata", func(t *testing.T) {
+		x := &Tracker{}
+		hdr := headerWithBatches(t, 7, batch)
+		hdr.AvailableCommonBlocks[0].Metadata.Metadata[common.BlockMetadataIndex_ORDERER] = []byte{0xff, 0xff, 0xff}
+
+		require.ErrorContains(t, x.AddDecision(hdr), "failed reading the batch of block 0")
+		require.Zero(t, x.Size())
+		require.NoError(t, x.AddDecision(headerWithBatches(t, 7, batch)), "the failed decision changed nothing")
+	})
+}
+
+// headerWithBatches returns the header of decision num, which is not a config decision and commits the given
+// batches, one data block each.
+func headerWithBatches(t *testing.T, num types.DecisionNum, batches ...types.BatchID) *state.Header {
+	hdr := &state.Header{Num: num, DecisionNumOfLastConfigBlock: 0}
+	if num == 0 {
+		hdr.DecisionNumOfLastConfigBlock = 1 // not a config decision
+	}
+	for i, batch := range batches {
+		hdr.AvailableCommonBlocks = append(hdr.AvailableCommonBlocks, dataBlock(t, num, i, len(batches), batch))
+	}
+	return hdr
+}
+
+// dataBlock returns the data block of batch, the i-th of the count batches that decision num commits, with the
+// ORDERER metadata that identifies the batch.
+func dataBlock(t *testing.T, num types.DecisionNum, i, count int, batch types.BatchID) *common.Block {
+	block := protoutil.NewBlock(uint64(i), nil)
+	block.Header.DataHash = batch.Digest()
+	ordering := &state.OrderingInformation{DecisionNum: num, BatchCount: count, BatchIndex: i}
+	metadata, err := ledger.AssemblerBlockMetadataToBytes(batch, ordering, 1)
+	require.NoError(t, err)
+	block.Metadata.Metadata[common.BlockMetadataIndex_ORDERER] = metadata
+	return block
+}
