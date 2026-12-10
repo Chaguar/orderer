@@ -74,9 +74,9 @@ General:
 
   # Since all nodes should be consistent it is recommended to keep
   # the default value of 100MB for MaxRecvMsgSize & MaxSendMsgSize
-  # Max message size in bytes the GRPC server and client can receive
+  # Max message size in bytes the router and assembler GRPC servers can receive
   MaxRecvMsgSize: 104857600
-  # Max message size in bytes the GRPC server and client can send
+  # Max message size in bytes the router and assembler GRPC servers can send
   MaxSendMsgSize: 104857600
 
   # Bootstrap: how to obtain the bootstrap configuration.

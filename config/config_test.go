@@ -139,6 +139,13 @@ func TestConfigurationCheckIfRouterNodeExistsInSharedConfig(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorContains(t, err, "certificate mismatch")
 
+	// MaxRecvMsgSize smaller than RequestMaxBytes cuts requests the shared config allows, expect for error
+	maxRecvMsgSize := fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = 1000
+	err = fullConfig.CheckIfRouterNodeExistsInSharedConfig(localSignCert)
+	require.ErrorContains(t, err, "General.MaxRecvMsgSize 1000 of the router of party 1 is smaller than RequestMaxBytes")
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = maxRecvMsgSize
+
 	// remove router config from party1
 	fullConfig.SharedConfig.PartiesConfig[0].RouterConfig = nil
 	err = fullConfig.CheckIfRouterNodeExistsInSharedConfig(localSignCert)
@@ -328,6 +335,14 @@ func TestConfigurationCheckIfAssemblerNodeExistsInSharedConfig(t *testing.T) {
 	err = fullConfig.CheckIfAssemblerNodeExistsInSharedConfig(localSignCert)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "certificate mismatch")
+
+	// MaxSendMsgSize smaller than AbsoluteMaxBytes cannot send the largest blocks, expect for error
+	maxSendMsgSize := fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize = 1000
+	err = fullConfig.CheckIfAssemblerNodeExistsInSharedConfig(localSignCert)
+	require.ErrorContains(t, err,
+		"General.MaxSendMsgSize 1000 of the assembler of party 1 is smaller than AbsoluteMaxBytes")
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize = maxSendMsgSize
 
 	// remove assembler config from party1
 	fullConfig.SharedConfig.PartiesConfig[0].AssemblerConfig = nil
@@ -1080,6 +1095,37 @@ func TestExtractAssemblerConfigListsEveryConsenter(t *testing.T) {
 	consenter, err := assemblerConfig.OwnConsenter()
 	require.NoError(t, err)
 	require.Equal(t, types.PartyID(2), consenter.PartyID)
+}
+
+func TestExtractNodeConfigMaxMsgSizes(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	netInfo := testutil.CreateNetwork(t, configPath, 4, 2, "mTLS", "mTLS")
+	defer netInfo.CleanUp()
+	armageddon.NewCLI().Run([]string{"generate", "--config", configPath, "--output", dir})
+
+	logger := testutil.CreateLoggerForModule(t, "TestExtractNodeConfigMaxMsgSizes", zap.DebugLevel)
+	readConfig := func(role string) (*config.Configuration, *common.Block) {
+		nodeConfigPath := filepath.Join(dir, "config", "party1", "local_config_"+role+".yaml")
+		testutil.EditDirectoryInNodeConfigYAML(t, nodeConfigPath, filepath.Join(dir, "storage", role), "", 0)
+		localConfig := testutil.ReadNodeConfigFromYaml(t, nodeConfigPath)
+		localConfig.GeneralConfig.MaxRecvMsgSize = 1234567
+		localConfig.GeneralConfig.MaxSendMsgSize = 100 * 1024 * 1024
+		require.NoError(t, utils.WriteToYAML(localConfig, nodeConfigPath))
+		fullConfig, genesisBlock, err := config.ReadConfig(nodeConfigPath, logger)
+		require.NoError(t, err)
+		return fullConfig, genesisBlock
+	}
+
+	fullConfig, genesisBlock := readConfig("router")
+	routerConfig := fullConfig.ExtractRouterConfig(genesisBlock)
+	require.Equal(t, 1234567, routerConfig.MaxRecvMsgSize)
+	require.Equal(t, 100*1024*1024, routerConfig.MaxSendMsgSize)
+
+	fullConfig, genesisBlock = readConfig("assembler")
+	assemblerConfig := fullConfig.ExtractAssemblerConfig(genesisBlock)
+	require.Equal(t, 1234567, assemblerConfig.MaxRecvMsgSize)
+	require.Equal(t, 100*1024*1024, assemblerConfig.MaxSendMsgSize)
 }
 
 // requireExpiresWithItsCertificate checks that the access control expires the identity of the signer

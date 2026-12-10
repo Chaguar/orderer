@@ -102,6 +102,8 @@ type RouterNodeConfig struct {
 	// Local config
 	NumOfConnectionsForBatcher          int
 	NumOfgRPCStreamsPerConnection       int
+	MaxRecvMsgSize                      int
+	MaxSendMsgSize                      int
 	UseTLS                              bool
 	ClientAuthRequired                  bool
 	ClientSignatureVerificationRequired bool
@@ -138,6 +140,8 @@ type AssemblerNodeConfig struct {
 	PopWaitMonitorTimeout     time.Duration
 	ReplicationChannelSize    int
 	BatchRequestsChannelSize  int
+	MaxRecvMsgSize            int
+	MaxSendMsgSize            int
 	// Shared config
 	Shards             []ShardInfo
 	Consenters         []ConsenterInfo

@@ -7,12 +7,16 @@ SPDX-License-Identifier: Apache-2.0
 package utils_test
 
 import (
+	"context"
 	"encoding/json"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/node/comm"
+	testgrpc "github.com/Chaguar/orderer/node/comm/testdata/grpc"
+	"github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/utils"
 	"github.com/Chaguar/orderer/testutil/stub"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
@@ -150,4 +154,48 @@ func TestStopSignalListen(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("expected Stop to be called after SIGTERM, but it was not")
 	}
+}
+
+func TestCreateGRPCRouterMaxMsgSizes(t *testing.T) {
+	srv := utils.CreateGRPCRouter(&config.RouterNodeConfig{
+		ListenAddress:  "127.0.0.1:0",
+		MaxRecvMsgSize: 1000,
+		MaxSendMsgSize: 500,
+	})
+	requireMaxMsgSizes(t, srv)
+}
+
+func TestCreateGRPCAssemblerMaxMsgSizes(t *testing.T) {
+	srv := utils.CreateGRPCAssembler(&config.AssemblerNodeConfig{
+		ListenAddress:  "127.0.0.1:0",
+		MaxRecvMsgSize: 1000,
+		MaxSendMsgSize: 500,
+	})
+	requireMaxMsgSizes(t, srv)
+}
+
+func requireMaxMsgSizes(t *testing.T, srv *comm.GRPCServer) {
+	t.Helper()
+	testgrpc.RegisterEchoServiceServer(srv.Server(), &echoServer{})
+	go func() { _ = srv.Start() }()
+	defer srv.Stop()
+
+	conn, err := comm.ClientConfig{DialTimeout: 5 * time.Second}.Dial(srv.Address())
+	require.NoError(t, err)
+	defer conn.Close()
+	client := testgrpc.NewEchoServiceClient(conn)
+
+	_, err = client.EchoCall(context.Background(), &testgrpc.Echo{Payload: make([]byte, 700)})
+	require.ErrorContains(t, err, "trying to send message larger than max")
+
+	_, err = client.EchoCall(context.Background(), &testgrpc.Echo{Payload: make([]byte, 1500)})
+	require.ErrorContains(t, err, "received message larger than max")
+}
+
+type echoServer struct {
+	testgrpc.UnimplementedEchoServiceServer
+}
+
+func (*echoServer) EchoCall(_ context.Context, echo *testgrpc.Echo) (*testgrpc.Echo, error) {
+	return echo, nil
 }

@@ -275,6 +275,8 @@ func (config *Configuration) ExtractRouterConfig(configBlock *common.Block) *nod
 		TLSCertificateFile:                  config.LocalConfig.TLSConfig.Certificate,
 		TLSPrivateKeyFile:                   config.LocalConfig.TLSConfig.PrivateKey,
 		ListenAddress:                       net.JoinHostPort(config.LocalConfig.NodeLocalConfig.GeneralConfig.ListenAddress, strconv.Itoa(int(config.LocalConfig.NodeLocalConfig.GeneralConfig.ListenPort))),
+		MaxRecvMsgSize:                      int(config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize),
+		MaxSendMsgSize:                      int(config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize),
 		FileStorePath:                       config.LocalConfig.NodeLocalConfig.FileStore.Path,
 		Shards:                              shards,
 		Consenter:                           config.ExtractConsenterInParty(),
@@ -501,6 +503,8 @@ func (config *Configuration) ExtractAssemblerConfig(configBlock *common.Block) *
 		PopWaitMonitorTimeout:     config.LocalConfig.NodeLocalConfig.AssemblerParams.PopWaitMonitorTimeout,
 		ReplicationChannelSize:    config.LocalConfig.NodeLocalConfig.AssemblerParams.ReplicationChannelSize,
 		BatchRequestsChannelSize:  config.LocalConfig.NodeLocalConfig.AssemblerParams.BatchRequestsChannelSize,
+		MaxRecvMsgSize:            int(config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize),
+		MaxSendMsgSize:            int(config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize),
 		Shards:                    shards,
 		Consenters:                config.ExtractConsenters(),
 		UseTLS:                    config.LocalConfig.TLSConfig.Enabled,
@@ -772,6 +776,13 @@ func (config *Configuration) CheckIfRouterNodeExistsInSharedConfig(localSignCert
 	localPartyID := uint32(config.LocalConfig.NodeLocalConfig.PartyID)
 	localTLSCert := config.LocalConfig.TLSConfig.Certificate
 
+	maxRecvMsgSize := config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize
+	requestMaxBytes := config.SharedConfig.GetBatchingConfig().GetRequestMaxBytes()
+	if uint64(maxRecvMsgSize) < requestMaxBytes {
+		return fmt.Errorf("General.MaxRecvMsgSize %d of the router of party %d is smaller than RequestMaxBytes %d",
+			maxRecvMsgSize, localPartyID, requestMaxBytes)
+	}
+
 	for _, sharedPartyConfig := range config.SharedConfig.PartiesConfig {
 		if localPartyID == sharedPartyConfig.PartyID {
 			if sharedPartyConfig.RouterConfig == nil {
@@ -938,6 +949,13 @@ func (config *Configuration) CheckIfConsenterNodeExistsInSharedConfig(localSignC
 func (config *Configuration) CheckIfAssemblerNodeExistsInSharedConfig(localSignCert []byte) error {
 	localPartyID := uint32(config.LocalConfig.NodeLocalConfig.PartyID)
 	localTLSCert := config.LocalConfig.TLSConfig.Certificate
+
+	maxSendMsgSize := config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize
+	absoluteMaxBytes := config.SharedConfig.GetBatchingConfig().GetBatchSize().GetAbsoluteMaxBytes()
+	if uint64(maxSendMsgSize) < uint64(absoluteMaxBytes) {
+		return fmt.Errorf("General.MaxSendMsgSize %d of the assembler of party %d is smaller than AbsoluteMaxBytes %d",
+			maxSendMsgSize, localPartyID, absoluteMaxBytes)
+	}
 
 	for _, sharedPartyConfig := range config.SharedConfig.PartiesConfig {
 		if localPartyID == sharedPartyConfig.PartyID {
