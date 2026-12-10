@@ -7,7 +7,10 @@ SPDX-License-Identifier: Apache-2.0
 package fileledger
 
 import (
+	"errors"
+
 	"github.com/Chaguar/orderer/common/ledger"
+	"github.com/Chaguar/orderer/common/ledger/blkstorage"
 	"github.com/Chaguar/orderer/common/ledger/blockledger"
 
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
@@ -32,6 +35,7 @@ type FileLedgerBlockStore interface {
 	Shutdown()
 	RetrieveBlockByNumber(blockNum uint64) (*cb.Block, error)
 	PruneBefore(blockNum uint64) error
+	FirstAvailableBlockNumber() uint64
 }
 
 // NewFileLedger creates a new FileLedger for interaction with the ledger
@@ -50,6 +54,12 @@ type fileLedgerIterator struct {
 func (i *fileLedgerIterator) Next() (*cb.Block, cb.Status) {
 	result, err := i.commonIterator.Next()
 	if err != nil {
+		// A prune overtook this iterator, so its next block never arrives: the same answer a seek for that block
+		// gets. A client that asked for Oldest can seek Oldest again, and resumes after the pruned blocks.
+		if errors.Is(err, blkstorage.ErrPruned) {
+			logger.Warnw("Next block was pruned", "error", err)
+			return nil, blockledger.StatusGone
+		}
 		logger.Error(err)
 		return nil, cb.Status_SERVICE_UNAVAILABLE
 	}
@@ -71,7 +81,7 @@ func (fl *FileLedger) Iterator(startPosition *ab.SeekPosition) (blockledger.Iter
 	var startingBlockNumber uint64
 	switch start := startPosition.Type.(type) {
 	case *ab.SeekPosition_Oldest:
-		startingBlockNumber = 0
+		startingBlockNumber = fl.blockStore.FirstAvailableBlockNumber()
 	case *ab.SeekPosition_Newest:
 		info, err := fl.blockStore.GetBlockchainInfo()
 		if err != nil {
@@ -92,6 +102,21 @@ func (fl *FileLedger) Iterator(startPosition *ab.SeekPosition) (blockledger.Iter
 	}
 
 	iterator, err := fl.blockStore.RetrieveBlocks(startingBlockNumber)
+	// Oldest follows a prune that moved the bound after it was read, so that it is not refused. It retries only
+	// while the bound moves; a bound that stays put would refuse every retry the same way.
+	_, oldest := startPosition.Type.(*ab.SeekPosition_Oldest)
+	for oldest && errors.Is(err, blkstorage.ErrPruned) {
+		first := fl.blockStore.FirstAvailableBlockNumber()
+		if first == startingBlockNumber {
+			break
+		}
+		startingBlockNumber = first
+		iterator, err = fl.blockStore.RetrieveBlocks(startingBlockNumber)
+	}
+	if errors.Is(err, blkstorage.ErrPruned) {
+		logger.Warnw("Requested block was pruned", "blockNum", startingBlockNumber, "error", err)
+		return &blockledger.GoneErrorIterator{}, 0
+	}
 	if err != nil {
 		logger.Warnw("Failed to initialize block iterator", "blockNum", startingBlockNumber, "error", err)
 		return &blockledger.NotFoundErrorIterator{}, 0
