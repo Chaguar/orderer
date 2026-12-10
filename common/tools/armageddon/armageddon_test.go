@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/utils"
-	"github.com/Chaguar/orderer/internal/cryptogen/ca"
 	nodeconfig "github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/fabric"
@@ -527,9 +527,18 @@ func TestArmageddonMutualTLS_SendFromClientSpecifiedInLocalConfig(t *testing.T) 
 	// 3.
 	// Edit local config of routers and assemblers to include a new CA in ClientRootCAs, which is not the CA of any party
 	caAndCertKeyPairPath := filepath.Join(dir, "crypto", "client")
-	tlsCA, err := ca.NewCA(caAndCertKeyPairPath, "tlsCA", "client-tlsca", "US", "California", "San Francisco", "ARMA", "addr", "12345", "ecdsa")
-	require.NoError(t, err)
-	require.NotNil(t, tlsCA)
+	tlsCA := &cryptogen.CAParams{
+		Organization:       "tlsCA",
+		Name:               "client-tlsca",
+		Country:            "US",
+		Province:           "California",
+		Locality:           "San Francisco",
+		OrganizationalUnit: "ARMA",
+		StreetAddress:      "addr",
+		PostalCode:         "12345",
+		KeyAlgorithm:       cryptogen.ECDSA,
+	}
+	require.NoError(t, cryptogen.BuildCA(caAndCertKeyPairPath, tlsCA))
 
 	var paths []string
 	for i := range 4 {
@@ -561,9 +570,10 @@ func TestArmageddonMutualTLS_SendFromClientSpecifiedInLocalConfig(t *testing.T) 
 		require.NoError(t, err)
 		privateKeyBytes, err := x509.MarshalPKCS8PrivateKey(privateKey)
 		require.NoError(t, err)
-		_, err = tlsCA.SignCertificate(caAndCertKeyPairPath, "client-tls", nil, nil, armageddon.GetPublicKey(privateKey), x509.KeyUsageKeyEncipherment|x509.KeyUsageDigitalSignature, []x509.ExtKeyUsage{
-			x509.ExtKeyUsageClientAuth,
-			x509.ExtKeyUsageServerAuth,
+		_, err = tlsCA.SignCertificate(caAndCertKeyPairPath, "client-tls", cryptogen.SignCertParams{
+			KeyUsage:    x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+			PublicKey:   &privateKey.PublicKey,
 		})
 		require.NoError(t, err)
 		err = utils.WritePEMToFile(filepath.Join(caAndCertKeyPairPath, "client-tlskey.pem"), "PRIVATE KEY", privateKeyBytes)

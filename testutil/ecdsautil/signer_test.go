@@ -8,10 +8,11 @@ package ecdsautil_test
 
 import (
 	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"testing"
 
 	"github.com/Chaguar/common/common/util"
-	"github.com/Chaguar/orderer/internal/cryptogen/csp"
 	"github.com/Chaguar/orderer/testutil/ecdsautil"
 	"github.com/hyperledger/fabric-lib-go/bccsp/utils"
 	"github.com/stretchr/testify/require"
@@ -19,10 +20,8 @@ import (
 
 func TestECDSASigner(t *testing.T) {
 	// Generate a private key
-	dir := t.TempDir()
-	cryptoPrivateKey, err := csp.GeneratePrivateKey(dir, "ecdsa")
+	ecdsaPrivateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	ecdsaPrivateKey := cryptoPrivateKey.(*ecdsa.PrivateKey)
 	signer := ecdsautil.ECDSASigner(*ecdsaPrivateKey)
 
 	// Sign a message
