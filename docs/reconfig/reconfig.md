@@ -623,7 +623,7 @@ node certificates (TLS and signing for every node of the party), and new admin a
 - **Edit** (on the latest config block): set party 1's `CACerts` / `TLSCACerts`, and `org1`'s MSP
   `root_certs` / `tls_root_certs`, to the new CAs only. In the same TX, replace `org1`'s MSP
   `known_certs` with the certificates issued by the new CA (the `msp/knowncerts` of the new crypto
-  material). Otherwise the old known certificates no longer chain to a trusted CA.
+  material). Otherwise the old known certificates no longer chain to a trusted CA, and the TX is rejected.
 - **Sign:** majority, including party 1's admin (with the new admin identity).
 - **Node behavior:** **all nodes restart dynamically.**
 - **What you should see:** the network keeps processing transactions. A transaction signed by an
