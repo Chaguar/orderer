@@ -7,6 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 package synchronizer
 
 import (
+	"context"
+
 	"github.com/Chaguar/common/common/channelconfig"
 	"github.com/Chaguar/common/protoutil/identity"
 	commonsync "github.com/Chaguar/orderer/common/synchronizer"
@@ -32,10 +34,11 @@ type AssemblerSupport interface {
 	ClientConfig() comm.ClientConfig
 }
 
-//go:generate counterfeiter -o mocks/synchronizer_with_stop.go . SynchronizerWithStop
-type SynchronizerWithStop interface {
-	Sync() error
-	Stop()
+// Synchronizer brings the assembler's ledger up to a target height. Cancelling ctx stops a Sync in progress.
+//
+//go:generate counterfeiter -o mocks/synchronizer.go . Synchronizer
+type Synchronizer interface {
+	Sync(ctx context.Context) error
 }
 
 //go:generate counterfeiter -o mocks/synchronizer_factory.go . SynchronizerFactory
@@ -49,7 +52,7 @@ type SynchronizerFactory interface {
 		targetHeight uint64,
 		bootConfigBlock *cb.Block,
 		verifierFactory commonsync.VerifierFactory,
-	) SynchronizerWithStop
+	) Synchronizer
 }
 
 type SynchronizerCreator struct{}
@@ -63,7 +66,7 @@ func (c *SynchronizerCreator) CreateSynchronizer(
 	targetHeight uint64,
 	bootConfigBlock *cb.Block,
 	verifierFactory commonsync.VerifierFactory,
-) SynchronizerWithStop {
+) Synchronizer {
 	return newSynchronizer(logger, selfID, localConfigCluster, support, bccsp, targetHeight, bootConfigBlock, verifierFactory)
 }
 
@@ -77,7 +80,7 @@ func newSynchronizer(
 	targetHeight uint64,
 	bootConfigBlock *cb.Block,
 	verifierFactory commonsync.VerifierFactory,
-) SynchronizerWithStop {
+) Synchronizer {
 	switch localConfigCluster.ReplicationPolicy {
 	case config.ReplicationPolicyAssembler:
 		logger.Debugf("Creating an assembler BFT Synchronizer for replication policy '%s'", config.ReplicationPolicyAssembler)
