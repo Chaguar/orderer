@@ -23,7 +23,6 @@ import (
 	fabmsp "github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
 	arma_types "github.com/Chaguar/orderer/common/types"
-	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/node/crypto"
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
@@ -243,7 +242,7 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 //     neither expired nor not yet valid. When the update removes a root or intermediate CA certificate from
 //     an MSP, all of its known certificates must chain to the CA certificates that remain. The unchanged
 //     ones are verified at their NotBefore, as the MSP verifies the chain of an identity.
-//  9. A warning is logged if a node's host changes and its server TLS certificate stays the same.
+//  9. A warning is logged if a node's host changes and its server TLS certificate does not cover the new host.
 //
 // TODO: Validate ordering service remains live after the change (no quorum loss / no liveness loss).
 func (DefaultOrdererRules) ValidateTransition(current channelconfig.Resources, next *common.Envelope, bccsp bccsp.BCCSP) error {
@@ -608,11 +607,13 @@ func warnPartyHostChanges(curr, next *ordererpb.PartyConfig) {
 			return
 		}
 
-		sameCert, err := utils.AreCertificatesEqual(oldCfg.GetServerTlsCert(), newCfg.GetServerTlsCert())
-		if err == nil && sameCert {
-			logger.Warnf(
-				"%s: host changed from %s to %s, but the TLS certificate was not updated. Make sure its SANs include the new host",
-				node, oldHost, newHost)
+		cert, err := parseCertificateFromBytes(newCfg.GetServerTlsCert())
+		if err != nil {
+			return
+		}
+		if err = cert.VerifyHostname(newHost); err != nil {
+			logger.Warnf("%s: host changed from %s to %s, but its TLS certificate does not cover the new host: %v",
+				node, oldHost, newHost, err)
 		}
 	}
 
