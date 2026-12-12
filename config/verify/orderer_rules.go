@@ -242,6 +242,7 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 //     neither expired nor not yet valid. When the update removes a root or intermediate CA certificate from
 //     an MSP, all of its known certificates must chain to the CA certificates that remain. The unchanged
 //     ones are verified at their NotBefore, as the MSP verifies the chain of an identity.
+//  9. A party's MSP ID in the ConsenterMapping must not change: a party cannot move to another organization.
 //
 // TODO: Validate ordering service remains live after the change (no quorum loss / no liveness loss).
 func (DefaultOrdererRules) ValidateTransition(current channelconfig.Resources, next *common.Envelope, bccsp bccsp.BCCSP) error {
@@ -354,6 +355,21 @@ func (DefaultOrdererRules) ValidateTransition(current channelconfig.Resources, n
 	nextConfig := nextBundle.ConfigtxValidator().ConfigProto()
 	if err := validateKnownCerts(nextConfig, current.ConfigtxValidator().ConfigProto()); err != nil {
 		return err
+	}
+
+	// 9.
+	currMSPIDs, err := PartyMSPIDs(currOrdererCfg.Consenters())
+	if err != nil {
+		return fmt.Errorf("invalid current consenter mapping: %w", err)
+	}
+	nextMSPIDs, err := PartyMSPIDs(nextOrdererCfg.Consenters())
+	if err != nil {
+		return fmt.Errorf("invalid next consenter mapping: %w", err)
+	}
+	for _, partyID := range slices.Sorted(maps.Keys(currMSPIDs)) {
+		if nextMSPID, exists := nextMSPIDs[partyID]; exists && nextMSPID != currMSPIDs[partyID] {
+			return fmt.Errorf("MSP ID cannot change for party %d (current=%s, next=%s)", partyID, currMSPIDs[partyID], nextMSPID)
+		}
 	}
 
 	return nil
