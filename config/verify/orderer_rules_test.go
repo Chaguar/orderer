@@ -966,7 +966,7 @@ func TestValidateTransition_KnownCertsOfRemovedCA(t *testing.T) {
 	}
 }
 
-func TestValidateTransition_HostChangeWithSameTLSCert(t *testing.T) {
+func TestValidateTransition_HostChange(t *testing.T) {
 	dir, env, currBundle, _, _, _, _ := setupOrdererRulesTest(t, 1)
 	rules := verify.DefaultOrdererRules{}
 
@@ -977,9 +977,9 @@ func TestValidateTransition_HostChangeWithSameTLSCert(t *testing.T) {
 	nextEnv := updateSharedConfig(t, env, func(shared *ordererpb.SharedConfig) {
 		party := shared.PartiesConfig[0]
 		party.RouterConfig.NodeConfig.Host = "router.example.com"
-		party.RouterConfig.NodeConfig.ServerTlsCert = append([]byte("\n"), party.RouterConfig.NodeConfig.ServerTlsCert...)
 		party.AssemblerConfig.NodeConfig.Host = "assembler.example.com"
 		party.ConsenterConfig.NodeConfig.Host = "consenter.example.com"
+		party.ConsenterConfig.NodeConfig.ServerTlsCert = generateConsenterTLSCert(t, dir, 1)
 		party.BatchersConfig[0].NodeConfig.Host = "batcher.example.com"
 	})
 	require.NoError(t, rules.ValidateTransition(currBundle, nextEnv, factory.GetDefault()))
@@ -989,16 +989,15 @@ func TestValidateTransition_HostChangeWithSameTLSCert(t *testing.T) {
 		"consenter of party 1: host changed from 127.0.0.1 to consenter.example.com",
 		"batcher of party 1 in shard 1: host changed from 127.0.0.1 to batcher.example.com",
 	} {
-		require.Contains(t, logs.String(), node+", but the TLS certificate was not updated")
+		require.Contains(t, logs.String(), node+", but its TLS certificate does not cover the new host")
 	}
 
 	logs.Reset()
-	newCert := generateConsenterTLSCert(t, dir, 1)
 	nextEnv = updateSharedConfig(t, env, func(shared *ordererpb.SharedConfig) {
 		party := shared.PartiesConfig[0]
 		party.RouterConfig.NodeConfig.Port++
 		party.ConsenterConfig.NodeConfig.Host = "consenter.example.com"
-		party.ConsenterConfig.NodeConfig.ServerTlsCert = newCert
+		party.ConsenterConfig.NodeConfig.ServerTlsCert = generateConsenterTLSCert(t, dir, 1, "consenter.example.com")
 	})
 	require.NoError(t, rules.ValidateTransition(currBundle, nextEnv, factory.GetDefault()))
 	require.NotContains(t, logs.String(), "host changed")
@@ -1068,8 +1067,12 @@ func updateSharedConfig(t *testing.T, env *common.Envelope, update func(*orderer
 	return &common.Envelope{Payload: protoutil.MarshalOrPanic(payload), Signature: env.Signature}
 }
 
-func generateConsenterTLSCert(t *testing.T, dir string, partyID int) []byte {
+func generateConsenterTLSCert(t *testing.T, dir string, partyID int, sans ...string) []byte {
 	t.Helper()
+
+	if len(sans) == 0 {
+		sans = []string{"127.0.0.1"}
+	}
 
 	org := fmt.Sprintf("org%d", partyID)
 
@@ -1080,7 +1083,7 @@ func generateConsenterTLSCert(t *testing.T, dir string, partyID int) []byte {
 	newKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", org, "orderers", fmt.Sprintf("party%d", partyID), "consenter", "tls", "server.key")
 
 	newCert, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", "consenter",
-		tlsCertPath, newKeyPath, []string{"127.0.0.1"})
+		tlsCertPath, newKeyPath, sans)
 	require.NoError(t, err)
 
 	return newCert
