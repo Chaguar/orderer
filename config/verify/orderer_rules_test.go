@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package verify_test
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
@@ -37,6 +38,7 @@ import (
 	"github.com/Chaguar/orderer/testutil/configutil"
 	"github.com/Chaguar/orderer/testutil/tx"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
+	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/hyperledger/fabric-protos-go-apiv2/msp"
 	"github.com/hyperledger/fabric-protos-go-apiv2/orderer"
@@ -891,6 +893,43 @@ func TestValidateTransition_KnownCertsOfRemovedCA(t *testing.T) {
 	}
 }
 
+func TestValidateTransition_HostChange(t *testing.T) {
+	dir, env, currBundle, _, _, _, _ := setupOrdererRulesTest(t, 1)
+	rules := verify.DefaultOrdererRules{}
+
+	var logs bytes.Buffer
+	prev := flogging.SetWriter(&logs)
+	t.Cleanup(func() { flogging.SetWriter(prev) })
+
+	nextEnv := updateSharedConfig(t, env, func(shared *ordererpb.SharedConfig) {
+		party := shared.PartiesConfig[0]
+		party.RouterConfig.NodeConfig.Host = "router.example.com"
+		party.AssemblerConfig.NodeConfig.Host = "assembler.example.com"
+		party.ConsenterConfig.NodeConfig.Host = "consenter.example.com"
+		party.ConsenterConfig.NodeConfig.ServerTlsCert = generateConsenterTLSCert(t, dir, 1)
+		party.BatchersConfig[0].NodeConfig.Host = "batcher.example.com"
+	})
+	require.NoError(t, rules.ValidateTransition(currBundle, nextEnv, factory.GetDefault()))
+	for _, node := range []string{
+		"router of party 1: host changed from 127.0.0.1 to router.example.com",
+		"assembler of party 1: host changed from 127.0.0.1 to assembler.example.com",
+		"consenter of party 1: host changed from 127.0.0.1 to consenter.example.com",
+		"batcher of party 1 in shard 1: host changed from 127.0.0.1 to batcher.example.com",
+	} {
+		require.Contains(t, logs.String(), node+", but its TLS certificate does not cover the new host")
+	}
+
+	logs.Reset()
+	nextEnv = updateSharedConfig(t, env, func(shared *ordererpb.SharedConfig) {
+		party := shared.PartiesConfig[0]
+		party.RouterConfig.NodeConfig.Port++
+		party.ConsenterConfig.NodeConfig.Host = "consenter.example.com"
+		party.ConsenterConfig.NodeConfig.ServerTlsCert = generateConsenterTLSCert(t, dir, 1, "consenter.example.com")
+	})
+	require.NoError(t, rules.ValidateTransition(currBundle, nextEnv, factory.GetDefault()))
+	require.NotContains(t, logs.String(), "host changed")
+}
+
 func setupOrdererRulesTest(t *testing.T, parties int, genArgs ...string) (
 	string,
 	*common.Envelope,
@@ -955,8 +994,12 @@ func updateSharedConfig(t *testing.T, env *common.Envelope, update func(*orderer
 	return &common.Envelope{Payload: protoutil.MarshalOrPanic(payload), Signature: env.Signature}
 }
 
-func generateConsenterTLSCert(t *testing.T, dir string, partyID int) []byte {
+func generateConsenterTLSCert(t *testing.T, dir string, partyID int, sans ...string) []byte {
 	t.Helper()
+
+	if len(sans) == 0 {
+		sans = []string{"127.0.0.1"}
+	}
 
 	org := fmt.Sprintf("org%d", partyID)
 
@@ -967,7 +1010,7 @@ func generateConsenterTLSCert(t *testing.T, dir string, partyID int) []byte {
 	newKeyPath := filepath.Join(dir, "crypto", "ordererOrganizations", org, "orderers", fmt.Sprintf("party%d", partyID), "consenter", "tls", "server.key")
 
 	newCert, err := armageddon.CreateNewCertificateFromCA(tlsCACertPath, tlsCAPrivKeyPath, "tls", "consenter",
-		tlsCertPath, newKeyPath, []string{"127.0.0.1"})
+		tlsCertPath, newKeyPath, sans)
 	require.NoError(t, err)
 
 	return newCert
