@@ -271,6 +271,8 @@ router rejects the TX and returns an error to the submitter. The network is not 
    being added or modified.
 6. **IDs must be in range.** Party IDs and `MaxPartyID` must be between 1 and 65535, and shard IDs
    between 1 and 65534.
+7. **A party cannot move to another organization.** Its `msp_id` in `consenter_mapping` cannot
+   change. Remove the party and add it under a new `PartyID` instead.
 
 **Consistency rules** (several values appear in more than one place in the config, and every copy
 must match). The **Validated** column says whether the orderer rejects a TX that breaks the rule.
@@ -872,6 +874,7 @@ The router returns these errors to the submitter. The network is unchanged; fix 
 | `MaxPartyID cannot change if no new party is added`                                               | Restore `MaxPartyID`                                                                               |
 | `party ID ... out of range`, `shard ID ... out of range`, `MaxPartyID ... exceeds uint16 maximum` | Use IDs in the valid range                                                                        |
 | `batcher shards cannot change for party N`                                                        | A party's set of shards is fixed                                                                   |
+| `MSP ID cannot change for party N`                                                                | A party cannot move to another organization. Remove it and add it under a new `PartyID`           |
 | `consenter mapping is inconsistent with shared config parties: host/port/... mismatch for party N` | Update `consenter_mapping` together with `ConsenterConfig`                                        |
 | `invalid block validation policy: quorum mismatch` / `unexpected identity in policy`              | Rebuild `BlockValidation` after changing the consenters or a consenter's `sign_cert`              |
 | `orderer organization TLS CA certificates are inconsistent with shared config`                    | Update the org MSP `tls_root_certs` together with the party's `TLSCACerts`                        |
