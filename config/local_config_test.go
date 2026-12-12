@@ -187,6 +187,8 @@ func TestLoadLocalConfigAppliesGeneralDefaults(t *testing.T) {
 
 	localConfig := networkLocalConfig.PartiesLocalConfig[0].ConsenterLocalConfig
 	localConfig.GeneralConfig.LogSpec = ""
+	localConfig.GeneralConfig.MaxRecvMsgSize = 0
+	localConfig.GeneralConfig.MaxSendMsgSize = 0
 	localConfig.GeneralConfig.Cluster.SendBufferSize = 0
 	localConfig.GeneralConfig.Cluster.ReplicationPolicy = ""
 	localConfig.GeneralConfig.Cluster.ClientCertificate = ""
@@ -202,6 +204,10 @@ func TestLoadLocalConfigAppliesGeneralDefaults(t *testing.T) {
 	require.Equal(t, role, config.ConsensusStr)
 
 	require.Equal(t, config.DefaultNodeLocalConfig.GeneralConfig.LogSpec, loadedConfig.NodeLocalConfig.GeneralConfig.LogSpec)
+	require.Equal(t, config.DefaultNodeLocalConfig.GeneralConfig.MaxRecvMsgSize,
+		loadedConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize)
+	require.Equal(t, config.DefaultNodeLocalConfig.GeneralConfig.MaxSendMsgSize,
+		loadedConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize)
 	require.Equal(t, config.DefaultNodeLocalConfig.GeneralConfig.Cluster.SendBufferSize, loadedConfig.ClusterConfig.SendBufferSize)
 	require.Equal(t, config.DefaultNodeLocalConfig.GeneralConfig.Cluster.ReplicationPolicy, loadedConfig.ClusterConfig.ReplicationPolicy)
 	require.Equal(t, config.DefaultNodeLocalConfig.GeneralConfig.Cluster.RPCTimeout, loadedConfig.ClusterConfig.RPCTimeout)
@@ -248,6 +254,22 @@ func TestLoadLocalConfigRejectsNegativeValues(t *testing.T) {
 		update       func(*config.NodeLocalConfig)
 		expectedErr  string
 	}{
+		{
+			name:         "negative max receive message size",
+			createConfig: testutil.CreateTestConsensusLocalConfig,
+			update: func(c *config.NodeLocalConfig) {
+				c.GeneralConfig.MaxRecvMsgSize = -1
+			},
+			expectedErr: "node local config is not valid, General.MaxRecvMsgSize must not be negative",
+		},
+		{
+			name:         "negative max send message size",
+			createConfig: testutil.CreateTestConsensusLocalConfig,
+			update: func(c *config.NodeLocalConfig) {
+				c.GeneralConfig.MaxSendMsgSize = -1
+			},
+			expectedErr: "node local config is not valid, General.MaxSendMsgSize must not be negative",
+		},
 		{
 			name:         "negative send buffer size",
 			createConfig: testutil.CreateTestConsensusLocalConfig,

@@ -69,6 +69,8 @@ func CreateGRPCRouter(conf *config.RouterNodeConfig) *comm.GRPCServer {
 			Certificate:       conf.TLSCertificateFile,
 			Key:               conf.TLSPrivateKeyFile,
 		},
+		MaxRecvMsgSize: conf.MaxRecvMsgSize,
+		MaxSendMsgSize: conf.MaxSendMsgSize,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed running gRPC service for Router%d: %v", conf.PartyID, err)
@@ -106,6 +108,8 @@ func CreateGRPCAssembler(conf *config.AssemblerNodeConfig) *comm.GRPCServer {
 			Certificate:       conf.TLSCertificateFile,
 			Key:               conf.TLSPrivateKeyFile,
 		},
+		MaxRecvMsgSize: conf.MaxRecvMsgSize,
+		MaxSendMsgSize: conf.MaxSendMsgSize,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed running gRPC service for Assembler%d: %v", conf.PartyId, err)
