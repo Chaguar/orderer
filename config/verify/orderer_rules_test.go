@@ -822,6 +822,23 @@ func TestValidateTransition_ChannelID(t *testing.T) {
 	require.Contains(t, err.Error(), "channel ID cannot change")
 }
 
+func TestValidateTransition_PartyMSPID(t *testing.T) {
+	or := verify.DefaultOrdererRules{}
+	bccsp := factory.GetDefault()
+
+	_, env, currBundle, _, _, _, _ := setupOrdererRulesTest(t, 2)
+
+	// move party 1 to the MSP of party 2
+	nextEnv := updateConsenterMapping(t, env, func(orderers *common.Orderers) {
+		require.Equal(t, uint32(1), orderers.ConsenterMapping[0].Id)
+		orderers.ConsenterMapping[0].MspId = orderers.ConsenterMapping[1].MspId
+	})
+
+	err := or.ValidateTransition(currBundle, nextEnv, bccsp)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "MSP ID cannot change for party 1")
+}
+
 func TestValidateTransition_KnownCerts(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
