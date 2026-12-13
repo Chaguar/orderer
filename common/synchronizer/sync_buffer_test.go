@@ -39,6 +39,25 @@ func TestSyncBuffer_PullBlock(t *testing.T) {
 		wg.Wait()
 	})
 
+	// Scenario:
+	//  1. Hand blocks 1..10 to the buffer, then stop it.
+	//  2. Expect PullBlock to return blocks 1..10, then nil.
+	t.Run("returns blocks handed over before stop", func(t *testing.T) {
+		buff := synchronizer.NewSyncBuffer(100)
+
+		for i := uint64(1); i <= 10; i++ {
+			require.NoError(t, buff.HandleBlock("mychannel", &common.Block{Header: &common.BlockHeader{Number: i}}))
+		}
+		buff.Stop()
+
+		for i := uint64(1); i <= 10; i++ {
+			block := buff.PullBlock(i)
+			require.NotNil(t, block)
+			require.Equal(t, i, block.GetHeader().GetNumber())
+		}
+		require.Nil(t, buff.PullBlock(11))
+	})
+
 	t.Run("blocks until HandleBlock is called", func(t *testing.T) {
 		buff := synchronizer.NewSyncBuffer(100)
 		require.NotNil(t, buff)
