@@ -137,8 +137,9 @@ func (c *ConsenterSupportAdapter) indexAndWrite(block *common.Block) *state.Head
 	hdr, digests := c.consensus.headerAndDigestsFromProposal(*proposal)
 	c.consensus.Arma.Index(digests)
 	// The view may still verify proposals while the synchronizer writes blocks, so a lagging node may verify
-	// one against the state before this decision and the batch pruning tracker after it. That only lowers the
-	// prune decision it computes: it may reject a correct proposal, but never accepts one that prunes more.
+	// one against the state before this decision and the batch pruning tracker after it. It may then compute
+	// another state than its peers and reject a correct proposal. A wrong state cannot be decided this way, as
+	// deciding a state takes a quorum of nodes that compute it.
 	c.consensus.Arma.TrackBatches(hdr)
 
 	c.consensus.Storage.WriteBlock(block)

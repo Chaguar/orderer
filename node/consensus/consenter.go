@@ -78,11 +78,11 @@ func (c *Consenter) updatePrunePoints(prev, next *state.State, attestations [][]
 		return
 	}
 
-	committing := make([]batchpruning.BatchKey, len(attestations))
+	deciding := make([]batchpruning.BatchKey, len(attestations))
 	for i, ba := range attestations {
-		committing[i] = batchpruning.BatchKey{Shard: ba[0].Shard(), Primary: ba[0].Primary(), Seq: ba[0].Seq()}
+		deciding[i] = batchpruning.BatchKey{Shard: ba[0].Shard(), Primary: ba[0].Primary(), Seq: ba[0].Seq()}
 	}
-	decision, points := c.BatchPruning.Advance(next.PruneDecision, next.DurableWatermark, next.PrunePoint, committing)
+	decision, points := c.BatchPruning.NextPrune(next, deciding)
 	next.RaisePruneDecision(decision)
 	next.RaisePrunePoints(c.Logger, points)
 }
