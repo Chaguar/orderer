@@ -100,9 +100,9 @@ type GeneralConfig struct {
 	KeepaliveSettings comm.KeepaliveOptions `yaml:"Keepalive,omitempty"`
 	// BackoffSettings is the configuration options for backoff GRPC client.
 	BackoffSettings comm.BackoffOptions `yaml:"Backoff,omitempty"`
-	// Max message size in bytes the GRPC server and client can receive
+	// Max message size in bytes the router and assembler GRPC servers can receive
 	MaxRecvMsgSize int32 `yaml:"MaxRecvMsgSize,omitempty"`
-	// Max message size in bytes the GRPC server and client can send
+	// Max message size in bytes the router and assembler GRPC servers can send
 	MaxSendMsgSize int32 `yaml:"MaxSendMsgSize,omitempty"`
 	// Bootstrap indicates the method by which to obtain the bootstrap configuration and the file containing the bootstrap configuration
 	Bootstrap Bootstrap `yaml:"Bootstrap,omitempty"`
@@ -521,6 +521,16 @@ func applyGeneralDefaults(nodeLocalConfig *NodeLocalConfig, logger *flogging.Fab
 		logger.Infof("General.LogSpec is not set, using default value: %s", generalConfig.LogSpec)
 	}
 
+	if generalConfig.MaxRecvMsgSize == 0 {
+		generalConfig.MaxRecvMsgSize = DefaultNodeLocalConfig.GeneralConfig.MaxRecvMsgSize
+		logger.Infof("General.MaxRecvMsgSize is not set, using default value: %d", generalConfig.MaxRecvMsgSize)
+	}
+
+	if generalConfig.MaxSendMsgSize == 0 {
+		generalConfig.MaxSendMsgSize = DefaultNodeLocalConfig.GeneralConfig.MaxSendMsgSize
+		logger.Infof("General.MaxSendMsgSize is not set, using default value: %d", generalConfig.MaxSendMsgSize)
+	}
+
 	if generalConfig.Cluster.SendBufferSize == 0 {
 		generalConfig.Cluster.SendBufferSize = DefaultNodeLocalConfig.GeneralConfig.Cluster.SendBufferSize
 		logger.Infof("General.Cluster.SendBufferSize is not set, using default value: %d", generalConfig.Cluster.SendBufferSize)
@@ -706,6 +716,13 @@ func applyNodeDefaults(nodeLocalConfig *NodeLocalConfig, role string, logger *fl
 }
 
 func validateLocalConfigValues(nodeLocalConfig *NodeLocalConfig, role string) error {
+	if nodeLocalConfig.GeneralConfig.MaxRecvMsgSize < 0 {
+		return errors.New("node local config is not valid, General.MaxRecvMsgSize must not be negative")
+	}
+	if nodeLocalConfig.GeneralConfig.MaxSendMsgSize < 0 {
+		return errors.New("node local config is not valid, General.MaxSendMsgSize must not be negative")
+	}
+
 	cluster := nodeLocalConfig.GeneralConfig.Cluster
 
 	if cluster.SendBufferSize < 0 {

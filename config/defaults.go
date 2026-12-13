@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Chaguar/orderer/node/comm"
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 )
 
@@ -26,6 +27,8 @@ var DefaultNodeLocalConfig = NodeLocalConfig{
 			ReplicationMaxRetryDuration:    time.Minute,
 			CertExpirationWarningThreshold: time.Hour * 24 * 7,
 		},
+		MaxRecvMsgSize: comm.DefaultMaxRecvMsgSize,
+		MaxSendMsgSize: comm.DefaultMaxSendMsgSize,
 	},
 	OperationsConfig: &Operations{
 		ListenAddress: "127.0.0.1",
