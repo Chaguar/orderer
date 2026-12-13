@@ -9,6 +9,7 @@ package batchpruning
 import (
 	"time"
 
+	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	"github.com/Chaguar/orderer/node/ledger"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
@@ -26,6 +27,12 @@ import (
 func Rebuild(logger *flogging.FabricLogger, t *Tracker, l *ledger.ConsensusLedger, st *state.State) {
 	height := l.Height()
 	from := uint64(st.PruneDecision) + 1
+	// Expect the decision after the prune decision, so that the first decision added after the rebuild is
+	// checked too when there is nothing to replay. An empty ledger expects any decision, as genesis is still to
+	// come.
+	t.lock.Lock()
+	t.next = types.DecisionNum(min(from, height))
+	t.lock.Unlock()
 	if from >= height {
 		return
 	}
@@ -47,10 +54,6 @@ func Rebuild(logger *flogging.FabricLogger, t *Tracker, l *ledger.ConsensusLedge
 		if err := hdr.Deserialize(proposal.Header); err != nil {
 			logger.Panicf("Failed deserializing the decision header of ledger block %d to rebuild the batch pruning tracker: %v",
 				num, err)
-		}
-		// The first decision added may be any decision, so a block holding another decision would go unnoticed.
-		if uint64(hdr.Num) != num {
-			logger.Panicf("Ledger block %d holds decision %d; cannot rebuild the batch pruning tracker", num, hdr.Num)
 		}
 		if err := t.AddDecision(hdr); err != nil {
 			logger.Panicf("Failed rebuilding the batch pruning tracker at decision %d: %v", num, err)

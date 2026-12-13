@@ -64,26 +64,36 @@ func TestRebuild(t *testing.T) {
 	require.Positive(t, rebuilt.Size())
 	require.Equal(t, live.decisions, rebuilt.decisions)
 	for durable := last.PruneDecision; durable < decisions; durable++ {
-		liveDecision, livePoints := live.Advance(last.PruneDecision, durable, last.PrunePoint, nil)
-		rebuiltDecision, rebuiltPoints := rebuilt.Advance(last.PruneDecision, durable, last.PrunePoint, nil)
+		st := last.Clone()
+		st.DurableWatermark = durable
+		liveDecision, livePoints := live.NextPrune(st, nil)
+		rebuiltDecision, rebuiltPoints := rebuilt.NextPrune(st, nil)
 		require.Equal(t, liveDecision, rebuiltDecision, "durable %d", durable)
 		require.ElementsMatch(t, livePoints, rebuiltPoints, "durable %d", durable)
 	}
 }
 
-// TestRebuildPanicsOnMismatchedDecision verifies that the rebuild fails when a ledger block does not hold the
-// decision of its number, instead of adding it under the wrong decision.
-func TestRebuildPanicsOnMismatchedDecision(t *testing.T) {
+// TestRebuildWithNothingToReplay verifies that a rebuild with no decision after the prune decision, as on the
+// restart of an idle network, still expects the decision after the last one in the ledger, and that an empty
+// ledger expects any decision.
+func TestRebuildWithNothingToReplay(t *testing.T) {
 	l, err := ledger.NewConsensusLedger(t.TempDir())
 	require.NoError(t, err)
 	defer l.Close()
 
-	var prevHash []byte
-	for n, num := range []types.DecisionNum{1, 2, 3} { // every block holds the decision after its number
-		appendDecision(t, l, uint64(n), &state.Header{Num: num, State: &state.State{}}, &prevHash)
-	}
+	empty := &Tracker{}
+	Rebuild(testutil.CreateLogger(t, 0), empty, l, &state.State{})
+	require.NoError(t, empty.AddDecision(headerWithBatches(t, 0)))
 
-	require.Panics(t, func() { Rebuild(testutil.CreateLogger(t, 0), &Tracker{}, l, &state.State{}) })
+	var prevHash []byte
+	for num := types.DecisionNum(0); num < 3; num++ {
+		appendDecision(t, l, uint64(num), &state.Header{Num: num, State: &state.State{PruneDecision: num}}, &prevHash)
+	}
+	x := &Tracker{}
+	Rebuild(testutil.CreateLogger(t, 0), x, l, &state.State{PruneDecision: 2})
+
+	require.ErrorContains(t, x.AddDecision(headerWithBatches(t, 4)), "decision 4 added when decision 3 was expected")
+	require.NoError(t, x.AddDecision(headerWithBatches(t, 3)))
 }
 
 // appendDecision appends the decision with the given header to l as block number, chained to *prevHash, which it
