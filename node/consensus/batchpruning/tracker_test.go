@@ -7,7 +7,9 @@ SPDX-License-Identifier: Apache-2.0
 package batchpruning
 
 import (
+	"cmp"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/Chaguar/common/protoutil"
@@ -47,23 +49,27 @@ func trackerOf(commits ...commit) *Tracker {
 	return x
 }
 
-// prunePointFunc returns the prune points of the map, 0 for a <shard, primary> it does not hold.
-func prunePointFunc(
-	prunePoints map[ledgerKey]types.BatchSequence,
-) func(types.ShardID, types.PartyID) types.BatchSequence {
-	return func(shard types.ShardID, primary types.PartyID) types.BatchSequence {
-		return prunePoints[ledgerKey{shard: shard, primary: primary}]
+// stateOf returns a state with the given prune decision, durable watermark and prune points, 0 for a
+// <shard, primary> the map does not hold.
+func stateOf(pruned, durable types.DecisionNum, prunePoints map[ledgerKey]types.BatchSequence) *state.State {
+	st := &state.State{PruneDecision: pruned, DurableWatermark: durable}
+	for key, seq := range prunePoints {
+		st.PrunePoints = append(st.PrunePoints, state.PrunePoint{Shard: key.shard, Primary: key.primary, Seq: seq})
 	}
+	slices.SortFunc(st.PrunePoints, func(a, b state.PrunePoint) int {
+		return cmp.Or(cmp.Compare(a.Shard, b.Shard), cmp.Compare(a.Primary, b.Primary))
+	})
+	return st
 }
 
-func TestAdvance(t *testing.T) {
+func TestNextPrune(t *testing.T) {
 	for _, tst := range []struct {
 		name        string
 		commits     []commit
 		pruned      types.DecisionNum
 		durable     types.DecisionNum
 		prunePoints map[ledgerKey]types.BatchSequence
-		committing  []BatchKey
+		deciding    []BatchKey
 		want        types.DecisionNum
 		wantPoints  []state.PrunePoint
 	}{
@@ -154,7 +160,7 @@ func TestAdvance(t *testing.T) {
 			name:       "a second digest in the decision being decided",
 			commits:    []commit{{1, 1, 0, 1}, {1, 1, 1, 2}},
 			durable:    2,
-			committing: []BatchKey{{1, 1, 1}},
+			deciding:   []BatchKey{{1, 1, 1}},
 			want:       1,
 			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 1}},
 		},
@@ -162,7 +168,7 @@ func TestAdvance(t *testing.T) {
 			name:       "a new batch in the decision being decided",
 			commits:    []commit{{1, 1, 0, 1}, {1, 1, 1, 2}},
 			durable:    2,
-			committing: []BatchKey{{1, 1, 2}},
+			deciding:   []BatchKey{{1, 1, 2}},
 			want:       2,
 			wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 2}},
 		},
@@ -200,22 +206,22 @@ func TestAdvance(t *testing.T) {
 	} {
 		t.Run(tst.name, func(t *testing.T) {
 			x := trackerOf(tst.commits...)
-			got, points := x.Advance(tst.pruned, tst.durable, prunePointFunc(tst.prunePoints), tst.committing)
+			got, points := x.NextPrune(stateOf(tst.pruned, tst.durable, tst.prunePoints), tst.deciding)
 			require.Equal(t, tst.want, got)
 			require.ElementsMatch(t, tst.wantPoints, points)
 		})
 	}
 }
 
-// TestAdvanceAfterDropThrough verifies that advancing twice, dropping the decisions at or below the first prune
+// TestNextPruneAfterDropThrough verifies that advancing twice, dropping the decisions at or below the first prune
 // decision in between as a commit does, gives the same prune decision and prune points as advancing once.
-func TestAdvanceAfterDropThrough(t *testing.T) {
+func TestNextPruneAfterDropThrough(t *testing.T) {
 	commits := []commit{{1, 1, 0, 1}, {1, 2, 0, 2}, {1, 1, 2, 3}, {1, 1, 1, 4}, {1, 2, 1, 5}}
-	once, oncePoints := trackerOf(commits...).Advance(0, 5, prunePointFunc(nil), nil)
+	once, oncePoints := trackerOf(commits...).NextPrune(stateOf(0, 5, nil), nil)
 	require.Equal(t, types.DecisionNum(5), once)
 
 	x := trackerOf(commits...)
-	first, firstPoints := x.Advance(0, 3, prunePointFunc(nil), nil)
+	first, firstPoints := x.NextPrune(stateOf(0, 3, nil), nil)
 	require.Equal(t, types.DecisionNum(2), first)
 	x.DropThrough(first)
 	require.Equal(t, 3, x.Size())
@@ -224,7 +230,7 @@ func TestAdvanceAfterDropThrough(t *testing.T) {
 	for _, p := range firstPoints {
 		prunePoints[ledgerKey{shard: p.Shard, primary: p.Primary}] = p.Seq
 	}
-	second, secondPoints := x.Advance(first, 5, prunePointFunc(prunePoints), nil)
+	second, secondPoints := x.NextPrune(stateOf(first, 5, prunePoints), nil)
 	require.Equal(t, once, second)
 	require.ElementsMatch(t, oncePoints, secondPoints)
 }
@@ -265,9 +271,9 @@ func TestAddOutOfOrderDecision(t *testing.T) {
 	require.NoError(t, x.add(9, nil))
 }
 
-// TestAdvanceMatchesDefinition compares Advance, on random commits, with a direct check of the two conditions
+// TestNextPruneMatchesDefinition compares NextPrune, on random commits, with a direct check of the two conditions
 // on every decision from the durable watermark down.
-func TestAdvanceMatchesDefinition(t *testing.T) {
+func TestNextPruneMatchesDefinition(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(1, 2))
 	for iteration := range 3000 {
 		// The tracker holds only the decisions after the prune decision.
@@ -278,9 +284,9 @@ func TestAdvanceMatchesDefinition(t *testing.T) {
 				commits = append(commits, commit{1, types.PartyID(1 + rnd.IntN(3)), types.BatchSequence(rnd.IntN(7)), d})
 			}
 		}
-		var committing []BatchKey
+		var deciding []BatchKey
 		for range rnd.IntN(3) {
-			committing = append(committing, BatchKey{1, types.PartyID(1 + rnd.IntN(3)), types.BatchSequence(rnd.IntN(7))})
+			deciding = append(deciding, BatchKey{1, types.PartyID(1 + rnd.IntN(3)), types.BatchSequence(rnd.IntN(7))})
 		}
 		prunePoints := map[ledgerKey]types.BatchSequence{}
 		for p := types.PartyID(1); p <= 3; p++ {
@@ -288,8 +294,8 @@ func TestAdvanceMatchesDefinition(t *testing.T) {
 		}
 		durable := pruned + types.DecisionNum(rnd.IntN(int(13-pruned)))
 
-		want, wantPoints := advanceByDefinition(commits, pruned, durable, prunePoints, committing)
-		got, points := trackerOf(commits...).Advance(pruned, durable, prunePointFunc(prunePoints), committing)
+		want, wantPoints := advanceByDefinition(commits, pruned, durable, prunePoints, deciding)
+		got, points := trackerOf(commits...).NextPrune(stateOf(pruned, durable, prunePoints), deciding)
 		require.Equal(t, want, got, "iteration %d", iteration)
 		require.ElementsMatch(t, wantPoints, points, "iteration %d", iteration)
 	}
@@ -297,16 +303,16 @@ func TestAdvanceMatchesDefinition(t *testing.T) {
 
 // advanceByDefinition returns the highest decision d, from pruned up to durable, at which every primary's
 // seqs at or above its prune point, committed after pruned and up to d, form an unbroken run from the prune
-// point, and no batch committed in those decisions commits again after d or in committing.
+// point, and no batch committed in those decisions commits again after d or in deciding.
 func advanceByDefinition(
 	commits []commit,
 	pruned, durable types.DecisionNum,
 	prunePoints map[ledgerKey]types.BatchSequence,
-	committing []BatchKey,
+	deciding []BatchKey,
 ) (types.DecisionNum, []state.PrunePoint) {
 	for d := durable; d > pruned; d-- {
 		points, unbroken := runsAt(commits, pruned, d, prunePoints)
-		if unbroken && !committedAgain(commits, pruned, d, committing) {
+		if unbroken && !committedAgain(commits, pruned, d, deciding) {
 			return d, points
 		}
 	}
@@ -343,15 +349,15 @@ func runsAt(
 }
 
 // committedAgain reports whether a batch committed after pruned and up to d commits again after d or in
-// committing.
-func committedAgain(commits []commit, pruned, d types.DecisionNum, committing []BatchKey) bool {
+// deciding.
+func committedAgain(commits []commit, pruned, d types.DecisionNum, deciding []BatchKey) bool {
 	later := map[BatchKey]bool{}
 	for _, c := range commits {
 		if c.decision > d {
 			later[BatchKey{c.shard, c.primary, c.seq}] = true
 		}
 	}
-	for _, key := range committing {
+	for _, key := range deciding {
 		later[key] = true
 	}
 	for _, c := range commits {
