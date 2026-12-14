@@ -94,3 +94,34 @@ func Test_SerializeBlockSpeed(t *testing.T) {
 		t.Logf("Duration: %s; extractSerializedBlockHeader ", d)
 	})
 }
+
+// Scenario:
+//  1. Build blocks with no data, with data and metadata, and with nil metadata.
+//  2. Serialize each.
+//  3. Expect the result to be exactly serializedBlockSize bytes, and to fill the buffer it was given.
+func TestSerializedBlockSizeIsExact(t *testing.T) {
+	data := make([][]byte, 300)
+	for i := range data {
+		data[i] = make([]byte, 100+i)
+	}
+	for name, block := range map[string]*common.Block{
+		"empty": {
+			Header:   &common.BlockHeader{Number: 1},
+			Data:     &common.BlockData{},
+			Metadata: &common.BlockMetadata{},
+		},
+		"full": {
+			Header:   &common.BlockHeader{Number: 1 << 40, DataHash: make([]byte, 32), PreviousHash: make([]byte, 32)},
+			Data:     &common.BlockData{Data: data},
+			Metadata: &common.BlockMetadata{Metadata: [][]byte{{1}, {}, make([]byte, 500)}},
+		},
+		"no-metadata": {
+			Header: &common.BlockHeader{Number: 7},
+			Data:   &common.BlockData{Data: data[:3]},
+		},
+	} {
+		buf := serializeBlock(block)
+		require.Len(t, buf, serializedBlockSize(block), name)
+		require.Equal(t, len(buf), cap(buf), name)
+	}
+}
