@@ -17,6 +17,7 @@ import (
 
 	"github.com/Chaguar/common/api/ordererpb"
 	"github.com/Chaguar/common/tools/configtxgen"
+	"github.com/Chaguar/common/tools/cryptogen"
 	"github.com/Chaguar/orderer/common/tools/armageddon"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/common/utils"
@@ -72,6 +73,14 @@ type reconfigNetwork struct {
 // startReconfigNetwork generates a network of numOfParties parties and one shard with mutual TLS, whose crypto
 // material is ECDSA and whose routers all verify client signatures, and starts it.
 func startReconfigNetwork(t *testing.T, numOfParties int, submittingParty types.PartyID) *reconfigNetwork {
+	return startReconfigNetworkWithKeyAlgorithm(t, numOfParties, submittingParty, cryptogen.ECDSA)
+}
+
+// startReconfigNetworkWithKeyAlgorithm is startReconfigNetwork, with crypto material whose keys, CAs and TLS keys
+// included, use keyAlgorithm.
+func startReconfigNetworkWithKeyAlgorithm(
+	t *testing.T, numOfParties int, submittingParty types.PartyID, keyAlgorithm string,
+) *reconfigNetwork {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")
 	numOfShards := 1
@@ -79,6 +88,7 @@ func startReconfigNetwork(t *testing.T, numOfParties int, submittingParty types.
 	t.Cleanup(netInfo.CleanUp)
 	armageddon.NewCLI().Run([]string{
 		"generate", "--config", configPath, "--output", dir, "--clientSignatureVerificationRequired",
+		"--keyAlgorithm", keyAlgorithm,
 	})
 
 	armaBinaryPath, err := gexec.BuildWithEnvironment("github.com/Chaguar/orderer/cmd/arma",

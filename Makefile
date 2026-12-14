@@ -174,11 +174,15 @@ integration-reconfig-membership-rejoin-single-party:
 
 .PHONY: integration-reconfig-identity
 integration-reconfig-identity:
-	go test -race -timeout 15m -skip "^TestMigrateNetworkToMLDSA$$" ./test/reconfig/identity/...
+	go test -race -timeout 15m -skip "^(TestMigrateNetworkToMLDSA|TestMigratePartyToMLDSAWithChadmin)$$" ./test/reconfig/identity/...
 
 .PHONY: integration-reconfig-pq-mldsa-migration
 integration-reconfig-pq-mldsa-migration:
 	go test -race -timeout 20m -run "^TestMigrateNetworkToMLDSA$$" ./test/reconfig/identity/...
+
+.PHONY: integration-reconfig-pq-chadmin-migration
+integration-reconfig-pq-chadmin-migration:
+	go test -race -timeout 20m -run "^TestMigratePartyToMLDSAWithChadmin$$" ./test/reconfig/identity/...
 
 .PHONY: integration-reconfig-endpoints
 integration-reconfig-endpoints:
@@ -204,6 +208,7 @@ COVERAGE_TARGETS = \
     integration-reconfig-membership-rejoin-single-party \
     integration-reconfig-identity \
     integration-reconfig-pq-mldsa-migration \
+    integration-reconfig-pq-chadmin-migration \
     integration-reconfig-endpoints \
     integration-reconfig-params \
     integration-reconfig-configtx
