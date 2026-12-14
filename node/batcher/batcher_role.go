@@ -305,7 +305,6 @@ func (b *BatcherRole) resubmitOnTermChanges() {
 			return
 		case tc := <-b.resubmitChan:
 			b.ResubmitPendingBAFs(tc.state, tc.prevPrimary, false)
-			b.Metrics.memPoolSize.Set(float64(b.MemPool.RequestCount()))
 		}
 	}
 }
@@ -385,12 +384,7 @@ func (b *BatcherRole) reviveBAFRequests(baf types.BatchAttestationFragment) {
 }
 
 func (b *BatcherRole) Submit(request []byte) error {
-	if err := b.MemPool.Submit(request); err != nil {
-		return err
-	}
-
-	b.Metrics.memPoolSize.Set(float64(b.MemPool.RequestCount()))
-	return nil
+	return b.MemPool.Submit(request)
 }
 
 func (b *BatcherRole) HandleAck(seq types.BatchSequence, from types.PartyID) {
@@ -505,7 +499,6 @@ func (b *BatcherRole) runPrimary(term uint64) {
 // removeRequestsByIDs removes the given request ids from the mem pool
 func (b *BatcherRole) removeRequestsByIDs(reqIDs []string) {
 	b.MemPool.RemoveRequests(reqIDs...)
-	b.Metrics.memPoolSize.Set(float64(b.MemPool.RequestCount()))
 }
 
 // stoppedActingIn reports, without waiting, whether the role stops or the term moved on from term. It reads the

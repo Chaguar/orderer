@@ -136,7 +136,7 @@ func (b *Batcher) configureBatcher(
 	b.batchers = batchers
 	b.Ledger = ledgerArray
 	b.batcherCerts2IDs = make(map[string]types.PartyID)
-	metrics := NewBatcherMetrics(b.config, batchers, ledgerMetrics, ledgerArray, b.logger)
+	metrics := NewBatcherMetrics(b.config, batchers, ledgerMetrics, ledgerArray, memPool, b.logger)
 	b.opsSystem = operations.NewOperationsSystem(*b.config.Operations, *b.config.Metrics)
 
 	b.controlEventSenders = make([]controlevent.Sender, len(b.config.Consenters))
@@ -161,6 +161,9 @@ func (b *Batcher) configureBatcher(
 		LinkTiming{SendTimeout: time.Second, MinRetryInterval: 100 * time.Millisecond, MaxRetryDelay: 500 * time.Millisecond}, // acks
 	)
 	b.strikeLock.Lock()
+	if b.metrics != nil {
+		metrics.addCounters(b.metrics)
+	}
 	b.metrics, b.primaryConnector = metrics, connector
 	b.strikeLock.Unlock()
 

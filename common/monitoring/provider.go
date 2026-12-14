@@ -23,8 +23,8 @@ type Provider struct {
 	disabled bool
 }
 
-func NewProvider(providerType string, logger *flogging.FabricLogger) metrics.Provider {
-	var provider metrics.Provider
+func NewProvider(providerType string, logger *flogging.FabricLogger) *Provider {
+	var provider *Provider
 
 	switch providerType {
 	case "prometheus":
@@ -107,6 +107,28 @@ func (p *Provider) NewGauge(o metrics.GaugeOpts) metrics.Gauge {
 		panic(err)
 	}
 	return g
+}
+
+func (p *Provider) NewGaugeFunc(o metrics.GaugeOpts, f func() float64, labelValues ...string) {
+	labels := prometheus.Labels{}
+	for i, name := range o.LabelNames {
+		labels[name] = labelValues[i]
+	}
+
+	g := prometheus.NewGaugeFunc(
+		prometheus.GaugeOpts{
+			Namespace:   o.Namespace,
+			Subsystem:   o.Subsystem,
+			Name:        o.Name,
+			Help:        o.Help,
+			ConstLabels: labels,
+		},
+		f,
+	)
+
+	if err := p.register(g); err != nil {
+		panic(err)
+	}
 }
 
 func (p *Provider) NewHistogram(o metrics.HistogramOpts) metrics.Histogram {

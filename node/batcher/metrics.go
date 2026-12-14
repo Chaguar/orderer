@@ -128,6 +128,7 @@ type BatcherMetrics struct {
 	wg        sync.WaitGroup
 
 	ledgerMetrics *ledger.BatchLedgerMetrics
+	memPool       MemPool
 
 	// metrics
 	currentRole                     metrics.Gauge // 1=primary, 2=secondary
@@ -137,7 +138,6 @@ type BatcherMetrics struct {
 	batchedTxsTotal                 metrics.Counter
 	routerTxsTotal                  metrics.Counter
 	complaintsTotal                 metrics.Counter
-	memPoolSize                     metrics.Gauge
 	firstResendsTotal               metrics.Counter
 	batchMempoolNextRequestsLatency metrics.Histogram
 	batchVerifyLatency              metrics.Histogram
@@ -145,7 +145,7 @@ type BatcherMetrics struct {
 	batchSizeAvg                    metrics.Gauge
 }
 
-func NewBatcherMetrics(batcherNodeConfig *config.BatcherNodeConfig, batchersInfo []config.BatcherInfo, ledgerMetrics *ledger.BatchLedgerMetrics, ledger BatchLedger, logger *flogging.FabricLogger) *BatcherMetrics {
+func NewBatcherMetrics(batcherNodeConfig *config.BatcherNodeConfig, batchersInfo []config.BatcherInfo, ledgerMetrics *ledger.BatchLedgerMetrics, ledger BatchLedger, memPool MemPool, logger *flogging.FabricLogger) *BatcherMetrics {
 	partyID := fmt.Sprintf("%d", batcherNodeConfig.PartyId)
 	shardID := fmt.Sprintf("%d", batcherNodeConfig.ShardId)
 
@@ -172,6 +172,8 @@ func NewBatcherMetrics(batcherNodeConfig *config.BatcherNodeConfig, batchersInfo
 	batchesCreatedTotal := provider.NewCounter(batchesCreatedTotalOpts).With([]string{partyID, shardID}...)
 	batchesCreatedTotal.Add(float64(batches))
 
+	provider.NewGaugeFunc(memPoolSizeOpts, func() float64 { return float64(memPool.RequestCount()) }, partyID, shardID)
+
 	return &BatcherMetrics{
 		interval:      batcherNodeConfig.Metrics.MetricsLogInterval,
 		partyID:       batcherNodeConfig.PartyId,
@@ -179,6 +181,7 @@ func NewBatcherMetrics(batcherNodeConfig *config.BatcherNodeConfig, batchersInfo
 		logger:        logger,
 		stopChan:      make(chan struct{}),
 		ledgerMetrics: ledgerMetrics,
+		memPool:       memPool,
 
 		currentRole:                     provider.NewGauge(currentRoleOpts).With([]string{partyID, shardID}...),
 		roleChangesTotal:                provider.NewCounter(roleChangesTotalOpts).With([]string{partyID, shardID}...),
@@ -187,13 +190,20 @@ func NewBatcherMetrics(batcherNodeConfig *config.BatcherNodeConfig, batchersInfo
 		batchedTxsTotal:                 provider.NewCounter(batchedTxsTotalOpts).With([]string{partyID, shardID}...),
 		routerTxsTotal:                  provider.NewCounter(routerTxsTotalOpts).With([]string{partyID, shardID}...),
 		complaintsTotal:                 provider.NewCounter(complaintsTotalOpts).With([]string{partyID, shardID}...),
-		memPoolSize:                     provider.NewGauge(memPoolSizeOpts).With([]string{partyID, shardID}...),
 		firstResendsTotal:               provider.NewCounter(firstResendsTotalOpts).With([]string{partyID, shardID}...),
 		batchMempoolNextRequestsLatency: provider.NewHistogram(batchMempoolNextRequestsLatencyOpts).With([]string{partyID, shardID}...),
 		batchVerifyLatency:              provider.NewHistogram(batchVerifyLatencyOpts).With([]string{partyID, shardID}...),
 		batchHashingLatency:             provider.NewHistogram(batchHashingLatencyOpts).With([]string{partyID, shardID}...),
 		batchSizeAvg:                    provider.NewGauge(batchSizeAvgOpts).With([]string{partyID, shardID}...),
 	}
+}
+
+func (m *BatcherMetrics) addCounters(prev *BatcherMetrics) {
+	m.roleChangesTotal.Add(monitoring.GetMetricValue(prev.roleChangesTotal.(prometheus.Metric), m.logger))
+	m.batchedTxsTotal.Add(monitoring.GetMetricValue(prev.batchedTxsTotal.(prometheus.Metric), m.logger))
+	m.routerTxsTotal.Add(monitoring.GetMetricValue(prev.routerTxsTotal.(prometheus.Metric), m.logger))
+	m.complaintsTotal.Add(monitoring.GetMetricValue(prev.complaintsTotal.(prometheus.Metric), m.logger))
+	m.firstResendsTotal.Add(monitoring.GetMetricValue(prev.firstResendsTotal.(prometheus.Metric), m.logger))
 }
 
 func (m *BatcherMetrics) StartMetricsTracker() {
@@ -218,7 +228,7 @@ func (m *BatcherMetrics) StopMetricsTracker() {
 			uint64(monitoring.GetMetricValue(m.batchesPulledTotal.(prometheus.Metric), m.logger)),
 			uint64(monitoring.GetMetricValue(m.firstResendsTotal.(prometheus.Metric), m.logger)),
 			uint64(monitoring.GetMetricValue(m.batchedTxsTotal.(prometheus.Metric), m.logger)),
-			uint64(monitoring.GetMetricValue(m.memPoolSize.(prometheus.Metric), m.logger)),
+			uint64(m.memPool.RequestCount()),
 			uint64(monitoring.GetMetricValue(m.routerTxsTotal.(prometheus.Metric), m.logger)),
 			uint64(monitoring.GetMetricValue(m.roleChangesTotal.(prometheus.Metric), m.logger)),
 			uint64(monitoring.GetMetricValue(m.complaintsTotal.(prometheus.Metric), m.logger)),
@@ -267,7 +277,7 @@ func (m *BatcherMetrics) trackMetrics() {
 				uint64(newPulled), newPulled/sec, uint64(pulled),
 				uint64(newResends), newResends/sec, uint64(resends),
 				uint64(monitoring.GetMetricValue(m.batchedTxsTotal.(prometheus.Metric), m.logger)),
-				uint64(monitoring.GetMetricValue(m.memPoolSize.(prometheus.Metric), m.logger)),
+				uint64(m.memPool.RequestCount()),
 				uint64(monitoring.GetMetricValue(m.routerTxsTotal.(prometheus.Metric), m.logger)),
 				uint64(monitoring.GetMetricValue(m.roleChangesTotal.(prometheus.Metric), m.logger)),
 				uint64(monitoring.GetMetricValue(m.complaintsTotal.(prometheus.Metric), m.logger)),

@@ -1336,7 +1336,7 @@ func createBatcher(t *testing.T, batcherID arma_types.PartyID, shardID arma_type
 				Provider:           "disabled",
 				MetricsLogInterval: 10 * time.Second,
 			},
-		}, batchersInfo, &node_ledger.BatchLedgerMetrics{}, ledger, logger),
+		}, batchersInfo, &node_ledger.BatchLedgerMetrics{}, ledger, &mocks.FakeMemPool{}, logger),
 	}
 
 	return batcher
