@@ -40,7 +40,7 @@ func (es *echoServer) EchoCall(ctx context.Context,
 
 func TestClientConfigDial(t *testing.T) {
 	t.Parallel()
-	testCerts := comm.LoadTestCerts(t)
+	testCerts := comm.NewTestCerts(t)
 
 	badAddress := testutil.AllocateLocalhostAddress(t)
 
