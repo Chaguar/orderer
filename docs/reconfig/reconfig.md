@@ -185,7 +185,8 @@ not happen when a batcher goes to pending-admin: it is restarted by the admin wi
 ```
 <Node>'s party <id> was evicted in the new configuration      # party removed
 Nodes address changed: current=<old>, new=<new>               # endpoint changed
-Nodes TLS certificate changed                                 # TLS cert changed
+Nodes TLS certificate changed                                 # server TLS cert changed
+Nodes client TLS certificate changed                          # client TLS cert changed
 Nodes sign certificate changed                                # sign cert changed
 Batcher's pool options were changed in the new configuration  # batching parameter used by the mempool changed (batcher only)
 <Node>'s identity was changed in the new configuration
@@ -569,7 +570,7 @@ certificates at once.
 
 | Node                                          | Behavior                                                                      |
 |-----------------------------------------------|-------------------------------------------------------------------------------|
-| Each node whose certificate changed           | **Pending admin.** Logs `Nodes TLS certificate changed` / `Nodes sign certificate changed` |
+| Each node whose certificate changed           | **Pending admin.** Logs `Nodes TLS certificate changed` / `Nodes client TLS certificate changed` / `Nodes sign certificate changed` |
 | All other nodes, in all parties               | Dynamic restart. They trust the new certificate                               |
 
 **Admin action (party 1's admin, for each changed node):**
