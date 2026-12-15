@@ -44,14 +44,15 @@ func validatePartyCertificates(party *ordererpb.PartyConfig, ignoreExpiration bo
 		tlsPool.AddCert(cert)
 	}
 
-	tlsOpts := x509.VerifyOptions{
+	// A node presents its server TLS certificate when other nodes connect to it, and its client TLS certificate when it
+	// connects to them, so each must allow that use. One certificate may serve as both, if it allows both.
+	serverTLSOpts := x509.VerifyOptions{
 		Roots:         tlsPool,
 		Intermediates: nil, // TODO: add intermediate TLS CA certs when added to the party config
-		KeyUsages: []x509.ExtKeyUsage{
-			x509.ExtKeyUsageClientAuth,
-			x509.ExtKeyUsageServerAuth,
-		},
+		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
+	clientTLSOpts := serverTLSOpts
+	clientTLSOpts.KeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 
 	signPool := x509.NewCertPool()
 	for _, raw := range party.CACerts {
@@ -72,53 +73,56 @@ func validatePartyCertificates(party *ordererpb.PartyConfig, ignoreExpiration bo
 		},
 	}
 
-	if party.RouterConfig != nil {
-		if err := verifyCert(party.RouterConfig.GetNodeConfig().GetServerTlsCert(), tlsOpts, ignoreExpiration); err != nil {
-			return fmt.Errorf("router TLS certificate validation failed: %w", err)
-		}
-		if err := verifyCert(party.RouterConfig.GetNodeConfig().GetSignCert(), signOpts, ignoreExpiration); err != nil {
-			return fmt.Errorf("router signing certificate validation failed: %w", err)
-		}
-	} else {
+	if party.RouterConfig == nil {
 		return errors.New("router config is nil")
 	}
-
-	if party.AssemblerConfig != nil {
-		if err := verifyCert(party.AssemblerConfig.GetNodeConfig().GetServerTlsCert(), tlsOpts, ignoreExpiration); err != nil {
-			return fmt.Errorf("assembler TLS certificate validation failed: %w", err)
-		}
-		if err := verifyCert(party.AssemblerConfig.GetNodeConfig().GetSignCert(), signOpts, ignoreExpiration); err != nil {
-			return fmt.Errorf("assembler signing certificate validation failed: %w", err)
-		}
-	} else {
-		return errors.New("assembler config is nil")
+	if err := verifyNodeCerts("router", party.RouterConfig.GetNodeConfig(), serverTLSOpts, clientTLSOpts, signOpts,
+		ignoreExpiration); err != nil {
+		return err
 	}
 
-	if party.ConsenterConfig != nil {
-		if err := verifyCert(party.ConsenterConfig.GetNodeConfig().GetServerTlsCert(), tlsOpts, ignoreExpiration); err != nil {
-			return fmt.Errorf("consenter TLS certificate validation failed: %w", err)
-		}
-		if err := verifyCert(party.ConsenterConfig.GetNodeConfig().GetSignCert(), signOpts, ignoreExpiration); err != nil {
-			return fmt.Errorf("consenter signing certificate validation failed: %w", err)
-		}
-	} else {
+	if party.AssemblerConfig == nil {
+		return errors.New("assembler config is nil")
+	}
+	if err := verifyNodeCerts("assembler", party.AssemblerConfig.GetNodeConfig(), serverTLSOpts, clientTLSOpts, signOpts,
+		ignoreExpiration); err != nil {
+		return err
+	}
+
+	if party.ConsenterConfig == nil {
 		return errors.New("consenter config is nil")
+	}
+	if err := verifyNodeCerts("consenter", party.ConsenterConfig.GetNodeConfig(), serverTLSOpts, clientTLSOpts, signOpts,
+		ignoreExpiration); err != nil {
+		return err
 	}
 
 	for _, b := range party.BatchersConfig {
 		if b == nil {
 			return errors.New("batcher config is nil")
 		}
-
-		if err := verifyCert(b.GetNodeConfig().GetServerTlsCert(), tlsOpts, ignoreExpiration); err != nil {
-			return fmt.Errorf("batcher TLS certificate validation failed: %w", err)
+		if err := verifyNodeCerts("batcher", b.GetNodeConfig(), serverTLSOpts, clientTLSOpts, signOpts,
+			ignoreExpiration); err != nil {
+			return err
 		}
-		if err := verifyCert(b.GetNodeConfig().GetSignCert(), signOpts, ignoreExpiration); err != nil {
-			return fmt.Errorf("batcher signing certificate validation failed: %w", err)
-		}
-
 	}
 
+	return nil
+}
+
+// verifyNodeCerts verifies the server TLS, client TLS and signing certificates of a node of the given role.
+func verifyNodeCerts(role string, nodeConfig *ordererpb.NodeConfig,
+	serverTLSOpts, clientTLSOpts, signOpts x509.VerifyOptions, ignoreExpiration bool,
+) error {
+	if err := verifyCert(nodeConfig.GetServerTlsCert(), serverTLSOpts, ignoreExpiration); err != nil {
+		return fmt.Errorf("%s TLS certificate validation failed: %w", role, err)
+	}
+	if err := verifyCert(nodeConfig.GetClientTlsCert(), clientTLSOpts, ignoreExpiration); err != nil {
+		return fmt.Errorf("%s client TLS certificate validation failed: %w", role, err)
+	}
+	if err := verifyCert(nodeConfig.GetSignCert(), signOpts, ignoreExpiration); err != nil {
+		return fmt.Errorf("%s signing certificate validation failed: %w", role, err)
+	}
 	return nil
 }
 
