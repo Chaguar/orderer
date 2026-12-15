@@ -193,6 +193,7 @@ func (b *Batcher) Stop() {
 
 	b.logger.Infof("Stopping batcher node")
 	if currentState != node_utils.StateSoftStopped && currentState != node_utils.StatePendingAdmin {
+		b.metrics.StopMetricsTracker()
 		close(b.stopChan)
 		// The role's broadcasts end with its run, so the role stops before the broadcaster it sends them with.
 		b.batcher.Stop()
@@ -200,7 +201,6 @@ func (b *Batcher) Stop() {
 		b.primaryConnector.Stop()
 		b.running.Wait()
 		b.controlEventBroadcaster.Close()
-		b.metrics.StopMetricsTracker()
 		b.opsSystem.Stop()
 	}
 
@@ -492,8 +492,6 @@ func (b *Batcher) stopAndReconfigure(
 	}
 	b.batcher.MemPool.Prune(verifyOnReconfig)
 	b.logger.Infof("Mempool pruning completed: %d transactions were dropped", droppedTxCount.Load())
-	// the batcher's metrics were rebuilt above, so set the mempool size gauge to the retained and pruned pool
-	b.batcher.Metrics.memPoolSize.Set(float64(b.batcher.MemPool.RequestCount()))
 
 	// init batcher again
 	b.logger.Infof("Initialize new batcher")

@@ -136,7 +136,7 @@ func (b *Batcher) configureBatcher(
 	b.batchers = batchers
 	b.Ledger = ledgerArray
 	b.batcherCerts2IDs = make(map[string]types.PartyID)
-	metrics := NewBatcherMetrics(b.config, batchers, ledgerMetrics, ledgerArray, b.logger)
+	metrics := NewBatcherMetrics(b.config, batchers, ledgerMetrics, ledgerArray, memPool, b.metrics, b.logger)
 	b.opsSystem = operations.NewOperationsSystem(*b.config.Operations, *b.config.Metrics)
 
 	b.controlEventSenders = make([]controlevent.Sender, len(b.config.Consenters))
