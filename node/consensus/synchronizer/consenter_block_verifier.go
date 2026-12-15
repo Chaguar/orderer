@@ -18,6 +18,7 @@ import (
 	"github.com/Chaguar/orderer/common/deliverclient"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	"github.com/Chaguar/orderer/node/ledger"
+	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
@@ -220,10 +221,11 @@ func (c *ConsenterBlockVerifier) VerifyBlock(consenterBlock *common.Block) error
 			consenterBlock.Header.Number, c.channelID, hex.EncodeToString(consenterBlock.Header.DataHash), hex.EncodeToString(dataHash))
 	}
 
-	err := c.sigVerifierFunc(consenterBlock, true)
+	verified, err := c.sigVerifierFunc(consenterBlock, true)
 	if err != nil {
 		return fmt.Errorf("failed to verify signatures of block with id [%d] on channel [%s]: %w", consenterBlock.Header.Number, c.channelID, err)
 	}
+	c.keepSignatures(consenterBlock, verified)
 
 	c.lastBlockHeader = consenterBlock.Header
 
@@ -246,13 +248,28 @@ func (c *ConsenterBlockVerifier) VerifyBlockAttestation(consenterBlock *common.B
 		return err
 	}
 
-	err := c.sigVerifierFunc(consenterBlock, false)
+	// The block parts of the signatures cannot be verified without the data, so the signatures are kept as received.
+	// An attestation is not stored.
+	_, err := c.sigVerifierFunc(consenterBlock, false)
 	if err != nil {
 		return fmt.Errorf("failed to verify signatures of block attestation with id [%d] on channel [%s]: %w", consenterBlock.Header.Number, c.channelID, err)
 	}
 
 	c.lastBlockHeader = consenterBlock.Header
 	return nil
+}
+
+// keepSignatures replaces the signatures of the block with the verified ones, so that signatures that did not verify
+// are not stored.
+func (c *ConsenterBlockVerifier) keepSignatures(consenterBlock *common.Block, verified []smartbft_types.Signature) {
+	signatures := consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES]
+	received, err := state.BytesToDecisionSignatures(signatures)
+	if err != nil || len(verified) == len(received) {
+		return
+	}
+	c.logger.Warnf("Removed %d of the %d signatures of block [%d] on channel [%s], which did not verify",
+		len(received)-len(verified), len(received), consenterBlock.Header.Number, c.channelID)
+	consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = state.DecisionSignaturesToBytes(verified)
 }
 
 func (c *ConsenterBlockVerifier) verifyMetadata(consenterBlock *common.Block) error {

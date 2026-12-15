@@ -15,19 +15,23 @@ import (
 	"github.com/Chaguar/common/api/msppb"
 	"github.com/Chaguar/common/common/channelconfig"
 	"github.com/Chaguar/common/common/policies"
+	"github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
+	"github.com/Chaguar/orderer/common/deliverclient"
 	"github.com/Chaguar/orderer/node/consensus/state"
+	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 )
 
-type SigVerifierFunc func(block *common.Block, verifyData bool) error
+// SigVerifierFunc verifies the signatures of a consenter block and returns the signatures that verified.
+type SigVerifierFunc func(block *common.Block, verifyData bool) ([]smartbft_types.Signature, error)
 
 func createErrorFunc(err error) SigVerifierFunc {
 	err = fmt.Errorf("failed to initialize sig verifier function: %w", err)
-	return func(_ *common.Block, _ bool) error {
-		return err
+	return func(_ *common.Block, _ bool) ([]smartbft_types.Signature, error) {
+		return nil, err
 	}
 }
 
@@ -66,6 +70,7 @@ func (svc *SigVerifierCreator) SigVerifierFromConfig(configuration *common.Confi
 	bsv := &BlockSigVerifier{
 		Policy:         policy,
 		Consenters:     consenters,
+		Deserializer:   bundle.MSPManager(),
 		Logger:         svc.Logger,
 		ConfigBlockNum: configBlockNum,
 	}
@@ -75,37 +80,40 @@ func (svc *SigVerifierCreator) SigVerifierFromConfig(configuration *common.Confi
 
 //go:generate counterfeiter -o mocks/policy.go . policy
 type policy interface { // copied from common.policies to avoid circular import.
-	// EvaluateSignedData takes a set of SignedData and evaluates whether
-	// 1) the signatures are valid over the related message
-	// 2) the signing identities satisfy the policy
-	EvaluateSignedData(signatureSet []*protoutil.SignedData) error
+	// EvaluateIdentities takes an array of identities and evaluates whether
+	// they satisfy the policy
+	EvaluateIdentities(identities []msp.Identity) error
 }
 
 // BlockSigVerifier can be used to verify signatures over blocks using the given policy.
 type BlockSigVerifier struct {
 	Policy         policy
 	Consenters     []*common.Consenter
+	Deserializer   msp.IdentityDeserializer
 	Logger         *flogging.FabricLogger
 	ConfigBlockNum uint64
 }
 
-// Verify verifies a consenter block's signatures using the verifier's policy.
-func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool) error {
+// Verify verifies a consenter block's signatures using the verifier's policy, and returns the signatures that
+// verified. A signature verifies if each of its parts, the one over the proposal and, if verifyData is set, the ones
+// over the available common blocks, is made by its consenter over the message computed from the block. A repeated
+// signature of a consenter is dropped too.
+func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool) ([]smartbft_types.Signature, error) {
 	if consenterBlock == nil {
-		return errors.New("consenter block is nil")
+		return nil, errors.New("consenter block is nil")
 	}
 	if consenterBlock.Header == nil {
-		return errors.New("consenter block header is nil")
+		return nil, errors.New("consenter block header is nil")
 	}
 	if consenterBlock.Metadata == nil || consenterBlock.Metadata.Metadata == nil {
-		return errors.New("consenter block metadata is nil")
+		return nil, errors.New("consenter block metadata is nil")
 	}
 	if len(consenterBlock.Metadata.Metadata) < len(common.BlockMetadataIndex_name) {
-		return errors.New("consenter block metadata len is less than expected")
+		return nil, errors.New("consenter block metadata len is less than expected")
 	}
 	if verifyData {
 		if consenterBlock.Data == nil || len(consenterBlock.Data.Data) == 0 {
-			return errors.New("consenter block data is nil or empty")
+			return nil, errors.New("consenter block data is nil or empty")
 		}
 	}
 
@@ -113,7 +121,7 @@ func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool)
 	sigsBytes := consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES]
 	sigs, err := state.BytesToDecisionSignatures(sigsBytes)
 	if err != nil {
-		return fmt.Errorf("failed to deserialize signatures from metadata: %w", err)
+		return nil, fmt.Errorf("failed to deserialize signatures from metadata: %w", err)
 	}
 
 	// Pre-calculate the header bytes for proposal signature
@@ -123,7 +131,7 @@ func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool)
 	proposalMetadata := consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER]
 	lastConfigIndex, err := state.GetLastConfigIndexFromConsenterBlock(consenterBlock)
 	if err != nil {
-		return fmt.Errorf("failed to get last config index from consenter block: %w", err)
+		return nil, fmt.Errorf("failed to get last config index from consenter block: %w", err)
 	}
 	proposalOrdererBlockMetadata := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
 		LastConfig:        &common.LastConfig{Index: lastConfigIndex},
@@ -137,16 +145,16 @@ func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool)
 		proposalBytes := consenterBlock.Data.Data[0]
 		proposal, err := state.BytesToProposal(proposalBytes)
 		if err != nil {
-			return fmt.Errorf("failed to deserialize proposal from block data: %w", err)
+			return nil, fmt.Errorf("failed to deserialize proposal from block data: %w", err)
 		}
 		if err := hdr.Deserialize(proposal.Header); err != nil {
-			return fmt.Errorf("failed deserializing proposal header: %w", err)
+			return nil, fmt.Errorf("failed deserializing proposal header: %w", err)
 		}
 		// Pre-calculate the available common blocks block header bytes
 		availableCommonBlocksHeaderBytes = make([][]byte, 0, len(hdr.AvailableCommonBlocks))
 		for i, availableBlock := range hdr.AvailableCommonBlocks {
 			if availableBlock.Header == nil {
-				return fmt.Errorf("available common block header is nil at index %d", i)
+				return nil, fmt.Errorf("available common block header is nil at index %d", i)
 			}
 			availableCommonBlocksHeaderBytes = append(availableCommonBlocksHeaderBytes, protoutil.BlockHeaderBytes(availableBlock.GetHeader()))
 		}
@@ -156,10 +164,10 @@ func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool)
 		lastConfigNum := v.ConfigBlockNum
 		for i, availableBlock := range hdr.AvailableCommonBlocks {
 			if availableBlock.Metadata == nil {
-				return fmt.Errorf("available common block metadata is nil at index %d", i)
+				return nil, fmt.Errorf("available common block metadata is nil at index %d", i)
 			}
 			if len(availableBlock.Metadata.Metadata) <= int(common.BlockMetadataIndex_ORDERER) {
-				return fmt.Errorf("available common block metadata is missing ORDERER entry at index %d", i)
+				return nil, fmt.Errorf("available common block metadata is missing ORDERER entry at index %d", i)
 			}
 			if protoutil.IsConfigBlock(availableBlock) {
 				lastConfigNum = availableBlock.Header.Number
@@ -171,10 +179,8 @@ func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool)
 		}
 	}
 
-	signatureSets := make([][]*protoutil.SignedData, 0, len(hdr.AvailableCommonBlocks)+1)
-	for range len(hdr.AvailableCommonBlocks) + 1 {
-		signatureSets = append(signatureSets, make([]*protoutil.SignedData, 0, len(sigs)))
-	}
+	candidates := make([]smartbft_types.Signature, 0, len(sigs))
+	signers := make([][]*protoutil.SignedData, 0, len(sigs))
 	for _, sig := range sigs {
 		var values [][]byte
 		if _, err := asn1.Unmarshal(sig.Value, &values); err != nil {
@@ -221,17 +227,6 @@ func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool)
 			continue
 		}
 
-		if verifyData {
-			signatures, err := v.collectBlocksSignatures(msgs[1:], values[1:], availableCommonBlocksHeaderBytes, ordererBlockMetadata, sig.ID)
-			if err != nil {
-				v.Logger.Warnf("failed to collect signatures for all blocks with signer id %d; err: %s", sig.ID, err)
-				continue
-			}
-			for i := range len(hdr.AvailableCommonBlocks) {
-				signatureSets[i+1] = append(signatureSets[i+1], signatures[i])
-			}
-		}
-
 		computedMsg := &protoutil.MessageToSign{
 			IdentifierHeader:     proposalMsg.IdentifierHeader,
 			BlockHeader:          blockHeaderBytes,
@@ -242,26 +237,38 @@ func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool)
 			v.Logger.Warnf("first signature msg with id %d does not match computed message", sig.ID)
 			continue
 		}
-		signatureSets[0] = append(signatureSets[0], &protoutil.SignedData{
+		signatures := []*protoutil.SignedData{{
 			Identity:  signerIdentity,
 			Data:      marshaledComputedMsg,
 			Signature: values[0],
-		})
-	}
+		}}
 
-	if err := v.Policy.EvaluateSignedData(signatureSets[0]); err != nil {
-		return fmt.Errorf("failed to evaluate signature set of the first (proposal) signature for block ID %d: %w", consenterBlock.GetHeader().GetNumber(), err)
-	}
-
-	if verifyData {
-		for i := range len(hdr.AvailableCommonBlocks) {
-			if err := v.Policy.EvaluateSignedData(signatureSets[i+1]); err != nil {
-				return fmt.Errorf("failed to evaluate signature set in index %d for block ID %d: %w", i, consenterBlock.GetHeader().GetNumber(), err)
+		if verifyData {
+			blocksSignatures, err := v.collectBlocksSignatures(
+				msgs[1:], values[1:], availableCommonBlocksHeaderBytes, ordererBlockMetadata, sig.ID,
+			)
+			if err != nil {
+				v.Logger.Warnf("failed to collect signatures for all blocks with signer id %d; err: %s", sig.ID, err)
+				continue
 			}
+			signatures = append(signatures, blocksSignatures...)
 		}
+
+		candidates = append(candidates, sig)
+		signers = append(signers, signatures)
 	}
 
-	return nil
+	valid, identities := deliverclient.ValidSignatures(signers, v.Deserializer)
+	if err := v.Policy.EvaluateIdentities(identities); err != nil {
+		return nil, fmt.Errorf("failed to evaluate the signatures of block ID %d: %w",
+			consenterBlock.GetHeader().GetNumber(), err)
+	}
+
+	verified := make([]smartbft_types.Signature, 0, len(valid))
+	for _, i := range valid {
+		verified = append(verified, candidates[i])
+	}
+	return verified, nil
 }
 
 func (v *BlockSigVerifier) searchConsenterIdentityByID(identifier uint32) *msppb.Identity {
