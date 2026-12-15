@@ -441,7 +441,7 @@ func getConfigFileContent(genConfigFile **os.File) (*genconfig.Network, error) {
 	if *genConfigFile != nil {
 		data, err := io.ReadAll(*genConfigFile)
 		if err != nil {
-			return nil, fmt.Errorf("error reading configuration template: %s", err)
+			return nil, fmt.Errorf("error reading configuration template: %w", err)
 		}
 		configFileContent = string(data)
 	} else {
@@ -452,7 +452,7 @@ func getConfigFileContent(genConfigFile **os.File) (*genconfig.Network, error) {
 	network := genconfig.Network{}
 	err := yaml.Unmarshal([]byte(configFileContent), &network)
 	if err != nil {
-		return nil, fmt.Errorf("error Unmarshalling YAML: %s", err)
+		return nil, fmt.Errorf("error Unmarshalling YAML: %w", err)
 	}
 
 	return &network, nil
@@ -472,7 +472,7 @@ func ReadUserConfig(userConfigFile **os.File) (*UserConfig, error) {
 	if *userConfigFile != nil {
 		data, err := io.ReadAll(*userConfigFile)
 		if err != nil {
-			return nil, fmt.Errorf("error reading configuration template: %s", err)
+			return nil, fmt.Errorf("error reading configuration template: %w", err)
 		}
 		configFileContent = string(data)
 	} else {
@@ -484,7 +484,7 @@ func ReadUserConfig(userConfigFile **os.File) (*UserConfig, error) {
 	userConfig := UserConfig{}
 	err := yaml.Unmarshal([]byte(configFileContent), &userConfig)
 	if err != nil {
-		return nil, fmt.Errorf("error Unmarshalling YAML: %s", err)
+		return nil, fmt.Errorf("error Unmarshalling YAML: %w", err)
 	}
 
 	return &userConfig, nil
@@ -1133,7 +1133,7 @@ func writeStatisticsToCSV(file *os.File, statistic Statistics, timeIntervalToSam
 func createDeliverRequestWithSeekInfo(userConfig *UserConfig, startSeq uint64) (*common.Envelope, error) {
 	signer, err := signutil.CreateSignerForUser(userConfig.MSPDir)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create signer for user: %v", err)
+		return nil, fmt.Errorf("failed to create signer for user: %w", err)
 	}
 
 	var tlsCertHash []byte

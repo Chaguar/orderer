@@ -110,7 +110,7 @@ func CreateECDSAPrivateKey(privateKeyBytes []byte) (*ecdsa.PrivateKey, error) {
 
 	priv, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("failed parsing private key DER: %v", err)
+		return nil, fmt.Errorf("failed parsing private key DER: %w", err)
 	}
 
 	return priv.(*ecdsa.PrivateKey), nil

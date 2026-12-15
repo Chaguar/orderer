@@ -129,7 +129,7 @@ func loadArmaLocalConfig(path string) (*generate.NetworkLocalConfig, error) {
 
 	partiesDirs, err := os.ReadDir(path)
 	if err != nil {
-		return nil, fmt.Errorf("read arma config failed, err: %s", err)
+		return nil, fmt.Errorf("read arma config failed, err: %w", err)
 	}
 
 	var partiesLocalConfig []generate.PartyLocalConfig
@@ -139,7 +139,7 @@ func loadArmaLocalConfig(path string) (*generate.NetworkLocalConfig, error) {
 
 		nodesYamls, err := os.ReadDir(partyPath)
 		if err != nil {
-			return nil, fmt.Errorf("read arma config failed, err: %s", err)
+			return nil, fmt.Errorf("read arma config failed, err: %w", err)
 		}
 
 		numOfShards := len(nodesYamls) - 3

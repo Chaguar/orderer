@@ -80,9 +80,9 @@ they run as their own targets/CI jobs (`integration-reconfig-membership-full-par
 `integration-reconfig-membership-rejoin-single-party`). Likewise `integration-reconfig-identity` skips
 `TestMigrateNetworkToMLDSA`, which runs as `integration-reconfig-pq-mldsa-migration`.
 
-Integration/e2e suites live under `test/` (`basic`, `faulttolerance`, `reconfig/*`,
-`deterministic-failure-test`, `fully-randomized-failure-test`) and spin up real multi-node
-networks. Test helpers (network setup, MSP/crypto gen, TLS, stub nodes, port allocation) live in
+Integration/e2e suites live under `test/` (`basic`, `faulttolerance`, `reconfig/*`) and spin up
+real multi-node networks. The failure tests (`test/failure-tests/{deterministic,fully-randomized,custom-order}-failure-test`)
+are shell scripts that run as `make <name>` targets and as scheduled CI workflows. Test helpers (network setup, MSP/crypto gen, TLS, stub nodes, port allocation) live in
 `testutil/`.
 
 Run a single test:

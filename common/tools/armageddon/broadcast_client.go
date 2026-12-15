@@ -273,12 +273,12 @@ func createConnAndStream(userConfig *UserConfig, endpoint string) (*grpc.ClientC
 
 	gRPCRouterClientConn, err := gRPCRouterClient.Dial(endpoint)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create a gRPC connection between client and router %s, err: %v", endpoint, err)
+		return nil, nil, fmt.Errorf("failed to create a gRPC connection between client and router %s, err: %w", endpoint, err)
 	}
 
 	stream, err := ab.NewAtomicBroadcastClient(gRPCRouterClientConn).Broadcast(context.TODO())
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to open a broadcast stream to router %s, err: %v", endpoint, err)
+		return nil, nil, fmt.Errorf("failed to open a broadcast stream to router %s, err: %w", endpoint, err)
 	}
 
 	return gRPCRouterClientConn, stream, nil

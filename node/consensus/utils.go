@@ -116,7 +116,7 @@ func VerifyDataCommonBlock(block *common.Block, blockNum uint64, prevHash []byte
 	// verify orderer metadata
 	computedBlockMetadata, err := ledger.AssemblerBlockMetadataToBytes(batchID, &state.OrderingInformation{DecisionNum: decisionNum, BatchCount: batchCount, BatchIndex: batchIndex}, txCount)
 	if err != nil {
-		panic(fmt.Errorf("failed to invoke AssemblerBlockMetadataToBytes: %s", err))
+		panic(fmt.Errorf("failed to invoke AssemblerBlockMetadataToBytes: %w", err))
 	}
 
 	if !bytes.Equal(computedBlockMetadata, block.Metadata.Metadata[common.BlockMetadataIndex_ORDERER]) {
@@ -176,7 +176,7 @@ func VerifyConfigCommonBlock(configBlock *common.Block, blockNum uint64, prevHas
 	// verify orderer metadata
 	computedBlockMetadata, err := ledger.AssemblerBlockMetadataToBytes(arma_types.NewSimpleBatch(arma_types.ShardIDConsensus, 0, 0, nil, 0, nil), &state.OrderingInformation{DecisionNum: decisionNum, BatchCount: batchCount, BatchIndex: batchIndex}, txCount)
 	if err != nil {
-		panic(fmt.Errorf("failed to invoke AssemblerBlockMetadataToBytes: %s", err))
+		panic(fmt.Errorf("failed to invoke AssemblerBlockMetadataToBytes: %w", err))
 	}
 
 	if !bytes.Equal(computedBlockMetadata, configBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER]) {

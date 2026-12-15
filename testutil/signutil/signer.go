@@ -41,18 +41,18 @@ type TestSigner struct {
 func NewTestSigner(keyPath, certPath, mspID string) (*TestSigner, error) {
 	keyBytes, err := os.ReadFile(keyPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read private key, err: %v", err)
+		return nil, fmt.Errorf("failed to read private key, err: %w", err)
 	}
 
 	// Create an ECDSA Signer
 	privateKey, err := tx.CreateECDSAPrivateKey(keyBytes)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create ECDSA Signer, err: %v", err)
+		return nil, fmt.Errorf("failed to create ECDSA Signer, err: %w", err)
 	}
 
 	certBytes, err := os.ReadFile(certPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read certificate, err: %v", err)
+		return nil, fmt.Errorf("failed to read certificate, err: %w", err)
 	}
 	sid := &msp.SerializedIdentity{
 		Mspid:   mspID,

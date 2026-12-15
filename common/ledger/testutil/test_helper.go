@@ -33,17 +33,17 @@ func init() {
 	err := arma_testutil.LoadMSPSetupForTesting()
 	if err != nil {
 		//lint:ignore ST1005 fabric
-		panic(fmt.Errorf("Could not load msp config, err %s", err))
+		panic(fmt.Errorf("Could not load msp config, err %w", err))
 	}
 	cryptoProvider, err := sw.NewDefaultSecurityLevelWithKeystore(sw.NewDummyKeyStore())
 	if err != nil {
 		//lint:ignore ST1005 fabric
-		panic(fmt.Errorf("Initialize cryptoProvider failed: %s", err))
+		panic(fmt.Errorf("Initialize cryptoProvider failed: %w", err))
 	}
 	signer, err = mspmgmt.GetLocalMSP(cryptoProvider).GetDefaultSigningIdentity()
 	if err != nil {
 		//lint:ignore ST1005 fabric
-		panic(fmt.Errorf("Could not initialize msp/signer: %s", err))
+		panic(fmt.Errorf("Could not initialize msp/signer: %w", err))
 	}
 }
 

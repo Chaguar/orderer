@@ -1,3 +1,8 @@
+# Copyright IBM Corp. All Rights Reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+
 linters:
   disable-all: true
   enable: 
@@ -7,6 +12,7 @@ linters:
     - staticcheck
     - dupl
     - errname
+    - errorlint
     - ginkgolinter
     - gosimple
     - ineffassign
@@ -33,10 +39,14 @@ linters:
     - gocognit
 
 linters-settings:
+  errorlint:
+    errorf: true
+    asserts: false
+    comparison: false
   govet:
-  enable-all: true
-  disable:
-    - fieldalignment
+    enable-all: true
+    disable:
+      - fieldalignment
 
 issues:
   exclude-rules:

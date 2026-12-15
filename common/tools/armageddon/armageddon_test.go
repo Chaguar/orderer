@@ -717,7 +717,7 @@ func checkConfigDir(outputDir string) error {
 
 	parties, err := os.ReadDir(configPath)
 	if err != nil {
-		return fmt.Errorf("error reading config directory: %s\n", err)
+		return fmt.Errorf("error reading config directory: %w", err)
 	}
 
 	requiredPartyFiles := []string{
@@ -778,7 +778,7 @@ func checkCryptoDir(outputDir string) error {
 
 	orgs, err := os.ReadDir(orgsDir)
 	if err != nil {
-		return fmt.Errorf("error reading org directories: %s\n", err)
+		return fmt.Errorf("error reading org directories: %w", err)
 	}
 
 	requiredOrgSubDirs := []string{
