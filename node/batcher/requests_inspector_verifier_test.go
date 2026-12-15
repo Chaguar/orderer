@@ -193,6 +193,61 @@ func TestRequestsInspectorVerifierChecksChannelID(t *testing.T) {
 	require.ErrorContains(t, err, "wrong channel id in channel header")
 }
 
+// 1. Build a batcher verifier on channel "arma", with a single shard and a writers policy that accepts every signer.
+// 2. Verify requests of the types the router sends to batchers, and of every other type, singly and in a batch.
+// 3. Expect the first to pass, and every other type to be rejected, alone or in a batch pulled from the primary.
+func TestRequestsInspectorVerifierRejectsTypesTheRouterDoesNotSendToBatchers(t *testing.T) {
+	policyManager := &policyMocks.FakePolicyManager{}
+	policyManager.GetPolicyReturns(&policyMocks.FakePolicyEvaluator{}, true)
+	bundle := &configMocks.FakeConfigResources{}
+	configtxValidator := &policyMocks.FakeConfigtxValidator{}
+	configtxValidator.ChannelIDReturns("arma")
+	bundle.ConfigtxValidatorReturns(configtxValidator)
+	bundle.PolicyManagerReturns(policyManager)
+	config := &config.BatcherNodeConfig{
+		ShardId:         1,
+		Shards:          []config.ShardInfo{{ShardId: types.ShardID(1)}},
+		BatchMaxSize:    10,
+		BatchMaxBytes:   1 << 20,
+		RequestMaxBytes: 1 << 10,
+		Bundle:          bundle,
+	}
+	verifier := batcher.NewRequestsInspectorVerifier(
+		testutil.CreateLogger(t, 1), config, nil, batcher.DefaultRequestID, &fakeRequestPool{},
+	)
+
+	marshal := func(reqType common.HeaderType) []byte {
+		req, err := proto.Marshal(tx.CreateStructuredRequestOfChannel(reqType, "arma", []byte{1}))
+		require.NoError(t, err)
+		return req
+	}
+
+	accepted := []common.HeaderType{
+		common.HeaderType_MESSAGE,
+		common.HeaderType_ENDORSER_TRANSACTION,
+		common.HeaderType_CHAINCODE_PACKAGE,
+	}
+	for _, reqType := range accepted {
+		require.NoError(t, verifier.VerifyRequest(marshal(reqType)), reqType)
+		_, err := verifier.VerifyBatchedRequests(types.BatchedRequests{marshal(common.HeaderType_MESSAGE), marshal(reqType)})
+		require.NoError(t, err, reqType)
+	}
+
+	rejected := []common.HeaderType{
+		common.HeaderType_CONFIG,
+		common.HeaderType_CONFIG_UPDATE,
+		common.HeaderType_ORDERER_TRANSACTION,
+		common.HeaderType_DELIVER_SEEK_INFO,
+		common.HeaderType(1000), // not a known type
+		common.HeaderType(-1),   // not a known type
+	}
+	for _, reqType := range rejected {
+		require.ErrorContains(t, verifier.VerifyRequest(marshal(reqType)), "the router does not send to batchers", reqType)
+		_, err := verifier.VerifyBatchedRequests(types.BatchedRequests{marshal(common.HeaderType_MESSAGE), marshal(reqType)})
+		require.ErrorContains(t, err, "the router does not send to batchers", reqType)
+	}
+}
+
 // fakeRequestPool is a test double for batcher.RequestPool. A request is reported
 // as present iff its id was added to present; the zero value is an empty pool.
 type fakeRequestPool struct {

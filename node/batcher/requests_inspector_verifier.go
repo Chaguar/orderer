@@ -163,6 +163,10 @@ func (r *RequestsInspectorVerifier) VerifyRequestFromRouter(req *comm.Request) e
 	return nil
 }
 
+// VerifyRequest verifies a request that did not come from the router in the batcher's party: one in a batch pulled
+// from the primary, one forwarded by another batcher, or one re-verified under a new config. Besides its shard,
+// signature and structure, the request must be of a type the router sends to batchers; a Byzantine batcher could
+// otherwise get, for example, a CONFIG envelope ordered as a data block that looks like a config block.
 func (r *RequestsInspectorVerifier) VerifyRequest(req []byte) error {
 	var request comm.Request
 	if err := proto.Unmarshal(req, &request); err != nil {
@@ -176,8 +180,13 @@ func (r *RequestsInspectorVerifier) VerifyRequest(req []byte) error {
 	if err := r.requestVerifier.Verify(&request); err != nil {
 		return fmt.Errorf("failed verifying request with id: %s; err: %w", r.RequestID(req), err)
 	}
-	if _, err := r.requestVerifier.VerifyStructureAndClassify(&request); err != nil {
+	reqType, err := r.requestVerifier.VerifyStructureAndClassify(&request)
+	if err != nil {
 		return fmt.Errorf("failed verifying request's structure with id: %s; err: %w", r.RequestID(req), err)
+	}
+	if !requestfilter.IsBatchedRequestType(reqType) {
+		return fmt.Errorf("request with id: %s has type %s, which the router does not send to batchers",
+			r.RequestID(req), reqType)
 	}
 
 	return nil
