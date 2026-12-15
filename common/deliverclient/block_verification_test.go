@@ -546,6 +546,151 @@ func TestBlockVerificationAssistant_VerifyBlockAttestation(t *testing.T) {
 	})
 }
 
+func TestBlockVerificationAssistant_VerifyOrdererMetadata(t *testing.T) {
+	certDir := t.TempDir()
+	tlsCA, err := tlsgen.NewCA()
+	require.NoError(t, err)
+	configProfile := configtxgen.Load(configtxgen.SampleAppChannelSmartBftProfile, arma_testutil.GetDevConfigDir())
+	generateCertificatesSmartBFT(t, configProfile, tlsCA, certDir)
+	group, err := configtxgen.NewChannelGroup(configProfile)
+	require.NoError(t, err)
+	cryptoProvider, err := sw.NewDefaultSecurityLevelWithKeystore(sw.NewDummyKeyStore())
+	require.NoError(t, err)
+	logger := flogging.MustGetLogger("logger")
+
+	// The verifier holds config block 3, and block 10 is the last block it verified.
+	configBlock := blockWithGroups(group, "channel1", 3)
+	lastBlock := nonConfigBlock("channel1", 10)
+	setSignedOrdererMetadata(lastBlock, 3)
+
+	newAssistant := func(t *testing.T) *BlockVerificationAssistant {
+		assistant, err := NewBlockVerificationAssistant(configBlock, lastBlock, cryptoProvider, logger)
+		require.NoError(t, err)
+		assistant.sigVerifierFunc = sigVerifierFuncReturnNoError()
+		return assistant
+	}
+	nextBlock := func(lastConfigIndex uint64) *common.Block {
+		block := nonConfigBlock("channel1", 11)
+		block.Header.PreviousHash = protoutil.BlockHeaderHash(lastBlock.Header)
+		setSignedOrdererMetadata(block, lastConfigIndex)
+		return block
+	}
+	verifyBlock := func(a *BlockVerificationAssistant, block *common.Block) error {
+		return a.VerifyBlock(block)
+	}
+	verifyAttestation := func(a *BlockVerificationAssistant, block *common.Block) error {
+		block.Data = nil
+		return a.VerifyBlockAttestation(block)
+	}
+	verifiers := map[string]func(*BlockVerificationAssistant, *common.Block) error{
+		"block":       verifyBlock,
+		"attestation": verifyAttestation,
+	}
+
+	const signedMismatch = "the signed orderer metadata of block [11] on channel [channel1] does not match " +
+		"its ORDERER metadata and last config index [3]"
+
+	for name, verify := range verifiers {
+		t.Run(name+": signed metadata matches", func(t *testing.T) {
+			require.NoError(t, verify(newAssistant(t), nextBlock(3)))
+		})
+
+		t.Run(name+": ORDERER metadata changed", func(t *testing.T) {
+			block := nextBlock(3)
+			block.Metadata.Metadata[common.BlockMetadataIndex_ORDERER] = []byte("changed orderer metadata")
+			require.EqualError(t, verify(newAssistant(t), block), signedMismatch)
+		})
+
+		t.Run(name+": ORDERER metadata removed", func(t *testing.T) {
+			block := nextBlock(3)
+			block.Metadata.Metadata[common.BlockMetadataIndex_ORDERER] = nil
+			require.EqualError(t, verify(newAssistant(t), block), signedMismatch)
+		})
+
+		t.Run(name+": signed last config index is not the config block the verifier holds", func(t *testing.T) {
+			require.EqualError(t, verify(newAssistant(t), nextBlock(2)), signedMismatch)
+		})
+
+		t.Run(name+": LAST_CONFIG metadata changed", func(t *testing.T) {
+			block := nextBlock(3)
+			block.Metadata.Metadata[common.BlockMetadataIndex_LAST_CONFIG] = lastConfigMetadata(2)
+			require.EqualError(t, verify(newAssistant(t), block),
+				"the LAST_CONFIG metadata of block [11] on channel [channel1] does not match last config index [3]")
+		})
+
+		t.Run(name+": LAST_CONFIG metadata removed", func(t *testing.T) {
+			block := nextBlock(3)
+			block.Metadata.Metadata[common.BlockMetadataIndex_LAST_CONFIG] = nil
+			require.EqualError(t, verify(newAssistant(t), block),
+				"the LAST_CONFIG metadata of block [11] on channel [channel1] does not match last config index [3]")
+		})
+
+		t.Run(name+": signatures metadata is not well formed", func(t *testing.T) {
+			block := nextBlock(3)
+			block.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = []byte{0xff}
+			require.ErrorContains(t, verify(newAssistant(t), block),
+				"failed to get the signatures metadata of block [11] on channel [channel1]")
+		})
+	}
+
+	t.Run("config block must carry its own number as its last config index", func(t *testing.T) {
+		block := blockWithGroups(group, "channel1", 11)
+		block.Header.PreviousHash = protoutil.BlockHeaderHash(lastBlock.Header)
+		require.NoError(t, newAssistant(t).VerifyBlock(block))
+
+		setSignedOrdererMetadata(block, 3)
+		require.EqualError(t, newAssistant(t).VerifyBlock(block),
+			"the signed orderer metadata of block [11] on channel [channel1] does not match "+
+				"its ORDERER metadata and last config index [11]")
+	})
+
+	t.Run("updating the config moves the expected last config index", func(t *testing.T) {
+		assistant := newAssistant(t)
+		newConfigBlock := blockWithGroups(group, "channel1", 11)
+		newConfigBlock.Header.PreviousHash = protoutil.BlockHeaderHash(lastBlock.Header)
+		require.NoError(t, assistant.VerifyBlock(newConfigBlock))
+		require.NoError(t, assistant.UpdateConfig(newConfigBlock))
+		assistant.sigVerifierFunc = sigVerifierFuncReturnNoError()
+
+		block := nonConfigBlock("channel1", 12)
+		block.Header.PreviousHash = protoutil.BlockHeaderHash(newConfigBlock.Header)
+		setSignedOrdererMetadata(block, 3)
+		require.EqualError(t, assistant.Clone().VerifyBlock(block),
+			"the signed orderer metadata of block [12] on channel [channel1] does not match "+
+				"its ORDERER metadata and last config index [11]")
+
+		setSignedOrdererMetadata(block, 11)
+		require.NoError(t, assistant.VerifyBlock(block))
+	})
+
+	t.Run("verifier created from a config", func(t *testing.T) {
+		config := &common.Config{ChannelGroup: group}
+		newFromConfig := func(t *testing.T) *BlockVerificationAssistant {
+			assistant, err := NewBlockVerificationAssistantFromConfig(
+				config, 0, []byte{1, 2, 3}, "channel1", cryptoProvider, logger,
+			)
+			require.NoError(t, err)
+			assistant.sigVerifierFunc = sigVerifierFuncReturnNoError()
+			return assistant
+		}
+
+		block := nonConfigBlock("channel1", 1)
+		setSignedOrdererMetadata(block, 7)
+		require.NoError(t, newFromConfig(t).VerifyBlock(block))
+
+		block.Metadata.Metadata[common.BlockMetadataIndex_ORDERER] = []byte("changed orderer metadata")
+		require.EqualError(t, newFromConfig(t).VerifyBlock(block),
+			"the signed orderer metadata of block [1] on channel [channel1] does not match "+
+				"its ORDERER metadata and last config index [7]")
+
+		block.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = protoutil.MarshalOrPanic(&common.Metadata{
+			Value: []byte{0xff},
+		})
+		require.ErrorContains(t, newFromConfig(t).VerifyBlock(block),
+			"failed to unmarshal the signed orderer metadata of block [1] on channel [channel1]")
+	})
+}
+
 func TestBlockVerificationAssistant_Clone(t *testing.T) {
 	certDir := t.TempDir()
 	tlsCA, err := tlsgen.NewCA()
@@ -618,13 +763,7 @@ func blockWithGroups(groups *common.ConfigGroup, channelID string, blockNumber u
 		},
 	}
 	block.Header.DataHash = protoutil.ComputeBlockDataHash(block.Data)
-	block.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = protoutil.MarshalOrPanic(&common.Metadata{
-		Value: protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-			LastConfig: &common.LastConfig{
-				Index: uint64(blockNumber),
-			},
-		}),
-	})
+	setSignedOrdererMetadata(block, blockNumber)
 
 	return block
 }
@@ -652,8 +791,30 @@ func nonConfigBlock(channelID string, blockNumber uint64) *common.Block {
 
 	block.Header.DataHash = protoutil.ComputeBlockDataHash(block.Data)
 	protoutil.InitBlockMetadata(block)
+	setSignedOrdererMetadata(block, 0)
 
 	return block
+}
+
+// setSignedOrdererMetadata sets the block's ORDERER and LAST_CONFIG metadata and, as the Value of its SIGNATURES
+// metadata, the OrdererBlockMetadata the consenters sign over them.
+func setSignedOrdererMetadata(block *common.Block, lastConfigIndex uint64) {
+	ordererMetadata := []byte(fmt.Sprintf("orderer metadata of block %d", block.Header.Number))
+	block.Metadata.Metadata[common.BlockMetadataIndex_ORDERER] = ordererMetadata
+	block.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = protoutil.MarshalOrPanic(&common.Metadata{
+		Value: protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
+			LastConfig:        &common.LastConfig{Index: lastConfigIndex},
+			ConsenterMetadata: ordererMetadata,
+		}),
+	})
+	block.Metadata.Metadata[common.BlockMetadataIndex_LAST_CONFIG] = lastConfigMetadata(lastConfigIndex)
+}
+
+// lastConfigMetadata returns the LAST_CONFIG metadata the consenters set on a block.
+func lastConfigMetadata(lastConfigIndex uint64) []byte {
+	return protoutil.MarshalOrPanic(&common.Metadata{
+		Value: protoutil.MarshalOrPanic(&common.LastConfig{Index: lastConfigIndex}),
+	})
 }
 
 func sigVerifierFuncReturnNoError() func(header *common.BlockHeader, metadata *common.BlockMetadata) error {
