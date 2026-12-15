@@ -11,7 +11,9 @@ import (
 	"testing"
 
 	"github.com/Chaguar/common/protoutil"
+	"github.com/Chaguar/orderer/node/consensus/state"
 	"github.com/Chaguar/orderer/testutil/block"
+	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/fabric-lib-go/bccsp/sw"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
@@ -176,8 +178,8 @@ func TestConsenterBlockVerifier_VerifyBlock(t *testing.T) {
 			name:            "data hash mismatch",
 			useDefaultBlock: true,
 			blockData:       &common.BlockData{Data: [][]byte{[]byte("some-transaction-data")}},
-			sigVerifierFunc: func(block *common.Block, verifyData bool) error {
-				return nil
+			sigVerifierFunc: func(block *common.Block, verifyData bool) ([]smartbft_types.Signature, error) {
+				return nil, nil
 			},
 			expectedErrContains: "Header.DataHash is different from Hash(block.Data)",
 		},
@@ -241,8 +243,8 @@ func TestConsenterBlockVerifier_VerifyBlockAttestation(t *testing.T) {
 				Header:   &common.BlockHeader{Number: 6, PreviousHash: correctPreviousHash},
 				Metadata: &common.BlockMetadata{Metadata: make([][]byte, len(common.BlockMetadataIndex_name))},
 			},
-			sigVerifierFunc: func(_ *common.Block, _ bool) error {
-				return errors.New("sig verification failed")
+			sigVerifierFunc: func(_ *common.Block, _ bool) ([]smartbft_types.Signature, error) {
+				return nil, errors.New("sig verification failed")
 			},
 			expectedErr: "failed to verify signatures of block attestation",
 		},
@@ -253,7 +255,7 @@ func TestConsenterBlockVerifier_VerifyBlockAttestation(t *testing.T) {
 				Header:   &common.BlockHeader{Number: 6, PreviousHash: correctPreviousHash},
 				Metadata: &common.BlockMetadata{Metadata: make([][]byte, len(common.BlockMetadataIndex_name))},
 			},
-			sigVerifierFunc: func(_ *common.Block, _ bool) error { return nil },
+			sigVerifierFunc: func(_ *common.Block, _ bool) ([]smartbft_types.Signature, error) { return nil, nil },
 			expectedErr:     "",
 		},
 	}
@@ -377,4 +379,58 @@ func TestConsenterBlockVerifier_UpdateBlockHeader_UpdatesState(t *testing.T) {
 		verifier.UpdateBlockHeader(newBlock)
 		assert.Equal(t, uint64(i), verifier.lastBlockHeader.Number)
 	}
+}
+
+func TestConsenterBlockVerifier_KeepsOnlyVerifiedSignatures(t *testing.T) {
+	logger := flogging.MustGetLogger("test")
+	lastBlockHeader := &common.BlockHeader{Number: 5, PreviousHash: []byte("some-prev-hash")}
+	verified := []smartbft_types.Signature{{ID: 1, Value: []byte("value1"), Msg: []byte("msg1")}}
+	received := state.DecisionSignaturesToBytes(append(verified, smartbft_types.Signature{ID: 2, Value: []byte("junk")}))
+
+	newBlock := func() *common.Block {
+		data := &common.BlockData{Data: [][]byte{[]byte("data")}}
+		b := &common.Block{
+			Header: &common.BlockHeader{
+				Number:       6,
+				PreviousHash: protoutil.BlockHeaderHash(lastBlockHeader),
+				DataHash:     protoutil.ComputeBlockDataHash(data),
+			},
+			Metadata: &common.BlockMetadata{Metadata: make([][]byte, len(common.BlockMetadataIndex_name))},
+			Data:     data,
+		}
+		b.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = received
+		return b
+	}
+	newVerifier := func(err error) *ConsenterBlockVerifier {
+		return &ConsenterBlockVerifier{
+			channelID:       "test-channel",
+			lastBlockHeader: lastBlockHeader,
+			logger:          logger,
+			sigVerifierFunc: func(*common.Block, bool) ([]smartbft_types.Signature, error) {
+				if err != nil {
+					return nil, err
+				}
+				return verified, nil
+			},
+		}
+	}
+
+	t.Run("block keeps only the verified signatures", func(t *testing.T) {
+		b := newBlock()
+		require.NoError(t, newVerifier(nil).VerifyBlock(b))
+		require.Equal(t, state.DecisionSignaturesToBytes(verified), b.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES])
+	})
+
+	t.Run("block that fails verification is left as is", func(t *testing.T) {
+		b := newBlock()
+		require.Error(t, newVerifier(errors.New("policy error")).VerifyBlock(b))
+		require.Equal(t, received, b.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES])
+	})
+
+	t.Run("attestation is left as is", func(t *testing.T) {
+		b := newBlock()
+		b.Data = nil
+		require.NoError(t, newVerifier(nil).VerifyBlockAttestation(b))
+		require.Equal(t, received, b.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES])
+	})
 }

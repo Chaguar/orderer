@@ -7,12 +7,17 @@ SPDX-License-Identifier: Apache-2.0
 package synchronizer_test
 
 import (
+	"bytes"
 	"encoding/asn1"
 	"errors"
 	"fmt"
 	"testing"
 
+	"github.com/Chaguar/common/api/msppb"
+	"github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
+	"github.com/Chaguar/orderer/common/ledger/testutil/fakes"
+	msputilsmock "github.com/Chaguar/orderer/common/msputils/mock"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	"github.com/Chaguar/orderer/node/consensus/synchronizer"
 	"github.com/Chaguar/orderer/node/consensus/synchronizer/mocks"
@@ -69,7 +74,7 @@ func TestSigVerifierCreator_SigVerifierFromConfig(t *testing.T) {
 
 			// Verify the returned function also returns an error
 			block := &common.Block{Header: &common.BlockHeader{Number: 1}}
-			funcErr := verifierFunc(block, false)
+			_, funcErr := verifierFunc(block, false)
 			assert.Error(t, funcErr)
 			assert.Contains(t, funcErr.Error(), "failed to initialize sig verifier function")
 		})
@@ -170,7 +175,7 @@ func TestBlockSigVerifier_Verify(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := verifier.Verify(tc.block, tc.verifyData)
+			_, err := verifier.Verify(tc.block, tc.verifyData)
 			assert.Error(t, err)
 			assert.Contains(t, err.Error(), tc.expectedErrContains)
 		})
@@ -204,7 +209,7 @@ func TestBlockSigVerifier_VerifyWithMockedPolicy_InvalidSignatureInputs(t *testi
 		buildSigs func(block *common.Block) []smartbft_types.Signature
 		// wantErr: when true the call must return an error containing wantErrContains
 		// and policy must not be called. When false the sig is skipped with a
-		// warning, policy is called once with an empty signed-data set.
+		// warning, policy is called once with no identities.
 		wantErr         bool
 		wantErrContains string
 	}{
@@ -339,26 +344,27 @@ func TestBlockSigVerifier_VerifyWithMockedPolicy_InvalidSignatureInputs(t *testi
 					}
 
 					mockPolicy := &mocks.FakePolicy{}
-					mockPolicy.EvaluateSignedDataReturns(nil)
+					mockPolicy.EvaluateIdentitiesReturns(nil)
 
 					verifier := &synchronizer.BlockSigVerifier{
 						Logger:         logger,
 						ConfigBlockNum: 0,
 						Consenters:     consenters,
 						Policy:         mockPolicy,
+						Deserializer:   acceptAllDeserializer(),
 					}
 
-					err := verifier.Verify(block, verifyData)
+					_, err := verifier.Verify(block, verifyData)
 					if tc.wantErr {
 						assert.Error(t, err)
 						assert.Contains(t, err.Error(), tc.wantErrContains)
-						assert.Equal(t, 0, mockPolicy.EvaluateSignedDataCallCount())
+						assert.Equal(t, 0, mockPolicy.EvaluateIdentitiesCallCount())
 					} else {
-						// Signature skipped with a warning; policy called once with an
-						// empty signed-data set (no AvailableCommonBlocks).
+						// Signature skipped with a warning; policy called once with no
+						// identities.
 						assert.NoError(t, err)
-						assert.Equal(t, 1, mockPolicy.EvaluateSignedDataCallCount())
-						assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(0), 0)
+						assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
+						assert.Len(t, mockPolicy.EvaluateIdentitiesArgsForCall(0), 0)
 					}
 				})
 			}
@@ -466,24 +472,25 @@ func TestBlockSigVerifier_VerifyWithMockedPolicy(t *testing.T) {
 	t.Run("policy returns nil - verification succeeds", func(t *testing.T) {
 		// Create a mock policy that returns nil (success)
 		mockPolicy := &mocks.FakePolicy{}
-		mockPolicy.EvaluateSignedDataReturns(nil)
+		mockPolicy.EvaluateIdentitiesReturns(nil)
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: configBlockNum,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
 		// Call Verify with verifyData=false
-		err := verifier.Verify(block, false)
+		_, err := verifier.Verify(block, false)
 
 		// Verify the result
 		assert.NoError(t, err)
-		assert.Equal(t, 1, mockPolicy.EvaluateSignedDataCallCount())
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
 
 		// Verify the signed data passed to the policy
-		signedData := mockPolicy.EvaluateSignedDataArgsForCall(0)
+		signedData := mockPolicy.EvaluateIdentitiesArgsForCall(0)
 		assert.Len(t, signedData, 2) // Two signatures
 	})
 
@@ -491,22 +498,23 @@ func TestBlockSigVerifier_VerifyWithMockedPolicy(t *testing.T) {
 		// Create a mock policy that returns an error
 		mockPolicy := &mocks.FakePolicy{}
 		policyErr := errors.New("policy evaluation failed")
-		mockPolicy.EvaluateSignedDataReturns(policyErr)
+		mockPolicy.EvaluateIdentitiesReturns(policyErr)
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: configBlockNum,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
 		// Call Verify with verifyData=false
-		err := verifier.Verify(block, false)
+		_, err := verifier.Verify(block, false)
 
 		// Verify the result
 		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to evaluate signature set of the first (proposal) signature")
-		assert.Equal(t, 1, mockPolicy.EvaluateSignedDataCallCount())
+		assert.Contains(t, err.Error(), "failed to evaluate the signatures of block ID")
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
 	})
 }
 
@@ -546,7 +554,7 @@ func TestBlockSigVerifier_VerifyWithData_EarlyErrors(t *testing.T) {
 		block := state.CreateBlockToAppendFromDecision(1, baseProposal, []smartbft_types.Signature{}, []byte{0}, 0)
 		// Replace the proposal bytes with invalid content.
 		block.Data.Data[0] = []byte{0xFF, 0xFE, 0xFD}
-		err := makeVerifier().Verify(block, true)
+		_, err := makeVerifier().Verify(block, true)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to deserialize proposal from block data")
 	})
@@ -560,7 +568,7 @@ func TestBlockSigVerifier_VerifyWithData_EarlyErrors(t *testing.T) {
 			VerificationSequence: 0,
 		}
 		block := state.CreateBlockToAppendFromDecision(1, proposal, []smartbft_types.Signature{}, []byte{0}, 0)
-		err := makeVerifier().Verify(block, true)
+		_, err := makeVerifier().Verify(block, true)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "failed deserializing proposal header")
 	})
@@ -577,7 +585,7 @@ func TestBlockSigVerifier_VerifyWithData_EarlyErrors(t *testing.T) {
 			VerificationSequence: 0,
 		}
 		block := state.CreateBlockToAppendFromDecision(1, proposal, []smartbft_types.Signature{}, []byte{0}, 0)
-		err := makeVerifier().Verify(block, true)
+		_, err := makeVerifier().Verify(block, true)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "available common block header is nil at index 0")
 	})
@@ -598,7 +606,7 @@ func TestBlockSigVerifier_VerifyWithData_EarlyErrors(t *testing.T) {
 			VerificationSequence: 0,
 		}
 		block := state.CreateBlockToAppendFromDecision(1, proposal, []smartbft_types.Signature{}, []byte{0}, 0)
-		err := makeVerifier().Verify(block, true)
+		_, err := makeVerifier().Verify(block, true)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "available common block metadata is nil at index 0")
 	})
@@ -620,7 +628,7 @@ func TestBlockSigVerifier_VerifyWithData_EarlyErrors(t *testing.T) {
 			VerificationSequence: 0,
 		}
 		block := state.CreateBlockToAppendFromDecision(1, proposal, []smartbft_types.Signature{}, []byte{0}, 0)
-		err := makeVerifier().Verify(block, true)
+		_, err := makeVerifier().Verify(block, true)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "available common block metadata is missing ORDERER entry at index 0")
 	})
@@ -738,22 +746,22 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 		consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = state.DecisionSignaturesToBytes(signatures)
 
 		mockPolicy := &mocks.FakePolicy{}
-		mockPolicy.EvaluateSignedDataReturns(nil)
+		mockPolicy.EvaluateIdentitiesReturns(nil)
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: 0,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
-		err = verifier.Verify(consenterBlock, true)
+		_, err = verifier.Verify(consenterBlock, true)
 		// Signature skipped; policy called with empty set for the proposal block
 		// and empty set for each common block.
 		assert.NoError(t, err)
-		assert.Equal(t, 2, mockPolicy.EvaluateSignedDataCallCount()) // proposal + 1 common block
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(0), 0)
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(1), 0)
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
+		assert.Len(t, mockPolicy.EvaluateIdentitiesArgsForCall(0), 0)
 	})
 
 	t.Run("per-block signature msg cannot be unmarshaled as MessageToSign", func(t *testing.T) {
@@ -782,21 +790,21 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 		consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = state.DecisionSignaturesToBytes(signatures)
 
 		mockPolicy := &mocks.FakePolicy{}
-		mockPolicy.EvaluateSignedDataReturns(nil)
+		mockPolicy.EvaluateIdentitiesReturns(nil)
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: 0,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
-		err = verifier.Verify(consenterBlock, true)
+		_, err = verifier.Verify(consenterBlock, true)
 		// Signature skipped; both signature sets are empty.
 		assert.NoError(t, err)
-		assert.Equal(t, 2, mockPolicy.EvaluateSignedDataCallCount())
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(0), 0)
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(1), 0)
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
+		assert.Len(t, mockPolicy.EvaluateIdentitiesArgsForCall(0), 0)
 	})
 
 	t.Run("per-block signature message does not match computed message", func(t *testing.T) {
@@ -831,21 +839,21 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 		consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = state.DecisionSignaturesToBytes(signatures)
 
 		mockPolicy := &mocks.FakePolicy{}
-		mockPolicy.EvaluateSignedDataReturns(nil)
+		mockPolicy.EvaluateIdentitiesReturns(nil)
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: 0,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
-		err = verifier.Verify(consenterBlock, true)
+		_, err = verifier.Verify(consenterBlock, true)
 		// Signature skipped; both signature sets are empty.
 		assert.NoError(t, err)
-		assert.Equal(t, 2, mockPolicy.EvaluateSignedDataCallCount())
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(0), 0)
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(1), 0)
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
+		assert.Len(t, mockPolicy.EvaluateIdentitiesArgsForCall(0), 0)
 	})
 
 	t.Run("per-block identifier header ID mismatch", func(t *testing.T) {
@@ -880,21 +888,21 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 		consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = state.DecisionSignaturesToBytes(signatures)
 
 		mockPolicy := &mocks.FakePolicy{}
-		mockPolicy.EvaluateSignedDataReturns(nil)
+		mockPolicy.EvaluateIdentitiesReturns(nil)
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: 0,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
-		err = verifier.Verify(consenterBlock, true)
+		_, err = verifier.Verify(consenterBlock, true)
 		// collectBlocksSignatures returns error, whole sig is skipped.
 		assert.NoError(t, err)
-		assert.Equal(t, 2, mockPolicy.EvaluateSignedDataCallCount())
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(0), 0)
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(1), 0)
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
+		assert.Len(t, mockPolicy.EvaluateIdentitiesArgsForCall(0), 0)
 	})
 
 	t.Run("per-block unknown consenter identity", func(t *testing.T) {
@@ -935,21 +943,21 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 		consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = state.DecisionSignaturesToBytes(signatures)
 
 		mockPolicy := &mocks.FakePolicy{}
-		mockPolicy.EvaluateSignedDataReturns(nil)
+		mockPolicy.EvaluateIdentitiesReturns(nil)
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: 0,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
-		err = verifier.Verify(consenterBlock, true)
+		_, err = verifier.Verify(consenterBlock, true)
 		// collectBlocksSignatures returns error; whole sig is skipped.
 		assert.NoError(t, err)
-		assert.Equal(t, 2, mockPolicy.EvaluateSignedDataCallCount())
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(0), 0)
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(1), 0)
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
+		assert.Len(t, mockPolicy.EvaluateIdentitiesArgsForCall(0), 0)
 	})
 
 	t.Run("valid signatures accepted with verifyData true - no available common blocks", func(t *testing.T) {
@@ -970,20 +978,21 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 		consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = state.DecisionSignaturesToBytes([]smartbft_types.Signature{sig})
 
 		mockPolicy := &mocks.FakePolicy{}
-		mockPolicy.EvaluateSignedDataReturns(nil)
+		mockPolicy.EvaluateIdentitiesReturns(nil)
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: 0,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
-		err := verifier.Verify(consenterBlock, true)
+		_, err := verifier.Verify(consenterBlock, true)
 		assert.NoError(t, err)
-		// Only the proposal signature set is evaluated (no common blocks).
-		assert.Equal(t, 1, mockPolicy.EvaluateSignedDataCallCount())
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(0), 1)
+		// Only the proposal part is verified (no common blocks).
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
+		assert.Len(t, mockPolicy.EvaluateIdentitiesArgsForCall(0), 1)
 	})
 
 	t.Run("per-block msg has invalid identifier header bytes", func(t *testing.T) {
@@ -1023,21 +1032,21 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 		consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = state.DecisionSignaturesToBytes(signatures)
 
 		mockPolicy := &mocks.FakePolicy{}
-		mockPolicy.EvaluateSignedDataReturns(nil)
+		mockPolicy.EvaluateIdentitiesReturns(nil)
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: 0,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
-		err = verifier.Verify(consenterBlock, true)
+		_, err = verifier.Verify(consenterBlock, true)
 		// collectBlocksSignatures returns an error; the whole signature is skipped.
 		assert.NoError(t, err)
-		assert.Equal(t, 2, mockPolicy.EvaluateSignedDataCallCount())
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(0), 0) // proposal set empty
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(1), 0) // common-block set empty
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
+		assert.Len(t, mockPolicy.EvaluateIdentitiesArgsForCall(0), 0)
 	})
 }
 
@@ -1111,57 +1120,39 @@ func TestBlockSigVerifier_VerifyWithData_MockedPolicy(t *testing.T) {
 
 	t.Run("policy returns nil - verification succeeds with verifyData true", func(t *testing.T) {
 		mockPolicy := &mocks.FakePolicy{}
-		mockPolicy.EvaluateSignedDataReturns(nil)
+		mockPolicy.EvaluateIdentitiesReturns(nil)
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: configBlockNum,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
-		err := verifier.Verify(consenterBlock, true)
+		_, err := verifier.Verify(consenterBlock, true)
 		assert.NoError(t, err)
-		// EvaluateSignedData is called once for the proposal and once per common block.
-		assert.Equal(t, 2, mockPolicy.EvaluateSignedDataCallCount())
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(0), 2) // two signers for proposal
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(1), 2) // two signers for common block
-	})
-
-	t.Run("policy returns error for common block - verification fails with verifyData true", func(t *testing.T) {
-		mockPolicy := &mocks.FakePolicy{}
-		// First call (proposal block) succeeds; second call (common block) fails.
-		mockPolicy.EvaluateSignedDataReturnsOnCall(0, nil)
-		mockPolicy.EvaluateSignedDataReturnsOnCall(1, errors.New("policy evaluation failed for common block"))
-
-		verifier := &synchronizer.BlockSigVerifier{
-			Logger:         logger,
-			ConfigBlockNum: configBlockNum,
-			Consenters:     consenters,
-			Policy:         mockPolicy,
-		}
-
-		err := verifier.Verify(consenterBlock, true)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to evaluate signature set in index 0 for block ID")
-		assert.Equal(t, 2, mockPolicy.EvaluateSignedDataCallCount())
+		// The policy is evaluated once, with the signers whose signatures verify over all blocks.
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
+		assert.Len(t, mockPolicy.EvaluateIdentitiesArgsForCall(0), 2) // two signers
 	})
 
 	t.Run("policy returns error for proposal - verification fails with verifyData true", func(t *testing.T) {
 		mockPolicy := &mocks.FakePolicy{}
-		mockPolicy.EvaluateSignedDataReturns(errors.New("policy evaluation failed"))
+		mockPolicy.EvaluateIdentitiesReturns(errors.New("policy evaluation failed"))
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: configBlockNum,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
-		err := verifier.Verify(consenterBlock, true)
+		_, err := verifier.Verify(consenterBlock, true)
 		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to evaluate signature set of the first (proposal) signature")
-		assert.Equal(t, 1, mockPolicy.EvaluateSignedDataCallCount())
+		assert.Contains(t, err.Error(), "failed to evaluate the signatures of block ID")
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
 	})
 
 	t.Run("config block in AvailableCommonBlocks updates lastConfigNum", func(t *testing.T) {
@@ -1235,20 +1226,165 @@ func TestBlockSigVerifier_VerifyWithData_MockedPolicy(t *testing.T) {
 		cfgConsenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = state.DecisionSignaturesToBytes([]smartbft_types.Signature{cfgSig})
 
 		mockPolicy := &mocks.FakePolicy{}
-		mockPolicy.EvaluateSignedDataReturns(nil)
+		mockPolicy.EvaluateIdentitiesReturns(nil)
 
 		verifier := &synchronizer.BlockSigVerifier{
 			Logger:         logger,
 			ConfigBlockNum: configBlockNum,
 			Consenters:     consenters,
 			Policy:         mockPolicy,
+			Deserializer:   acceptAllDeserializer(),
 		}
 
-		err = verifier.Verify(cfgConsenterBlock, true)
+		_, err = verifier.Verify(cfgConsenterBlock, true)
 		assert.NoError(t, err)
-		// Policy called once for the proposal, once for the config common block.
-		assert.Equal(t, 2, mockPolicy.EvaluateSignedDataCallCount())
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(0), 1)
-		assert.Len(t, mockPolicy.EvaluateSignedDataArgsForCall(1), 1)
+		// The signature verifies over the proposal and the config common block.
+		assert.Equal(t, 1, mockPolicy.EvaluateIdentitiesCallCount())
+		assert.Len(t, mockPolicy.EvaluateIdentitiesArgsForCall(0), 1)
 	})
+}
+
+func TestBlockSigVerifier_KeepsOnlyVerifiedSignatures(t *testing.T) {
+	logger := flogging.MustGetLogger("test")
+	configBlockNum := uint64(0)
+
+	var consenters []*common.Consenter
+	for id := uint32(1); id <= 4; id++ {
+		consenters = append(consenters, &common.Consenter{
+			Id: id, MspId: "OrdererMSP", Identity: fmt.Appendf(nil, "identity%d", id),
+		})
+	}
+	// An identity accepts only signatures made by sign over the exact message.
+	sign := func(id string, msg []byte) []byte { return append([]byte(id+" signed "), msg...) }
+	deserializer := &msputilsmock.MSPManager{}
+	deserializer.DeserializeIdentityCalls(func(identity *msppb.Identity) (msp.Identity, error) {
+		name := string(identity.GetCertificate())
+		return newIdentity(
+			&msp.IdentityIdentifier{Mspid: identity.GetMspId(), Id: name},
+			func(msg, sig []byte) error {
+				if !bytes.Equal(sig, sign(name, msg)) {
+					return errors.New("invalid signature")
+				}
+				return nil
+			},
+		), nil
+	})
+
+	commonBlock := &common.Block{
+		Header:   &common.BlockHeader{Number: 5},
+		Metadata: &common.BlockMetadata{Metadata: make([][]byte, len(common.BlockMetadataIndex_name))},
+	}
+	hdr := &state.Header{Num: 10, AvailableCommonBlocks: []*common.Block{commonBlock}}
+	proposal := smartbft_types.Proposal{Header: hdr.Serialize(), Payload: []byte{4, 5, 6}, Metadata: []byte{7, 8, 9}}
+	consenterBlock := state.CreateBlockToAppendFromDecision(10, proposal, nil, []byte{0, 1, 2}, configBlockNum)
+
+	// compoundSig builds the signature of signerID over the proposal and the common block; a part listed in
+	// badParts carries a signature that does not verify.
+	compoundSig := func(signerID uint32, badParts ...int) smartbft_types.Signature {
+		idHeaderBytes := protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: signerID})
+		lastConfigIndex, err := state.GetLastConfigIndexFromConsenterBlock(consenterBlock)
+		require.NoError(t, err)
+		msgs := [][]byte{
+			(&protoutil.MessageToSign{
+				IdentifierHeader: idHeaderBytes,
+				BlockHeader:      protoutil.BlockHeaderBytes(consenterBlock.GetHeader()),
+				OrdererBlockMetadata: protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
+					LastConfig:        &common.LastConfig{Index: lastConfigIndex},
+					ConsenterMetadata: consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
+				}),
+			}).ASN1MarshalOrPanic(),
+			(&protoutil.MessageToSign{
+				IdentifierHeader: idHeaderBytes,
+				BlockHeader:      protoutil.BlockHeaderBytes(commonBlock.GetHeader()),
+				OrdererBlockMetadata: protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
+					LastConfig:        &common.LastConfig{Index: configBlockNum},
+					ConsenterMetadata: commonBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
+				}),
+			}).ASN1MarshalOrPanic(),
+		}
+		values := make([][]byte, len(msgs))
+		for i, msg := range msgs {
+			values[i] = sign(fmt.Sprintf("identity%d", signerID), msg)
+		}
+		for _, i := range badParts {
+			values[i] = []byte("junk")
+		}
+		valuesBytes, err := asn1.Marshal(values)
+		require.NoError(t, err)
+		msgsBytes, err := asn1.Marshal(msgs)
+		require.NoError(t, err)
+		return smartbft_types.Signature{ID: uint64(signerID), Value: valuesBytes, Msg: msgsBytes}
+	}
+
+	valid1, valid3 := compoundSig(1), compoundSig(3)
+	badBlockPart := compoundSig(2, 1)
+	badProposalPart := compoundSig(4, 0)
+	malformed := smartbft_types.Signature{ID: 4, Value: []byte("not asn1"), Msg: []byte("not asn1")}
+	consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = state.DecisionSignaturesToBytes(
+		[]smartbft_types.Signature{valid1, badBlockPart, malformed, valid3, valid1, badProposalPart},
+	)
+
+	newVerifier := func(policy *mocks.FakePolicy) *synchronizer.BlockSigVerifier {
+		return &synchronizer.BlockSigVerifier{
+			Logger:         logger,
+			ConfigBlockNum: configBlockNum,
+			Consenters:     consenters,
+			Policy:         policy,
+			Deserializer:   deserializer,
+		}
+	}
+	identityNames := func(identities []msp.Identity) []string {
+		var names []string
+		for _, identity := range identities {
+			names = append(names, identity.GetIdentifier().Id)
+		}
+		return names
+	}
+
+	t.Run("with data, a signature is kept only if all of its parts verify", func(t *testing.T) {
+		policy := &mocks.FakePolicy{}
+		kept, err := newVerifier(policy).Verify(consenterBlock, true)
+		require.NoError(t, err)
+		require.Equal(t, []smartbft_types.Signature{valid1, valid3}, kept)
+		require.Equal(t, 1, policy.EvaluateIdentitiesCallCount())
+		require.Equal(t, []string{"identity1", "identity3"}, identityNames(policy.EvaluateIdentitiesArgsForCall(0)))
+	})
+
+	t.Run("without data, a signature is kept if its proposal part verifies", func(t *testing.T) {
+		policy := &mocks.FakePolicy{}
+		kept, err := newVerifier(policy).Verify(consenterBlock, false)
+		require.NoError(t, err)
+		require.Equal(t, []smartbft_types.Signature{valid1, badBlockPart, valid3}, kept)
+		require.Equal(t, 1, policy.EvaluateIdentitiesCallCount())
+		require.Equal(t, []string{"identity1", "identity2", "identity3"},
+			identityNames(policy.EvaluateIdentitiesArgsForCall(0)))
+	})
+
+	t.Run("policy error", func(t *testing.T) {
+		policy := &mocks.FakePolicy{}
+		policy.EvaluateIdentitiesReturns(errors.New("not enough signers"))
+		kept, err := newVerifier(policy).Verify(consenterBlock, true)
+		require.ErrorContains(t, err, "not enough signers")
+		require.Nil(t, kept)
+	})
+}
+
+// newIdentity returns an identity that only names itself and verifies signatures with verify.
+func newIdentity(identifier *msp.IdentityIdentifier, verify func(msg, sig []byte) error) *fakes.SigningIdentity {
+	identity := &fakes.SigningIdentity{}
+	identity.GetIdentifierReturns(identifier)
+	identity.VerifyCalls(verify)
+	return identity
+}
+
+// acceptAllDeserializer returns identities that accept every signature, named by their certificate.
+func acceptAllDeserializer() *msputilsmock.MSPManager {
+	deserializer := &msputilsmock.MSPManager{}
+	deserializer.DeserializeIdentityCalls(func(identity *msppb.Identity) (msp.Identity, error) {
+		return newIdentity(
+			&msp.IdentityIdentifier{Mspid: identity.GetMspId(), Id: string(identity.GetCertificate())},
+			func(_, _ []byte) error { return nil },
+		), nil
+	})
+	return deserializer
 }
