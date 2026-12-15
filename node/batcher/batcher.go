@@ -193,6 +193,7 @@ func (b *Batcher) Stop() {
 
 	b.logger.Infof("Stopping batcher node")
 	if currentState != node_utils.StateSoftStopped && currentState != node_utils.StatePendingAdmin {
+		b.metrics.StopMetricsTracker()
 		close(b.stopChan)
 		// The role's broadcasts end with its run, so the role stops before the broadcaster it sends them with.
 		b.batcher.Stop()
@@ -200,7 +201,6 @@ func (b *Batcher) Stop() {
 		b.primaryConnector.Stop()
 		b.running.Wait()
 		b.controlEventBroadcaster.Close()
-		b.metrics.StopMetricsTracker()
 		b.opsSystem.Stop()
 	}
 

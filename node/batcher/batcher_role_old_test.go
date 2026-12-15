@@ -250,7 +250,7 @@ func createBenchBatcher(b *testing.B, shardID arma_types.ShardID, nodeID arma_ty
 				Provider:           "disabled",
 				MetricsLogInterval: 0 * time.Second,
 			},
-		}, batchersInfo, &node_ledger.BatchLedgerMetrics{}, ledger, pool, sugaredLogger),
+		}, batchersInfo, &node_ledger.BatchLedgerMetrics{}, ledger, pool, nil, sugaredLogger),
 	}
 
 	return batcher
@@ -418,7 +418,7 @@ func createTestBatcher(t *testing.T, shardID arma_types.ShardID, nodeID arma_typ
 				Provider:           "disabled",
 				MetricsLogInterval: 0 * time.Second,
 			},
-		}, batchersInfo, &node_ledger.BatchLedgerMetrics{}, ledger, pool, sugaredLogger),
+		}, batchersInfo, &node_ledger.BatchLedgerMetrics{}, ledger, pool, nil, sugaredLogger),
 	}
 
 	return b
