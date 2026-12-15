@@ -9,8 +9,6 @@ package comm
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -222,7 +220,7 @@ func TestSecureOptionsTLSConfig(t *testing.T) {
 }
 
 func TestClientConfigDialOptions_GoodConfig(t *testing.T) {
-	testCerts := LoadTestCerts(t)
+	testCerts := NewTestCerts(t)
 
 	config := ClientConfig{}
 	opts, err := config.DialOptions()
@@ -263,31 +261,25 @@ type TestCerts struct {
 	ServerCert tls.Certificate
 }
 
-func LoadTestCerts(t *testing.T) TestCerts {
+// NewTestCerts creates a CA, a client key pair and a server key pair signed by it.
+func NewTestCerts(t *testing.T) TestCerts {
 	t.Helper()
 
-	var certs TestCerts
-	var err error
-	certs.CAPEM, err = os.ReadFile(filepath.Join("testdata", "certs", "Org1-cert.pem"))
-	if err != nil {
-		t.Fatalf("unexpected error reading root cert for test: %v", err)
-	}
-	certs.CertPEM, err = os.ReadFile(filepath.Join("testdata", "certs", "Org1-client1-cert.pem"))
-	if err != nil {
-		t.Fatalf("unexpected error reading cert for test: %v", err)
-	}
-	certs.KeyPEM, err = os.ReadFile(filepath.Join("testdata", "certs", "Org1-client1-key.pem"))
-	if err != nil {
-		t.Fatalf("unexpected error reading key for test: %v", err)
+	ca, err := tlsgen.NewCA()
+	require.NoError(t, err)
+	clientKeyPair, err := ca.NewClientCertKeyPair()
+	require.NoError(t, err)
+	serverKeyPair, err := ca.NewServerCertKeyPair("localhost", "127.0.0.1", "::1")
+	require.NoError(t, err)
+
+	certs := TestCerts{
+		CAPEM:   ca.CertBytes(),
+		CertPEM: clientKeyPair.Cert,
+		KeyPEM:  clientKeyPair.Key,
 	}
 	certs.ClientCert, err = tls.X509KeyPair(certs.CertPEM, certs.KeyPEM)
-	if err != nil {
-		t.Fatalf("unexpected error loading certificate for test: %v", err)
-	}
-	certs.ServerCert, err = tls.LoadX509KeyPair(
-		filepath.Join("testdata", "certs", "Org1-server1-cert.pem"),
-		filepath.Join("testdata", "certs", "Org1-server1-key.pem"),
-	)
+	require.NoError(t, err)
+	certs.ServerCert, err = tls.X509KeyPair(serverKeyPair.Cert, serverKeyPair.Key)
 	require.NoError(t, err)
 
 	return certs
