@@ -25,13 +25,13 @@ import (
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/config"
 	"github.com/Chaguar/orderer/config/verify"
+	"github.com/Chaguar/orderer/node/batcher/pool"
 	node_config "github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	"github.com/Chaguar/orderer/node/crypto"
 	node_ledger "github.com/Chaguar/orderer/node/ledger"
 	protos "github.com/Chaguar/orderer/node/protos/comm"
 	node_utils "github.com/Chaguar/orderer/node/utils"
-	"github.com/Chaguar/orderer/request"
 	"github.com/hyperledger/SmartBFT/pkg/wal"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
@@ -219,7 +219,7 @@ func (b *Batcher) configureBatcher(
 }
 
 func createMemPool(b *Batcher, config *node_config.BatcherNodeConfig, requestIDFunc func(req []byte) string) MemPool {
-	opts := request.PoolOptions{
+	opts := pool.Options{
 		MaxSize:               config.MemPoolMaxSize,
 		BatchMaxSize:          config.BatchMaxSize,
 		BatchMaxSizeBytes:     config.BatchMaxBytes,
@@ -230,7 +230,7 @@ func createMemPool(b *Batcher, config *node_config.BatcherNodeConfig, requestIDF
 		AutoRemoveTimeout:     config.AutoRemoveTimeout,
 	}
 
-	return request.NewPool(b.logger, requestIDFunc, opts, b)
+	return pool.New(b.logger, requestIDFunc, opts, b)
 }
 
 func batchersFromConfig(config *node_config.BatcherNodeConfig) []node_config.BatcherInfo {

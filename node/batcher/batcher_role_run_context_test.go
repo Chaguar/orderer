@@ -16,8 +16,8 @@ import (
 	arma_types "github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/batcher"
 	"github.com/Chaguar/orderer/node/batcher/mocks"
+	"github.com/Chaguar/orderer/node/batcher/pool"
 	"github.com/Chaguar/orderer/node/consensus/state"
-	"github.com/Chaguar/orderer/request"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -180,7 +180,7 @@ func TestTermChangeDoesNotWaitForSecondStrikeComplaint(t *testing.T) {
 	ledger := &mocks.FakeBatchLedger{}
 	role.Ledger = ledger
 	striker := &strikeComplainer{role: role, complained: make(chan struct{})}
-	pool := request.NewPool(logger, func(req []byte) string { return string(req) }, request.PoolOptions{
+	memPool := pool.New(logger, func(req []byte) string { return string(req) }, pool.Options{
 		MaxSize:               10,
 		BatchMaxSize:          10,
 		BatchMaxSizeBytes:     100000,
@@ -190,8 +190,8 @@ func TestTermChangeDoesNotWaitForSecondStrikeComplaint(t *testing.T) {
 		SecondStrikeThreshold: 100 * time.Millisecond,
 		AutoRemoveTimeout:     10 * time.Second,
 	}, striker)
-	t.Cleanup(pool.Close)
-	role.MemPool = pool
+	t.Cleanup(memPool.Close)
+	role.MemPool = memPool
 
 	role.Start()
 	defer role.Stop()

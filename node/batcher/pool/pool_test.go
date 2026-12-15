@@ -4,7 +4,7 @@ Copyright IBM Corp. All Rights Reserved.
 SPDX-License-Identifier: Apache-2.0
 */
 
-package request
+package pool
 
 import (
 	"context"
@@ -47,7 +47,7 @@ func BenchmarkRequestPool(b *testing.B) {
 
 	requestInspector := &reqInspector{}
 
-	primaryPool := NewPool(sugaredLogger, requestInspector.RequestID, PoolOptions{
+	primaryPool := New(sugaredLogger, requestInspector.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          10000,
@@ -57,7 +57,7 @@ func BenchmarkRequestPool(b *testing.B) {
 		SubmitTimeout:         time.Second * 10,
 	}, &striker{})
 
-	secondaryPool := NewPool(sugaredLogger, requestInspector.RequestID, PoolOptions{
+	secondaryPool := New(sugaredLogger, requestInspector.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          10000,
@@ -136,7 +136,7 @@ func TestRestartPool(t *testing.T) {
 
 	requestInspector := &reqInspector{}
 
-	pool := NewPool(sugaredLogger, requestInspector.RequestID, PoolOptions{
+	pool := New(sugaredLogger, requestInspector.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          10,
@@ -208,7 +208,7 @@ func TestPoolContains(t *testing.T) {
 	sugaredLogger := testutil.CreateLogger(t, 0)
 	requestInspector := &reqInspector{}
 
-	pool := NewPool(sugaredLogger, requestInspector.RequestID, PoolOptions{
+	pool := New(sugaredLogger, requestInspector.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          1000,
@@ -257,7 +257,7 @@ func TestBasicBatching(t *testing.T) {
 	byteReq5 := makeTestRequest("5", "foo-bar-foo-bar-foo")
 
 	inspector := &testRequestInspector{}
-	pool := NewPool(sugaredLogger, inspector.RequestID, PoolOptions{
+	pool := New(sugaredLogger, inspector.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          1,
@@ -307,7 +307,7 @@ func TestBasicBatching(t *testing.T) {
 
 	// change count limit
 
-	pool = NewPool(sugaredLogger, inspector.RequestID, PoolOptions{
+	pool = New(sugaredLogger, inspector.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          2,
@@ -336,7 +336,7 @@ func TestBasicBatching(t *testing.T) {
 
 	// change size limit
 
-	pool = NewPool(sugaredLogger, inspector.RequestID, PoolOptions{
+	pool = New(sugaredLogger, inspector.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          3,
@@ -369,7 +369,7 @@ func TestBatchingWhileSubmitting(t *testing.T) {
 	sugaredLogger := testutil.CreateLogger(t, 0)
 
 	inspector := &testRequestInspector{}
-	pool := NewPool(sugaredLogger, inspector.RequestID, PoolOptions{
+	pool := New(sugaredLogger, inspector.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          100,
@@ -417,7 +417,7 @@ func TestBatchingTimeout(t *testing.T) {
 	sugaredLogger := testutil.CreateLogger(t, 0)
 
 	inspector := &testRequestInspector{}
-	pool := NewPool(sugaredLogger, inspector.RequestID, PoolOptions{
+	pool := New(sugaredLogger, inspector.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          100,
@@ -448,7 +448,7 @@ func TestBatchingTimeout(t *testing.T) {
 func TestBasicPrune(t *testing.T) {
 	sugaredLogger := testutil.CreateLogger(t, 0)
 	insp := &testRequestInspector{}
-	pool := NewPool(sugaredLogger, insp.RequestID, PoolOptions{
+	pool := New(sugaredLogger, insp.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          10,
@@ -530,7 +530,7 @@ func TestBasicPrune(t *testing.T) {
 func TestPrunePermitReclaimAndResubmit(t *testing.T) {
 	sugaredLogger := testutil.CreateLogger(t, 0)
 	insp := &testRequestInspector{}
-	pool := NewPool(sugaredLogger, insp.RequestID, PoolOptions{
+	pool := New(sugaredLogger, insp.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          10,
@@ -573,7 +573,7 @@ func TestPrunePermitReclaimAndResubmit(t *testing.T) {
 func TestPruneAfterClose(t *testing.T) {
 	sugaredLogger := testutil.CreateLogger(t, 0)
 	insp := &testRequestInspector{}
-	pool := NewPool(sugaredLogger, insp.RequestID, PoolOptions{
+	pool := New(sugaredLogger, insp.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          10,
@@ -598,7 +598,7 @@ func TestPruneAfterClose(t *testing.T) {
 func TestRequestCountAfterClose(t *testing.T) {
 	sugaredLogger := testutil.CreateLogger(t, 0)
 	insp := &testRequestInspector{}
-	pool := NewPool(sugaredLogger, insp.RequestID, PoolOptions{
+	pool := New(sugaredLogger, insp.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          10,
@@ -665,7 +665,7 @@ func TestConcurrentRestartAndHalt(t *testing.T) {
 
 	requestInspector := &reqInspector{}
 
-	pool := NewPool(sugaredLogger, requestInspector.RequestID, PoolOptions{
+	pool := New(sugaredLogger, requestInspector.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          100,
@@ -740,7 +740,7 @@ func TestHaltRestartBatching(t *testing.T) {
 	sugaredLogger := testutil.CreateLogger(t, 0)
 
 	inspector := &testRequestInspector{}
-	pool := NewPool(sugaredLogger, inspector.RequestID, PoolOptions{
+	pool := New(sugaredLogger, inspector.RequestID, Options{
 		FirstStrikeThreshold:  time.Second * 5,
 		SecondStrikeThreshold: time.Minute / 2,
 		BatchMaxSize:          5,
@@ -804,7 +804,7 @@ func TestPoolPendingPermitAccounting(t *testing.T) {
 	requestInspector := &reqInspector{}
 
 	newPendingPool := func(t *testing.T, maxSize uint64) *Pool {
-		pool := NewPool(testutil.CreateLogger(t, 0), requestInspector.RequestID, PoolOptions{
+		pool := New(testutil.CreateLogger(t, 0), requestInspector.RequestID, Options{
 			FirstStrikeThreshold:  time.Second * 5,
 			SecondStrikeThreshold: time.Minute / 2,
 			BatchMaxSize:          1000,
@@ -873,7 +873,7 @@ func TestPoolPendingPermitAccounting(t *testing.T) {
 // while it reports itself empty.
 func TestMoveToPendingStoreReleasesFetchedPermits(t *testing.T) {
 	insp := &testRequestInspector{}
-	pool := NewPool(testutil.CreateLogger(t, 0), insp.RequestID, PoolOptions{
+	pool := New(testutil.CreateLogger(t, 0), insp.RequestID, Options{
 		FirstStrikeThreshold:  time.Minute,
 		SecondStrikeThreshold: time.Minute,
 		BatchMaxSize:          10,
@@ -918,7 +918,7 @@ func TestMoveToPendingStoreReleasesFetchedPermits(t *testing.T) {
 
 func newReturnTestPool(t *testing.T) *Pool {
 	insp := &testRequestInspector{}
-	pool := NewPool(testutil.CreateLogger(t, 0), insp.RequestID, PoolOptions{
+	pool := New(testutil.CreateLogger(t, 0), insp.RequestID, Options{
 		FirstStrikeThreshold:  time.Minute,
 		SecondStrikeThreshold: time.Minute,
 		BatchMaxSize:          10,

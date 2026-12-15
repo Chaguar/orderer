@@ -20,10 +20,10 @@ import (
 	arma_types "github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/batcher"
 	"github.com/Chaguar/orderer/node/batcher/mocks"
+	"github.com/Chaguar/orderer/node/batcher/pool"
+	poolmocks "github.com/Chaguar/orderer/node/batcher/pool/mocks"
 	"github.com/Chaguar/orderer/node/config"
 	node_ledger "github.com/Chaguar/orderer/node/ledger"
-	"github.com/Chaguar/orderer/request"
-	request_mocks "github.com/Chaguar/orderer/request/mocks"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -188,7 +188,7 @@ func createBenchBatcher(b *testing.B, shardID arma_types.ShardID, nodeID arma_ty
 
 	requestInspector := &reqInspector{}
 
-	striker := &request_mocks.FakeStriker{}
+	striker := &poolmocks.FakeStriker{}
 	striker.OnFirstStrikeTimeoutStub = func(b []byte) {
 		sugaredLogger.Info("OnFirstStrikeTimeout")
 	}
@@ -196,7 +196,7 @@ func createBenchBatcher(b *testing.B, shardID arma_types.ShardID, nodeID arma_ty
 		sugaredLogger.Warn("OnSecondStrikeTimeout")
 	}
 
-	pool := request.NewPool(sugaredLogger, requestInspector.RequestID, request.PoolOptions{
+	memPool := pool.New(sugaredLogger, requestInspector.RequestID, pool.Options{
 		MaxSize:               1000 * 100,
 		BatchMaxSize:          10000,
 		BatchMaxSizeBytes:     100000,
@@ -231,7 +231,7 @@ func createBenchBatcher(b *testing.B, shardID arma_types.ShardID, nodeID arma_ty
 		BAFCreator:              bafCreator,
 		RequestInspector:        requestInspector,
 		Logger:                  sugaredLogger,
-		MemPool:                 pool,
+		MemPool:                 memPool,
 		ID:                      arma_types.PartyID(nodeID),
 		Threshold:               2,
 		Ledger:                  ledger,
@@ -250,7 +250,7 @@ func createBenchBatcher(b *testing.B, shardID arma_types.ShardID, nodeID arma_ty
 				Provider:           "disabled",
 				MetricsLogInterval: 0 * time.Second,
 			},
-		}, batchersInfo, &node_ledger.BatchLedgerMetrics{}, ledger, pool, nil, sugaredLogger),
+		}, batchersInfo, &node_ledger.BatchLedgerMetrics{}, ledger, memPool, nil, sugaredLogger),
 	}
 
 	return batcher
@@ -261,7 +261,7 @@ func TestBatchersStopSecondaries(t *testing.T) {
 
 	var secondStrikeCount uint32
 
-	striker := &request_mocks.FakeStriker{}
+	striker := &poolmocks.FakeStriker{}
 	striker.OnFirstStrikeTimeoutStub = func(b []byte) {
 	}
 	striker.OnSecondStrikeTimeoutStub = func() {
@@ -271,7 +271,7 @@ func TestBatchersStopSecondaries(t *testing.T) {
 	batchers, _ := createRoleBatchers(t, n)
 	for _, b := range batchers {
 		b.BatchAcker = &mocks.FakeBatchAcker{} // no ack will be received by the primary
-		pool := request.NewPool(b.Logger, b.RequestInspector.RequestID, request.PoolOptions{
+		memPool := pool.New(b.Logger, b.RequestInspector.RequestID, pool.Options{
 			MaxSize:               100 * 1000,
 			BatchMaxSize:          100, // batch can't include all requests
 			BatchMaxSizeBytes:     100000,
@@ -281,7 +281,7 @@ func TestBatchersStopSecondaries(t *testing.T) {
 			SecondStrikeThreshold: time.Second * 2,
 			AutoRemoveTimeout:     time.Minute / 2,
 		}, striker)
-		b.MemPool = pool
+		b.MemPool = memPool
 		b.Start()
 	}
 
@@ -354,7 +354,7 @@ func createRoleBatchers(t *testing.T, n int) ([]*batcher.BatcherRole, <-chan arm
 func createTestBatcher(t *testing.T, shardID arma_types.ShardID, nodeID arma_types.PartyID, batchers []arma_types.PartyID) *batcher.BatcherRole {
 	sugaredLogger := testutil.CreateLogger(t, int(nodeID))
 
-	striker := &request_mocks.FakeStriker{}
+	striker := &poolmocks.FakeStriker{}
 	striker.OnFirstStrikeTimeoutStub = func(b []byte) {
 		sugaredLogger.Info("OnFirstStrikeTimeout")
 	}
@@ -363,7 +363,7 @@ func createTestBatcher(t *testing.T, shardID arma_types.ShardID, nodeID arma_typ
 	}
 
 	requestInspector := &reqInspector{}
-	pool := request.NewPool(sugaredLogger, requestInspector.RequestID, request.PoolOptions{
+	memPool := pool.New(sugaredLogger, requestInspector.RequestID, pool.Options{
 		MaxSize:               1000 * 100,
 		BatchMaxSize:          10000,
 		BatchMaxSizeBytes:     100000,
@@ -398,7 +398,7 @@ func createTestBatcher(t *testing.T, shardID arma_types.ShardID, nodeID arma_typ
 		BAFCreator:              bafCreator,
 		RequestInspector:        requestInspector,
 		Logger:                  sugaredLogger,
-		MemPool:                 pool,
+		MemPool:                 memPool,
 		ID:                      nodeID,
 		Threshold:               2,
 		Ledger:                  ledger,
@@ -418,7 +418,7 @@ func createTestBatcher(t *testing.T, shardID arma_types.ShardID, nodeID arma_typ
 				Provider:           "disabled",
 				MetricsLogInterval: 0 * time.Second,
 			},
-		}, batchersInfo, &node_ledger.BatchLedgerMetrics{}, ledger, pool, nil, sugaredLogger),
+		}, batchersInfo, &node_ledger.BatchLedgerMetrics{}, ledger, memPool, nil, sugaredLogger),
 	}
 
 	return b

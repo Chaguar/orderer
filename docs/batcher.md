@@ -316,7 +316,7 @@ each holding the batches that party created while it was primary.*
 | Request and batch verification | [`requests_inspector_verifier.go`](../node/batcher/requests_inspector_verifier.go) |
 | Sending BAFs and complaints to the consenters | [`control_event_broadcaster.go`](../node/batcher/control_event_broadcaster.go), [`common/controlevent/sender.go`](../common/controlevent/sender.go) |
 | Acks and forwarded requests to the primary | [`primary_connector.go`](../node/batcher/primary_connector.go), [`primary_link.go`](../node/batcher/primary_link.go) |
-| Memory pool: batch store, pending store, strikes | [`request/`](../request) |
+| Memory pool: batch store, pending store, strikes | [`node/batcher/pool/`](../node/batcher/pool) |
 | Batch ledger array | [`node/ledger/batch_ledger_array.go`](../node/ledger/batch_ledger_array.go) |
 | Metrics | [`metrics.go`](../node/batcher/metrics.go) |
 

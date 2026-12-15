@@ -123,7 +123,7 @@ Reconfiguration (membership, identity, endpoints, params) flows through new conf
 - `node/ledger`, `common/ledger` — block/batch ledger storage (block files, with a Pebble block index).
 - `node/delivery`, `common/deliver`, `common/deliverclient` — Deliver API server + client.
 - `common/types` — core domain types shared across roles (batches, BAFs, batched requests).
-- `request/` — the batcher's router-side request pool/batching internals (pending, buckets, batch store).
+- `node/batcher/pool` — the batcher's router-side request pool/batching internals (pending, buckets, batch store).
 - `common/` — cross-cutting infra: `policy`, `msputils`, `requestfilter`, `monitoring`,
   `operations` (ops/metrics endpoint), `fabhttp` (HTTP server for it), `synchronizer` (shared
   state-sync), `configstore`, `configack` (config-ack sender/receiver to consenters),

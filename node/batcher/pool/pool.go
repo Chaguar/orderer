@@ -4,7 +4,7 @@ Copyright IBM Corp. All Rights Reserved.
 SPDX-License-Identifier: Apache-2.0
 */
 
-package request
+package pool
 
 import (
 	"context"
@@ -40,7 +40,7 @@ type Pool struct {
 	pending         *PendingStore
 	logger          *flogging.FabricLogger
 	inspector       RequestInspector
-	options         PoolOptions
+	options         Options
 	striker         Striker
 	batchStore      *BatchStore
 	semaphore       *semaphore.Weighted
@@ -68,8 +68,8 @@ func (i *inspector) RequestID(req []byte) string {
 	return i.requestIDFunc(req)
 }
 
-// PoolOptions is the pool configuration
-type PoolOptions struct {
+// Options is the pool configuration.
+type Options struct {
 	MaxSize               uint64
 	BatchMaxSize          uint32
 	BatchMaxSizeBytes     uint32
@@ -80,8 +80,8 @@ type PoolOptions struct {
 	AutoRemoveTimeout     time.Duration
 }
 
-// NewPool constructs a new requests pool
-func NewPool(logger *flogging.FabricLogger, requestIDFunc func(req []byte) string, options PoolOptions, striker Striker) *Pool {
+// New constructs a new requests pool.
+func New(logger *flogging.FabricLogger, requestIDFunc func(req []byte) string, options Options, striker Striker) *Pool {
 	rp := &Pool{
 		logger:    logger,
 		inspector: NewInspector(requestIDFunc),

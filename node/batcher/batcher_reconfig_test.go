@@ -28,11 +28,11 @@ import (
 	"github.com/Chaguar/orderer/config"
 	"github.com/Chaguar/orderer/config/generate"
 	"github.com/Chaguar/orderer/node/batcher"
+	"github.com/Chaguar/orderer/node/batcher/pool"
 	node_config "github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	protos "github.com/Chaguar/orderer/node/protos/comm"
 	node_utils "github.com/Chaguar/orderer/node/utils"
-	"github.com/Chaguar/orderer/request"
 	"github.com/Chaguar/orderer/testutil"
 	cfgutil "github.com/Chaguar/orderer/testutil/configutil"
 	"github.com/Chaguar/orderer/testutil/tx"
@@ -220,7 +220,7 @@ func TestBatcherReconfigRequestMaxBytesRejectsOversizedRequests(t *testing.T) {
 	require.Empty(t, resp.Error)
 }
 
-// noopStriker is a request.Striker that ignores strike timeouts; the pruning test does not exercise the strike
+// noopStriker is a pool.Striker that ignores strike timeouts; the pruning test does not exercise the strike
 // callbacks.
 type noopStriker struct{}
 
@@ -263,7 +263,7 @@ func TestBatcherReconfigMempoolPruneDropsInvalidRequests(t *testing.T) {
 	logger := testutil.CreateLogger(t, int(parties[0]))
 
 	// build a request pool wired with the same options the batcher's memory pool uses
-	opts := request.PoolOptions{
+	opts := pool.Options{
 		MaxSize:               batcherConfig.MemPoolMaxSize,
 		BatchMaxSize:          batcherConfig.BatchMaxSize,
 		BatchMaxSizeBytes:     batcherConfig.BatchMaxBytes,
@@ -273,11 +273,11 @@ func TestBatcherReconfigMempoolPruneDropsInvalidRequests(t *testing.T) {
 		SecondStrikeThreshold: batcherConfig.SecondStrikeThreshold,
 		AutoRemoveTimeout:     batcherConfig.AutoRemoveTimeout,
 	}
-	pool := request.NewPool(logger, batcher.DefaultRequestID, opts, noopStriker{})
-	pool.Restart(true)
-	defer pool.Close()
+	memPool := pool.New(logger, batcher.DefaultRequestID, opts, noopStriker{})
+	memPool.Restart(true)
+	defer memPool.Close()
 
-	riv := batcher.NewRequestsInspectorVerifier(logger, batcherConfig, nil, batcher.DefaultRequestID, pool)
+	riv := batcher.NewRequestsInspectorVerifier(logger, batcherConfig, nil, batcher.DefaultRequestID, memPool)
 
 	// requests are stored in the pool as marshaled envelopes, exactly as the batcher stores them when submitting
 	makeReq := func(payload []byte, signature []byte) []byte {
@@ -310,17 +310,17 @@ func TestBatcherReconfigMempoolPruneDropsInvalidRequests(t *testing.T) {
 
 	// submit all requests into the pool
 	for _, r := range append(append([][]byte{}, validReqs...), invalidReqs...) {
-		require.NoError(t, pool.Submit(r))
+		require.NoError(t, memPool.Submit(r))
 	}
-	require.Equal(t, int64(len(validReqs)+len(invalidReqs)), pool.RequestCount())
+	require.Equal(t, int64(len(validReqs)+len(invalidReqs)), memPool.RequestCount())
 
 	// prune the pool with the request verifier, exactly as the batcher does on a live reconfiguration
-	pool.Prune(riv.VerifyRequest)
+	memPool.Prune(riv.VerifyRequest)
 
 	// only the valid requests remain; the invalid ones were dropped
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	remaining, _ := pool.NextRequests(ctx)
+	remaining, _ := memPool.NextRequests(ctx)
 	require.Len(t, remaining, len(validReqs))
 	for _, r := range remaining {
 		require.NoError(t, riv.VerifyRequest(r))

@@ -4,7 +4,7 @@ Copyright IBM Corp. All Rights Reserved.
 SPDX-License-Identifier: Apache-2.0
 */
 
-package request_test
+package pool_test
 
 import (
 	"crypto/sha256"
@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Chaguar/orderer/request"
-	"github.com/Chaguar/orderer/request/mocks"
+	"github.com/Chaguar/orderer/node/batcher/pool"
+	"github.com/Chaguar/orderer/node/batcher/pool/mocks"
 	"github.com/Chaguar/orderer/testutil"
 
 	"github.com/stretchr/testify/assert"
@@ -39,7 +39,7 @@ func TestPending(t *testing.T) {
 	start := time.Now()
 	ticker := time.NewTicker(time.Millisecond * 100)
 
-	ps := &request.PendingStore{
+	ps := &pool.PendingStore{
 		ReqIDLifetime:   time.Second * 10,
 		ReqIDGCInterval: time.Second,
 		Logger:          sugaredLogger,
@@ -119,7 +119,7 @@ func TestPendingStoreContains(t *testing.T) {
 	ticker := time.NewTicker(time.Millisecond * 100)
 	defer ticker.Stop()
 
-	ps := &request.PendingStore{
+	ps := &pool.PendingStore{
 		ReqIDLifetime:         time.Second * 10,
 		ReqIDGCInterval:       time.Second,
 		Logger:                sugaredLogger,
@@ -171,7 +171,7 @@ func TestGetAll(t *testing.T) {
 	start := time.Now()
 	ticker := time.NewTicker(time.Millisecond * 100)
 
-	ps := &request.PendingStore{
+	ps := &pool.PendingStore{
 		ReqIDLifetime:   time.Second * 10,
 		ReqIDGCInterval: time.Second,
 		Logger:          sugaredLogger,
@@ -215,7 +215,7 @@ func TestBasicStrikes(t *testing.T) {
 
 	striker := &mocks.FakeStriker{}
 
-	ps := &request.PendingStore{
+	ps := &pool.PendingStore{
 		ReqIDLifetime:   time.Second * 10,
 		ReqIDGCInterval: time.Second,
 		Logger:          sugaredLogger,
@@ -262,7 +262,7 @@ func TestMultipleStopCalls(t *testing.T) {
 	ticker := time.NewTicker(time.Millisecond * 100)
 	defer ticker.Stop()
 
-	ps := &request.PendingStore{
+	ps := &pool.PendingStore{
 		ReqIDLifetime:         time.Second * 10,
 		ReqIDGCInterval:       time.Second,
 		Logger:                sugaredLogger,
@@ -310,7 +310,7 @@ func TestStopFollowedByReset(t *testing.T) {
 	var firstStrikeCount atomic.Int32
 	var secondStrikeCount atomic.Int32
 
-	ps := &request.PendingStore{
+	ps := &pool.PendingStore{
 		ReqIDLifetime:   time.Second * 10,
 		ReqIDGCInterval: time.Second,
 		Logger:          sugaredLogger,
@@ -372,7 +372,7 @@ func TestConcurrentStopAndClose(t *testing.T) {
 	ticker := time.NewTicker(time.Millisecond * 100)
 	defer ticker.Stop()
 
-	ps := &request.PendingStore{
+	ps := &pool.PendingStore{
 		ReqIDLifetime:         time.Second * 10,
 		ReqIDGCInterval:       time.Second,
 		Logger:                sugaredLogger,
@@ -443,7 +443,7 @@ func TestStopPreventsEpochProcessing(t *testing.T) {
 
 	var firstStrikeCount atomic.Int32
 
-	ps := &request.PendingStore{
+	ps := &pool.PendingStore{
 		ReqIDLifetime:   time.Second * 10,
 		ReqIDGCInterval: time.Second,
 		Logger:          sugaredLogger,
@@ -490,7 +490,7 @@ func TestStopAfterClose(t *testing.T) {
 	ticker := time.NewTicker(time.Millisecond * 100)
 	defer ticker.Stop()
 
-	ps := &request.PendingStore{
+	ps := &pool.PendingStore{
 		ReqIDLifetime:         time.Second * 10,
 		ReqIDGCInterval:       time.Second,
 		Logger:                sugaredLogger,
@@ -522,11 +522,11 @@ func TestStopAfterClose(t *testing.T) {
 	// If we got here without panic or deadlock, test passed
 }
 
-func newTestPendingStore(t *testing.T, onDelete func(key string)) *request.PendingStore {
+func newTestPendingStore(t *testing.T, onDelete func(key string)) *pool.PendingStore {
 	ticker := time.NewTicker(time.Millisecond * 100)
 	t.Cleanup(ticker.Stop)
 
-	ps := &request.PendingStore{
+	ps := &pool.PendingStore{
 		ReqIDLifetime:         time.Second * 10,
 		ReqIDGCInterval:       time.Second,
 		Logger:                testutil.CreateLogger(t, 0),
@@ -697,10 +697,10 @@ func TestPendingStoreSubmitRacingRemove(t *testing.T) {
 // newCountingStrikeStore creates a pending store, not started yet, whose first-strike callback counts its calls and the
 // calls running at once, and runs hold for each call. The store ticks every epoch / 2, and an epoch ends at the first
 // tick more than Epoch after the last one, so epochs last about 1.5 Epoch.
-func newCountingStrikeStore(t *testing.T, epoch, firstStrike, secondStrike time.Duration, calls, running, maxRunning *atomic.Int32, hold func()) *request.PendingStore {
+func newCountingStrikeStore(t *testing.T, epoch, firstStrike, secondStrike time.Duration, calls, running, maxRunning *atomic.Int32, hold func()) *pool.PendingStore {
 	ticker := time.NewTicker(epoch / 2)
 	t.Cleanup(ticker.Stop)
-	ps := &request.PendingStore{
+	ps := &pool.PendingStore{
 		ReqIDLifetime:   time.Minute,
 		ReqIDGCInterval: time.Minute,
 		Logger:          testutil.CreateLogger(t, 0),
@@ -725,7 +725,7 @@ func newCountingStrikeStore(t *testing.T, epoch, firstStrike, secondStrike time.
 	return ps
 }
 
-func submitNumbered(t *testing.T, ps *request.PendingStore, n uint64) {
+func submitNumbered(t *testing.T, ps *pool.PendingStore, n uint64) {
 	req := make([]byte, 8)
 	binary.BigEndian.PutUint64(req, n)
 	require.NoError(t, ps.Submit(req))
@@ -760,11 +760,11 @@ func TestPendingStoreForwardingOfAStrikeStopsAtTheSecondStrike(t *testing.T) {
 func TestPendingStoreForwardingOfAStrikeStopsAtResetStopOrClose(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		end  func(ps *request.PendingStore)
+		end  func(ps *pool.PendingStore)
 	}{
-		{name: "reset", end: func(ps *request.PendingStore) { ps.ResetTimestamps() }},
-		{name: "stop", end: func(ps *request.PendingStore) { ps.Stop() }},
-		{name: "close", end: func(ps *request.PendingStore) { ps.Close() }},
+		{name: "reset", end: func(ps *pool.PendingStore) { ps.ResetTimestamps() }},
+		{name: "stop", end: func(ps *pool.PendingStore) { ps.Stop() }},
+		{name: "close", end: func(ps *pool.PendingStore) { ps.Close() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gate := make(chan struct{})
