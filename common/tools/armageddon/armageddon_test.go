@@ -135,7 +135,7 @@ func TestLoadStepsAndReceive(t *testing.T) {
 	// 2.
 	armageddon := armageddon.NewCLI()
 	sampleConfigPath := fabric.GetDevConfigDir()
-	armageddon.Run([]string{"generate", "--config", configPath, "--output", dir, "--useTLS", "--sampleConfigPath", sampleConfigPath})
+	armageddon.Run([]string{"generate", "--config", configPath, "--output", dir, "--sampleConfigPath", sampleConfigPath})
 
 	// 3.
 	// compile arma

@@ -63,12 +63,6 @@ type TxDetails struct {
 	Type                            common.HeaderType
 }
 
-type BlockDetails struct {
-	BlockNum     uint64
-	PreviousHash []byte
-	Txs          []*TxDetails
-}
-
 //go:generate counterfeiter -o fakes/signing_identity.go --fake-name SigningIdentity . signingIdentity
 //lint:ignore U1000 used to generate mock
 type signingIdentity interface {
@@ -105,18 +99,6 @@ func NewBlockGenerator(t *testing.T, ledgerID string, signTxs bool) (*BlockGener
 // NextBlock constructs next block in sequence that includes a number of transactions - one per simulationResults
 func (bg *BlockGenerator) NextBlock(simulationResults [][]byte) *common.Block {
 	block := ConstructBlock(bg.t, bg.blockNum, bg.previousHash, simulationResults, bg.signTxs)
-	bg.blockNum++
-	bg.previousHash = protoutil.BlockHeaderHash(block.Header)
-	return block
-}
-
-// NextBlockWithTxid constructs next block in sequence that includes a number of transactions - one per simulationResults
-func (bg *BlockGenerator) NextBlockWithTxid(simulationResults [][]byte, txids []string) *common.Block {
-	// Length of simulationResults should be same as the length of txids.
-	if len(simulationResults) != len(txids) {
-		return nil
-	}
-	block := ConstructBlockWithTxid(bg.t, bg.blockNum, bg.previousHash, simulationResults, txids, bg.signTxs)
 	bg.blockNum++
 	bg.previousHash = protoutil.BlockHeaderHash(block.Header)
 	return block
@@ -213,64 +195,6 @@ func ConstructTransactionFromTxDetails(txDetails *TxDetails, sign bool) (*common
 	return txEnv, txID, err
 }
 
-func ConstructBlockFromBlockDetails(t *testing.T, blockDetails *BlockDetails, sign bool) *common.Block {
-	var envs []*common.Envelope
-	for _, txDetails := range blockDetails.Txs {
-		env, _, err := ConstructTransactionFromTxDetails(txDetails, sign)
-		if err != nil {
-			t.Fatalf("ConstructTestTransaction failed, err %s", err)
-		}
-		envs = append(envs, env)
-	}
-	return NewBlock(envs, blockDetails.BlockNum, blockDetails.PreviousHash)
-}
-
-func ConstructBlockWithTxid(
-	t *testing.T,
-	blockNum uint64,
-	previousHash []byte,
-	simulationResults [][]byte,
-	txids []string,
-	sign bool,
-) *common.Block {
-	return ConstructBlockWithTxidHeaderType(
-		t,
-		blockNum,
-		previousHash,
-		simulationResults,
-		txids,
-		sign,
-		common.HeaderType_ENDORSER_TRANSACTION,
-	)
-}
-
-func ConstructBlockWithTxidHeaderType(
-	t *testing.T,
-	blockNum uint64,
-	previousHash []byte,
-	simulationResults [][]byte,
-	txids []string,
-	sign bool,
-	headerType common.HeaderType,
-) *common.Block {
-	envs := []*common.Envelope{}
-	for i := 0; i < len(simulationResults); i++ {
-		env, _, err := ConstructTransactionWithHeaderType(
-			t,
-			simulationResults[i],
-			txids[i],
-			sign,
-			headerType,
-		)
-		if err != nil {
-			t.Fatalf("ConstructTestTransaction failed, err %s", err)
-		}
-		env.Signature = []byte{1, 2, 3}
-		envs = append(envs, env)
-	}
-	return NewBlock(envs, blockNum, previousHash)
-}
-
 // ConstructBlock constructs a single block
 func ConstructBlock(
 	t *testing.T,
@@ -314,15 +238,6 @@ func ConstructTestBlocks(t *testing.T, numBlocks int) []*common.Block {
 	return append(blocks, bg.NextTestBlocks(numBlocks-1)...)
 }
 
-// ConstructBytesProposalResponsePayload constructs a ProposalResponse byte with given chaincode version and simulationResults for testing
-func ConstructBytesProposalResponsePayload(version string, simulationResults []byte) ([]byte, error) {
-	ccid := &pb.ChaincodeID{
-		Name:    "foo",
-		Version: version,
-	}
-	return constructBytesProposalResponsePayload("testchannelid", ccid, nil, simulationResults)
-}
-
 func NewBlock(env []*common.Envelope, blockNum uint64, previousHash []byte) *common.Block {
 	block := protoutil.NewBlock(blockNum, previousHash)
 	for i := 0; i < len(env); i++ {
@@ -335,26 +250,6 @@ func NewBlock(env []*common.Envelope, blockNum uint64, previousHash []byte) *com
 	block.Metadata.Metadata[common.BlockMetadataIndex_TRANSACTIONS_FILTER] = xcommon_txflags.NewWithValues(len(env), pb.TxValidationCode_VALID)
 
 	return block
-}
-
-// constructBytesProposalResponsePayload constructs a ProposalResponsePayload byte for tests with a default signer.
-func constructBytesProposalResponsePayload(channelID string, ccid *pb.ChaincodeID, pResponse *pb.Response, simulationResults []byte) ([]byte, error) {
-	ss, err := signer.Serialize()
-	if err != nil {
-		return nil, err
-	}
-
-	prop, _, err := protoutil.CreateChaincodeProposal(common.HeaderType_ENDORSER_TRANSACTION, channelID, &pb.ChaincodeInvocationSpec{ChaincodeSpec: &pb.ChaincodeSpec{ChaincodeId: ccid}}, ss)
-	if err != nil {
-		return nil, err
-	}
-
-	presp, err := protoutil.CreateProposalResponse(prop.Header, prop.Payload, pResponse, simulationResults, nil, ccid, signer)
-	if err != nil {
-		return nil, err
-	}
-
-	return presp.Payload, nil
 }
 
 // ConstructSignedTxEnvWithDefaultSigner constructs a transaction envelop for tests with a default signer.
@@ -481,40 +376,4 @@ func ConstructSignedTxEnv(
 		return nil, "", err
 	}
 	return env, txid, nil
-}
-
-func SetTxID(t *testing.T, block *common.Block, txNum int, txID string) {
-	envelopeBytes := block.Data.Data[txNum]
-	envelope, err := protoutil.UnmarshalEnvelope(envelopeBytes)
-	if err != nil {
-		t.Fatalf("error unmarshalling envelope: %s", err)
-	}
-
-	payload, err := protoutil.UnmarshalPayload(envelope.Payload)
-	if err != nil {
-		t.Fatalf("error getting payload from envelope: %s", err)
-	}
-
-	channelHeader, err := protoutil.UnmarshalChannelHeader(payload.Header.ChannelHeader)
-	if err != nil {
-		t.Fatalf("error unmarshalling channel header: %s", err)
-	}
-	channelHeader.TxId = txID
-	channelHeaderBytes, err := proto.Marshal(channelHeader)
-	if err != nil {
-		t.Fatalf("error marshaling channel header: %s", err)
-	}
-	payload.Header.ChannelHeader = channelHeaderBytes
-
-	payloadBytes, err := proto.Marshal(payload)
-	if err != nil {
-		t.Fatalf("error marshaling payload: %s", err)
-	}
-
-	envelope.Payload = payloadBytes
-	envelopeBytes, err = proto.Marshal(envelope)
-	if err != nil {
-		t.Fatalf("error marshaling envelope: %s", err)
-	}
-	block.Data.Data[txNum] = envelopeBytes
 }

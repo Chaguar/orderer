@@ -31,8 +31,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-//go:generate mockery --dir . --name ClusterStepStream --case underscore --output ./mocks/
-
 // ClusterStepStream defines the gRPC stream for sending
 // transactions, and receiving corresponding responses
 type ClusterStepStream interface {

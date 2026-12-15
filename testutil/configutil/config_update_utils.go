@@ -676,39 +676,8 @@ func (c *ConfigUpdateBuilder) appendGroupsOrgKnownCerts(t *testing.T, groupsMapP
 	return c.createConfigUpdate(t, c.configData)
 }
 
-func (c *ConfigUpdateBuilder) GetPartyCACerts(t *testing.T, partyID types.PartyID) [][]string {
-	partiesConfig := getNestedJSONValue(t, c.configData, partiesConfigPath...)
-	partiesConfigList := partiesConfig.([]any)
-
-	found := false
-	var caCerts [][]string
-	for _, party := range partiesConfigList {
-		partyMap := party.(map[string]any)
-		if uint32(partyID) == uint32(partyMap["PartyID"].(float64)) {
-			for _, cert := range partyMap["CACerts"].([]any) {
-				caCerts = append(caCerts, []string{cert.(string)})
-			}
-			found = true
-			break
-		}
-	}
-
-	require.True(t, found, "PartyID %d not found in PartiesConfig", partyID)
-	require.NotNil(t, caCerts, "CACerts not found for PartyID %d", partyID)
-	return caCerts
-}
-
 func (c *ConfigUpdateBuilder) UpdateMSPRootCerts(t *testing.T, partyID types.PartyID, rootCerts [][]byte) []byte {
 	overwriteNestedJSONValue(t, c.configData, rootCerts, "channel_group", "groups", "Orderer", "groups", fmt.Sprintf("org%d", partyID), "values", "MSP", "value", "config", "root_certs")
-	return c.createConfigUpdate(t, c.configData)
-}
-
-func (c *ConfigUpdateBuilder) AppendMSPRootCerts(t *testing.T, partyID types.PartyID, rootCerts [][]byte) []byte {
-	orgRootCerts := getNestedJSONValue(t, c.configData, "channel_group", "groups", "Orderer", "groups", fmt.Sprintf("org%d", partyID), "values", "MSP", "value", "config", "root_certs").([]any)
-	for _, cert := range rootCerts {
-		orgRootCerts = append(orgRootCerts, cert)
-	}
-	overwriteNestedJSONValue(t, c.configData, orgRootCerts, "channel_group", "groups", "Orderer", "groups", fmt.Sprintf("org%d", partyID), "values", "MSP", "value", "config", "root_certs")
 	return c.createConfigUpdate(t, c.configData)
 }
 
@@ -719,20 +688,6 @@ func (c *ConfigUpdateBuilder) UpdateMSPNodeOUsCertificate(t *testing.T, partyID 
 	org, ok := getNestedJSONValue(t, c.configData, "channel_group", "groups", "Orderer", "groups", fmt.Sprintf("org%d", partyID)).(map[string]any)
 	require.True(t, ok, "orderer org of party %d not found", partyID)
 	retargetNodeOUs(t, org, caCert)
-	return c.createConfigUpdate(t, c.configData)
-}
-
-func (c *ConfigUpdateBuilder) UpdateMSPTLSRootCerts(t *testing.T, partyID types.PartyID, tlsCerts [][]byte) []byte {
-	overwriteNestedJSONValue(t, c.configData, tlsCerts, "channel_group", "groups", "Orderer", "groups", fmt.Sprintf("org%d", partyID), "values", "MSP", "value", "config", "tls_root_certs")
-	return c.createConfigUpdate(t, c.configData)
-}
-
-func (c *ConfigUpdateBuilder) AppendMSPTLSRootCerts(t *testing.T, partyID types.PartyID, tlsCerts [][]byte) []byte {
-	orgTlsCerts := getNestedJSONValue(t, c.configData, "channel_group", "groups", "Orderer", "groups", fmt.Sprintf("org%d", partyID), "values", "MSP", "value", "config", "tls_root_certs").([]any)
-	for _, cert := range tlsCerts {
-		orgTlsCerts = append(orgTlsCerts, cert)
-	}
-	overwriteNestedJSONValue(t, c.configData, orgTlsCerts, "channel_group", "groups", "Orderer", "groups", fmt.Sprintf("org%d", partyID), "values", "MSP", "value", "config", "tls_root_certs")
 	return c.createConfigUpdate(t, c.configData)
 }
 

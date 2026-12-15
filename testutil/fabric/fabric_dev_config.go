@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"testing"
 
 	"github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/msp/mgmt"
@@ -92,9 +91,4 @@ func LoadMSPSetupForTesting() error {
 	}
 
 	return nil
-}
-
-func SetDevFabricConfigPath(t *testing.T) {
-	t.Helper()
-	t.Setenv("FABRIC_CFG_PATH", GetDevConfigDir())
 }

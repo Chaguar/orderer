@@ -8,20 +8,10 @@ package blockledger
 
 import (
 	"github.com/Chaguar/common/protoutil"
-	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	cb "github.com/hyperledger/fabric-protos-go-apiv2/common"
 	ab "github.com/hyperledger/fabric-protos-go-apiv2/orderer"
 	"google.golang.org/protobuf/proto"
 )
-
-var logger = flogging.MustGetLogger("common.ledger.blockledger.util")
-
-var closedChan chan struct{}
-
-func init() {
-	closedChan = make(chan struct{})
-	close(closedChan)
-}
 
 // NotFoundErrorIterator simply always returns an error of cb.Status_NOT_FOUND,
 // and is generally useful for implementations of the Reader interface
@@ -30,11 +20,6 @@ type NotFoundErrorIterator struct{}
 // Next returns nil, cb.Status_NOT_FOUND
 func (nfei *NotFoundErrorIterator) Next() (*cb.Block, cb.Status) {
 	return nil, cb.Status_NOT_FOUND
-}
-
-// ReadyChan returns a closed channel
-func (nfei *NotFoundErrorIterator) ReadyChan() <-chan struct{} {
-	return closedChan
 }
 
 // Close does nothing
@@ -52,11 +37,6 @@ type GoneErrorIterator struct{}
 // Next returns nil, StatusGone
 func (*GoneErrorIterator) Next() (*cb.Block, cb.Status) {
 	return nil, StatusGone
-}
-
-// ReadyChan returns a closed channel
-func (*GoneErrorIterator) ReadyChan() <-chan struct{} {
-	return closedChan
 }
 
 // Close does nothing
@@ -120,9 +100,4 @@ func GetBlock(rl Reader, index uint64) *cb.Block {
 		return nil
 	}
 	return block
-}
-
-func GetBlockByNumber(rl Reader, blockNum uint64) (*cb.Block, error) {
-	logger.Debugw("Retrieving block", "blockNum", blockNum)
-	return rl.RetrieveBlockByNumber(blockNum)
 }

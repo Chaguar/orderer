@@ -7,7 +7,6 @@ SPDX-License-Identifier: Apache-2.0
 package assembler_test
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"testing"
@@ -162,10 +161,6 @@ func (sb *stubBatcher) Restart() {
 		}
 		sb.logger.Infof("StubBatcher network service on %s has been stopped", address)
 	}()
-}
-
-func (sb *stubBatcher) Broadcast(stream orderer.AtomicBroadcast_BroadcastServer) error {
-	return errors.New("not implemented")
 }
 
 // AdmitOnly makes the stub serve only a request signed with one of signCerts.

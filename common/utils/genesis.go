@@ -46,11 +46,6 @@ func EmptyGenesisBlock(channelID string) *common.Block {
 	return block
 }
 
-// EmptyGenesisBlockBytes constructs and returns an empty, marshalled, genesis block for a given channel ID.
-func EmptyGenesisBlockBytes(channelID string) []byte {
-	return protoutil.MarshalOrPanic(EmptyGenesisBlock(channelID))
-}
-
 // GenesisBlockMetadataBytes returns the serialized metadata for the genesis block using protobuf.
 func GenesisBlockMetadataBytes() []byte {
 	md := &stateprotos.AssemblerBlockMetadata{

@@ -32,3 +32,5 @@ Parties:
     BatchersEndpoints:
       - "9.148.245.13:8014"
       - "9.148.244.153:8015"
+UseTLSRouter: "mTLS"
+UseTLSAssembler: "mTLS"

@@ -11,10 +11,7 @@ import (
 	"fmt"
 
 	"github.com/hyperledger/fabric-protos-go-apiv2/orderer"
-	"google.golang.org/protobuf/proto"
 )
-
-//go:generate mockery --dir . --name Communicator --case underscore --output ./mocks/
 
 // Communicator defines communication for a consenter
 type Communicator interface {
@@ -29,14 +26,6 @@ type Communicator interface {
 	// Shutdown shuts down the communicator
 	Shutdown()
 }
-
-// ChannelExtractor extracts the channel of a given message,
-// or returns an empty string if that's not possible
-type ChannelExtractor interface {
-	TargetChannel(message proto.Message) string
-}
-
-//go:generate mockery --dir . --name Handler --case underscore --output ./mocks/
 
 // Handler handles Step() and Submit() requests and returns a corresponding response
 type Handler interface {
@@ -74,9 +63,7 @@ func (rm RemoteNode) String() string {
 		rm.ID, rm.Endpoint, DERtoPEM(rm.ServerTLSCert), DERtoPEM(rm.ClientTLSCert), rm.ServerRootCA)
 }
 
-// StepClientStream
-//
-//go:generate mockery --dir . --name StepClientStream --case underscore --output ./mocks/
+// StepClientStream sends Step requests to a remote cluster member and receives its responses.
 type StepClientStream interface {
 	Send(request *orderer.StepRequest) error
 	Recv() (*orderer.StepResponse, error)
