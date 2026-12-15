@@ -15,6 +15,7 @@ import (
 	"github.com/hyperledger/fabric-lib-go/bccsp"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/Chaguar/common/common/configtx"
 	"github.com/Chaguar/common/protoutil"
@@ -50,6 +51,10 @@ type CloneableUpdatableBlockVerifier interface {
 // - full blocks, which are verified using the VerifyBlock method, or
 // - block attestations (a header+metadata, with nil data) which are verified using the VerifyBlockAttestation method.
 // In both cases, config blocks must arrive in full.
+//
+// It verifies blocks as Arma signs them: the consenters' signed OrdererBlockMetadata must carry the block's ORDERER
+// metadata as its ConsenterMetadata, and the block's LAST_CONFIG metadata must hold the signed last config index.
+// Blocks from a Fabric orderer, whose ConsenterMetadata is the consensus metadata instead, do not pass.
 type BlockVerificationAssistant struct {
 	channelID string
 
@@ -263,6 +268,10 @@ func (a *BlockVerificationAssistant) VerifyBlock(block *common.Block) error {
 			block.Header.Number, a.channelID, hex.EncodeToString(block.Header.DataHash), hex.EncodeToString(dataHash))
 	}
 
+	if err := a.verifyOrdererMetadata(block); err != nil {
+		return err
+	}
+
 	err = a.sigVerifierFunc(block.Header, block.Metadata)
 	if err != nil {
 		return err
@@ -283,6 +292,10 @@ func (a *BlockVerificationAssistant) VerifyBlockAttestation(block *common.Block)
 	}
 
 	if err := a.verifyMetadata(block); err != nil {
+		return err
+	}
+
+	if err := a.verifyOrdererMetadata(block); err != nil {
 		return err
 	}
 
@@ -308,6 +321,68 @@ func (a *BlockVerificationAssistant) verifyMetadata(block *common.Block) error {
 	}
 
 	return nil
+}
+
+// verifyOrdererMetadata checks that the block's ORDERER and LAST_CONFIG metadata are the ones the consenters signed.
+// The consenters sign the block header together with an OrdererBlockMetadata, which is stored as the Value of the
+// block's SIGNATURES metadata. The signature check covers that Value, but not the ORDERER and LAST_CONFIG metadata,
+// which is what a node reads back (e.g. the assembler's batch ID and decision position). So, as the consenter does
+// with the messages it verifies, we rebuild the OrdererBlockMetadata from the block's ORDERER metadata and the last
+// config index we track, and require it to match the signed Value byte for byte; and we require the LAST_CONFIG
+// metadata to hold the same last config index.
+func (a *BlockVerificationAssistant) verifyOrdererMetadata(block *common.Block) error {
+	blockNum := block.Header.Number
+	md, err := protoutil.GetMetadataFromBlock(block, common.BlockMetadataIndex_SIGNATURES)
+	if err != nil {
+		return fmt.Errorf("failed to get the signatures metadata of block [%d] on channel [%s]: %w",
+			blockNum, a.channelID, err)
+	}
+
+	lastConfigIndex, err := a.expectedLastConfigIndex(block, md.Value)
+	if err != nil {
+		return err
+	}
+
+	expectedSigned := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
+		LastConfig:        &common.LastConfig{Index: lastConfigIndex},
+		ConsenterMetadata: block.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
+	})
+	if !bytes.Equal(expectedSigned, md.Value) {
+		return fmt.Errorf("the signed orderer metadata of block [%d] on channel [%s] does not match "+
+			"its ORDERER metadata and last config index [%d]", blockNum, a.channelID, lastConfigIndex)
+	}
+
+	expectedLastConfig := protoutil.MarshalOrPanic(&common.Metadata{
+		Value: protoutil.MarshalOrPanic(&common.LastConfig{Index: lastConfigIndex}),
+	})
+	if !bytes.Equal(expectedLastConfig, block.Metadata.Metadata[common.BlockMetadataIndex_LAST_CONFIG]) {
+		return fmt.Errorf("the LAST_CONFIG metadata of block [%d] on channel [%s] does not match last config index [%d]",
+			blockNum, a.channelID, lastConfigIndex)
+	}
+
+	return nil
+}
+
+// expectedLastConfigIndex returns the last config index the block must carry: its own number if it is a config block,
+// and otherwise the number of the config block the verifier holds. A verifier created from a config, rather than from
+// a config block, does not know that number until its first config block, so until then it returns the index in the
+// signed orderer metadata.
+func (a *BlockVerificationAssistant) expectedLastConfigIndex(
+	block *common.Block,
+	signedOrdererMetadata []byte,
+) (uint64, error) {
+	if protoutil.IsConfigBlock(block) {
+		return block.Header.Number, nil
+	}
+	if a.configBlockHeader != nil {
+		return a.configBlockHeader.Number, nil
+	}
+	obm := &common.OrdererBlockMetadata{}
+	if err := proto.Unmarshal(signedOrdererMetadata, obm); err != nil {
+		return 0, fmt.Errorf("failed to unmarshal the signed orderer metadata of block [%d] on channel [%s]: %w",
+			block.Header.Number, a.channelID, err)
+	}
+	return obm.GetLastConfig().GetIndex(), nil
 }
 
 func (a *BlockVerificationAssistant) verifyHeader(block *common.Block) error {
