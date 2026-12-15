@@ -44,6 +44,7 @@ type Pool struct {
 	striker         Striker
 	batchStore      *BatchStore
 	semaphore       *semaphore.Weighted
+	deleted         atomic.Int64 // requests deleted from a store whose semaphore slots are not released yet
 	closed          uint32
 	stopped         uint32
 	batchingEnabled bool
@@ -112,21 +113,31 @@ func (rp *Pool) createPendingStore() *PendingStore {
 		Logger:                rp.logger,
 		SecondStrikeThreshold: rp.options.SecondStrikeThreshold,
 		FirstStrikeThreshold:  rp.options.FirstStrikeThreshold,
-		OnDelete: func(key string) {
-			rp.semaphore.Release(1)
-			atomic.AddInt64(&rp.size, -1)
-		},
-		Epoch:                time.Second,
-		FirstStrikeCallback:  rp.striker.OnFirstStrikeTimeout,
-		SecondStrikeCallback: rp.striker.OnSecondStrikeTimeout,
+		OnDelete:              rp.onDelete,
+		Epoch:                 time.Second,
+		FirstStrikeCallback:   rp.striker.OnFirstStrikeTimeout,
+		SecondStrikeCallback:  rp.striker.OnSecondStrikeTimeout,
 	}
 }
 
 func (rp *Pool) createBatchStore() *BatchStore {
-	return NewBatchStore(rp.options.BatchMaxSize, rp.options.BatchMaxSizeBytes, func(key string) {
-		rp.semaphore.Release(1)
-		atomic.AddInt64(&rp.size, -1)
-	}, rp.logger)
+	return NewBatchStore(rp.options.BatchMaxSize, rp.options.BatchMaxSizeBytes, rp.onDelete, rp.logger)
+}
+
+// onDelete accounts for a request a store deleted. Its semaphore slot is released later, by releaseDeleted, together
+// with the slots of the other requests the same call deleted: every Submit takes the semaphore's mutex in Acquire, so
+// under submit load a Release per request makes removing a batch several times slower.
+func (rp *Pool) onDelete(string) {
+	atomic.AddInt64(&rp.size, -1)
+	rp.deleted.Add(1)
+}
+
+// releaseDeleted releases, in one call, the semaphore slots of the requests deleted since the last release. Every
+// method that can delete requests from a store calls it before it returns, so no slot is held past that.
+func (rp *Pool) releaseDeleted() {
+	if n := rp.deleted.Swap(0); n > 0 {
+		rp.semaphore.Release(n)
+	}
 }
 
 // Submit a request into the pool, returns an error when request is already in the pool
@@ -235,6 +246,7 @@ func (rp *Pool) NextRequests(ctx context.Context) ([][]byte, []string) {
 func (rp *Pool) RemoveRequests(requestIDs ...string) {
 	rp.lock.RLock()
 	defer rp.lock.RUnlock()
+	defer rp.releaseDeleted()
 
 	if rp.isClosed() {
 		return
@@ -255,6 +267,7 @@ func (rp *Pool) RemoveRequests(requestIDs ...string) {
 func (rp *Pool) ReturnRequests(requestIDs ...string) {
 	rp.lock.RLock()
 	defer rp.lock.RUnlock()
+	defer rp.releaseDeleted()
 
 	if rp.isClosed() || !rp.isBatchingEnabled() {
 		return
@@ -301,6 +314,7 @@ func (rp *Pool) RequestCount() int64 {
 func (rp *Pool) Prune(predicate func([]byte) error) {
 	rp.lock.RLock()
 	defer rp.lock.RUnlock()
+	defer rp.releaseDeleted()
 
 	// Close (which also holds rp.lock) nils batchStore and pending; without this
 	// guard a Prune that wins the lock after Close dereferences them. Reachable
