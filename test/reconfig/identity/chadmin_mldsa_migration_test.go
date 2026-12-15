@@ -114,6 +114,208 @@ func testMigratePartyWithChadmin(t *testing.T, from, to string) {
 	migration.requireOldTLSCertRejected(t)
 }
 
+// chadminPartyMigration migrates one party to new crypto material with the config updates of the CA rotation flow,
+// which a chadminOperator makes. It generates the material, and replaces the party's material on disk, as
+// partyCARotation does.
+type chadminPartyMigration struct {
+	*partyCARotation
+	n        *reconfigNetwork
+	operator *chadminOperator
+	// oldDir holds a copy of the party's old crypto material: its CA certificates, its admin and its client.
+	oldDir string
+	// oldAdminConfig is the path of the chadmin config of the party's old admin, in oldDir.
+	oldAdminConfig string
+}
+
+// newChadminPartyMigration copies the old crypto material of party aside, and generates its new crypto material,
+// whose keys use keyAlgorithm.
+func newChadminPartyMigration(
+	t *testing.T, n *reconfigNetwork, operator *chadminOperator, party types.PartyID, keyAlgorithm string,
+) *chadminPartyMigration {
+	oldDir := filepath.Join(n.dir, fmt.Sprintf("old_crypto_party%d", party))
+	require.NoError(t, copyDir(n.orgDir(party), oldDir, copyAllPredicate, false))
+	m := &chadminPartyMigration{
+		partyCARotation: newPartyCARotation(t, n, party, keyAlgorithm),
+		n:               n,
+		operator:        operator,
+		oldDir:          oldDir,
+	}
+	m.oldAdminConfig = operator.writeAdminConfig(t, party, fmt.Sprintf("old-admin%d.yaml", party), oldDir)
+	return m
+}
+
+// trustNewCAs is step 1: trust the party's new CAs alongside its old ones, with `chadmin modify party ca add`. Every
+// node restarts dynamically.
+func (m *chadminPartyMigration) trustNewCAs(t *testing.T) {
+	start := time.Now()
+	m.operator.configUpdate(t, []string{
+		"party", "ca", "add", "--party", m.partyFlag(),
+		"--sign-cert", m.signCAPath(m.newOrgDir), "--tls-cert", m.tlsCAPath(m.newOrgDir),
+	})
+	m.n.waitForDynamicRestart(t, allNodeTypes, m.n.parties)
+	partyConfig := m.n.partyConfig(t, m.party)
+	require.Contains(t, partyConfig.GetCACerts(), m.newSignCA)
+	require.Contains(t, partyConfig.GetTLSCACerts(), m.newTLSCA)
+	m.n.uc.TLSCACerts = append(m.n.uc.TLSCACerts, m.newTLSCA)
+	t.Logf("trusting the new CAs of party %d took %s", m.party, time.Since(start))
+}
+
+// replaceNodeCerts is step 2: replace the TLS and signing certificates of every node of the party with ones issued by
+// its new CAs, with `chadmin modify party node`, and point its org's node OUs at its new signing CA, with `chadmin
+// modify party ca node-ous`. The party's nodes enter pending admin and are restarted with their new crypto material,
+// while the other nodes restart dynamically. The party's admin endorses the update with its old identity, as its new
+// one is an admin only once the node OUs point at the new CA; it endorses the next updates with its new identity.
+func (m *chadminPartyMigration) replaceNodeCerts(t *testing.T) {
+	start := time.Now()
+	require.NoError(t, copyDir(m.newOrgDir, m.n.orgDir(m.party), copyNonCAFilesPredicate, false))
+	var commands [][]string
+	for _, node := range m.nodes() {
+		command := []string{"party", "node", "--party", m.partyFlag(), "--role", node.role}
+		if node.role == "batcher" {
+			command = append(command, "--shard", fmt.Sprint(node.shard))
+		}
+		commands = append(commands, append(command,
+			"--tls-cert", filepath.Join(node.dir, "tls", "server.crt"),
+			"--sign-cert", filepath.Join(node.dir, "msp", "signcerts", node.name+"-cert.pem")))
+	}
+	commands = append(commands, []string{
+		"party", "ca", "node-ous", "--party", m.partyFlag(), "--sign-cert", m.signCAPath(m.newOrgDir),
+	})
+	m.operator.configUpdate(t, commands...)
+	m.operator.adminConfigs[m.party] = m.operator.writeAdminConfig(t, m.party,
+		fmt.Sprintf("new-admin%d.yaml", m.party), m.newOrgDir)
+	m.n.adminRestart(t, allNodeTypes, []types.PartyID{m.party})
+	m.n.waitForDynamicRestart(t, allNodeTypes, m.n.otherParties(m.party))
+	t.Logf("replacing the node certificates of party %d took %s", m.party, time.Since(start))
+}
+
+// removeOldCAs is step 3: replace the party's org known certificates with the ones of its new CA, with `chadmin
+// modify orderer known-certs set`, and remove its old CAs, with `chadmin modify party ca remove`. Every node restarts
+// dynamically.
+func (m *chadminPartyMigration) removeOldCAs(t *testing.T) {
+	start := time.Now()
+	require.NoError(t, os.RemoveAll(m.n.orgDir(m.party)))
+	require.NoError(t, copyDir(m.newOrgDir, m.n.orgDir(m.party), copyAllPredicate, false))
+	knownCerts := []string{"orderer", "known-certs", "set", "--org", m.org}
+	for _, cert := range m.knownCertPaths(t) {
+		knownCerts = append(knownCerts, "--cert", cert)
+	}
+	m.operator.configUpdate(t, knownCerts, []string{
+		"party", "ca", "remove", "--party", m.partyFlag(),
+		"--sign-cert", m.signCAPath(m.oldDir), "--tls-cert", m.tlsCAPath(m.oldDir),
+	})
+	m.n.waitForDynamicRestart(t, allNodeTypes, m.n.parties)
+	partyConfig := m.n.partyConfig(t, m.party)
+	require.Equal(t, [][]byte{m.newSignCA}, partyConfig.GetCACerts())
+	require.Equal(t, [][]byte{m.newTLSCA}, partyConfig.GetTLSCACerts())
+	t.Logf("removing the old CAs of party %d took %s", m.party, time.Since(start))
+}
+
+// requireOldAdminRejected requires a config update of the party's org endorsed by the party's old admin identity to
+// be rejected by every router, and no config block to be committed. The update removes a known certificate of the
+// party's org, which only the party's admin can authorize, and is endorsed by the admins of all the parties. As no
+// router accepts it, no router forwards it to be ordered, so no config block can be committed later.
+func (m *chadminPartyMigration) requireOldAdminRejected(t *testing.T) {
+	adminConfigs := make(map[types.PartyID]string, len(m.operator.adminConfigs))
+	for party, adminConfig := range m.operator.adminConfigs {
+		adminConfigs[party] = adminConfig
+	}
+	adminConfigs[m.party] = m.oldAdminConfig
+	update := m.operator.prepareUpdate(t, []string{
+		"orderer", "known-certs", "remove", "--org", m.org, "--cert", m.knownCertPaths(t)[0],
+	})
+	require.ErrorContains(t, m.operator.trySend(m.operator.endorse(t, update, adminConfigs)),
+		fmt.Sprintf("acknowledged by 0 of %d routers", len(m.n.parties)))
+	m.operator.requireLastConfigBlock(t)
+}
+
+// requireOldTLSCertRejected requires a transaction sent over a connection with the old TLS certificate of the party's
+// client to fail, though signed by the client's new identity, and the same transaction sent over a connection with
+// the client's new TLS certificate to succeed, so that the old TLS certificate is the reason of the failure.
+func (m *chadminPartyMigration) requireOldTLSCertRejected(t *testing.T) {
+	m.n.reloadClientTLS(t)
+	uc := *m.n.uc
+	tlsDir := filepath.Join(m.oldDir, "users", "client@"+m.org, "tls")
+	var err error
+	uc.TLSPrivateKey, err = utils.ReadPem(filepath.Join(tlsDir, "client.key"))
+	require.NoError(t, err)
+	uc.TLSCertificate, err = utils.ReadPem(filepath.Join(tlsDir, "client.crt"))
+	require.NoError(t, err)
+
+	signer, cert, err := testutil.LoadCryptoMaterialsFromDir(t, m.n.uc.MSPDir)
+	require.NoError(t, err)
+	env := tx.CreateSignedStructuredEnvelope(
+		tx.PrepareTxWithTimestamp(m.n.totalTxNumber, 64, []byte("sessionNumber")), signer, cert, m.org)
+	require.NotNil(t, env)
+
+	oldTLSClient := client.NewBroadcastTxClient(&uc, 10*time.Second)
+	defer oldTLSClient.Stop()
+	err = oldTLSClient.SendTxTo(env, m.party)
+	require.Error(t, err)
+	t.Logf("a tx over a connection with the old TLS certificate of party %d failed: %v", m.party, err)
+
+	newTLSClient := client.NewBroadcastTxClient(m.n.uc, 10*time.Second)
+	defer newTLSClient.Stop()
+	require.NoError(t, newTLSClient.SendTxTo(env, m.party))
+	m.n.totalTxNumber++
+}
+
+// nodes returns the nodes of the party.
+func (m *chadminPartyMigration) nodes() []migratedNode {
+	nodeDir := func(name string) string {
+		return filepath.Join(m.newOrgDir, "orderers", fmt.Sprintf("party%d", m.party), name)
+	}
+	nodes := []migratedNode{
+		{role: "router", name: "router", dir: nodeDir("router")},
+		{role: "consenter", name: "consenter", dir: nodeDir("consenter")},
+		{role: "assembler", name: "assembler", dir: nodeDir("assembler")},
+	}
+	for shard := types.ShardID(1); int(shard) <= m.n.numOfShards; shard++ {
+		name := fmt.Sprintf("batcher%d", shard)
+		nodes = append(nodes, migratedNode{role: "batcher", shard: shard, name: name, dir: nodeDir(name)})
+	}
+	return nodes
+}
+
+// knownCertPaths returns the paths of the known certificates of the party's new crypto material.
+func (m *chadminPartyMigration) knownCertPaths(t *testing.T) []string {
+	dir := filepath.Join(m.newOrgDir, "msp", "knowncerts")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	var paths []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			paths = append(paths, filepath.Join(dir, entry.Name()))
+		}
+	}
+	require.NotEmpty(t, paths)
+	return paths
+}
+
+func (m *chadminPartyMigration) partyFlag() string {
+	return fmt.Sprint(m.party)
+}
+
+// signCAPath returns the path of the party's signing CA certificate in the org dir orgDir.
+func (m *chadminPartyMigration) signCAPath(orgDir string) string {
+	return filepath.Join(orgDir, "msp", "cacerts", m.org+"-CA-cert.pem")
+}
+
+// tlsCAPath returns the path of the party's TLS CA certificate in the org dir orgDir.
+func (m *chadminPartyMigration) tlsCAPath(orgDir string) string {
+	return filepath.Join(orgDir, "msp", "tlscacerts", "tls"+m.org+"-CA-cert.pem")
+}
+
+// migratedNode is a node of the migrated party, as chadmin modify party node selects it.
+type migratedNode struct {
+	// role is the node's --role, and shard its --shard, for a batcher.
+	role  string
+	shard types.ShardID
+	// name is the node's name in its crypto material, and dir its crypto dir in the party's new crypto material.
+	name string
+	dir  string
+}
+
 // chadminOperator makes the config updates of a reconfigNetwork with chadmin, as the network's admins do: it edits
 // a copy of the network's last config block with `chadmin modify`, computes the update with `chadmin compute-update
 // --pb`, has the admins endorse it with `chadmin tx endorse` and merges their endorsements with `chadmin tx merge`,
@@ -244,15 +446,6 @@ func (o *chadminOperator) requireLastConfigBlock(t *testing.T) {
 		"a config block was committed after %s", o.currentBlock)
 }
 
-// blockNumber returns the number of the block in the file at path.
-func blockNumber(t *testing.T, path string) uint64 {
-	content, err := os.ReadFile(path)
-	require.NoError(t, err)
-	block, err := protoutil.UnmarshalBlock(content)
-	require.NoError(t, err)
-	return block.GetHeader().GetNumber()
-}
-
 // path returns the path of a file of the current config update, with suffix.
 func (o *chadminOperator) path(suffix string) string {
 	return filepath.Join(o.dir, fmt.Sprintf("update%d%s", o.updates, suffix))
@@ -277,197 +470,13 @@ func runChadmin(args ...string) error {
 	}, "test").Run(args)
 }
 
-// chadminPartyMigration migrates one party to new crypto material with the config updates of the CA rotation flow,
-// which a chadminOperator makes. It generates the material, and replaces the party's material on disk, as
-// partyCARotation does.
-type chadminPartyMigration struct {
-	*partyCARotation
-	n        *reconfigNetwork
-	operator *chadminOperator
-	// oldDir holds a copy of the party's old crypto material: its CA certificates, its admin and its client.
-	oldDir string
-	// oldAdminConfig is the path of the chadmin config of the party's old admin, in oldDir.
-	oldAdminConfig string
-}
-
-// newChadminPartyMigration copies the old crypto material of party aside, and generates its new crypto material,
-// whose keys use keyAlgorithm.
-func newChadminPartyMigration(
-	t *testing.T, n *reconfigNetwork, operator *chadminOperator, party types.PartyID, keyAlgorithm string,
-) *chadminPartyMigration {
-	oldDir := filepath.Join(n.dir, fmt.Sprintf("old_crypto_party%d", party))
-	require.NoError(t, copyDir(n.orgDir(party), oldDir, copyAllPredicate, false))
-	m := &chadminPartyMigration{
-		partyCARotation: newPartyCARotation(t, n, party, keyAlgorithm),
-		n:               n,
-		operator:        operator,
-		oldDir:          oldDir,
-	}
-	m.oldAdminConfig = operator.writeAdminConfig(t, party, fmt.Sprintf("old-admin%d.yaml", party), oldDir)
-	return m
-}
-
-// trustNewCAs is step 1: trust the party's new CAs alongside its old ones, with `chadmin modify party ca add`. Every
-// node restarts dynamically.
-func (m *chadminPartyMigration) trustNewCAs(t *testing.T) {
-	start := time.Now()
-	m.operator.configUpdate(t, []string{
-		"party", "ca", "add", "--party", m.partyFlag(),
-		"--sign-cert", m.signCAPath(m.newOrgDir), "--tls-cert", m.tlsCAPath(m.newOrgDir),
-	})
-	m.n.waitForDynamicRestart(t, allNodeTypes, m.n.parties)
-	partyConfig := m.n.partyConfig(t, m.party)
-	require.Contains(t, partyConfig.GetCACerts(), m.newSignCA)
-	require.Contains(t, partyConfig.GetTLSCACerts(), m.newTLSCA)
-	m.n.uc.TLSCACerts = append(m.n.uc.TLSCACerts, m.newTLSCA)
-	t.Logf("trusting the new CAs of party %d took %s", m.party, time.Since(start))
-}
-
-// replaceNodeCerts is step 2: replace the TLS and signing certificates of every node of the party with ones issued by
-// its new CAs, with `chadmin modify party node`, and point its org's node OUs at its new signing CA, with `chadmin
-// modify party ca node-ous`. The party's nodes enter pending admin and are restarted with their new crypto material,
-// while the other nodes restart dynamically. The party's admin endorses the update with its old identity, as its new
-// one is an admin only once the node OUs point at the new CA; it endorses the next updates with its new identity.
-func (m *chadminPartyMigration) replaceNodeCerts(t *testing.T) {
-	start := time.Now()
-	require.NoError(t, copyDir(m.newOrgDir, m.n.orgDir(m.party), copyNonCAFilesPredicate, false))
-	var commands [][]string
-	for _, node := range m.nodes() {
-		command := []string{"party", "node", "--party", m.partyFlag(), "--role", node.role}
-		if node.role == "batcher" {
-			command = append(command, "--shard", fmt.Sprint(node.shard))
-		}
-		commands = append(commands, append(command,
-			"--tls-cert", filepath.Join(node.dir, "tls", "server.crt"),
-			"--sign-cert", filepath.Join(node.dir, "msp", "signcerts", node.name+"-cert.pem")))
-	}
-	commands = append(commands, []string{
-		"party", "ca", "node-ous", "--party", m.partyFlag(), "--sign-cert", m.signCAPath(m.newOrgDir),
-	})
-	m.operator.configUpdate(t, commands...)
-	m.operator.adminConfigs[m.party] = m.operator.writeAdminConfig(t, m.party,
-		fmt.Sprintf("new-admin%d.yaml", m.party), m.newOrgDir)
-	m.n.adminRestart(t, allNodeTypes, []types.PartyID{m.party})
-	m.n.waitForDynamicRestart(t, allNodeTypes, m.n.otherParties(m.party))
-	t.Logf("replacing the node certificates of party %d took %s", m.party, time.Since(start))
-}
-
-// removeOldCAs is step 3: replace the party's org known certificates with the ones of its new CA, with `chadmin
-// modify orderer known-certs set`, and remove its old CAs, with `chadmin modify party ca remove`. Every node restarts
-// dynamically.
-func (m *chadminPartyMigration) removeOldCAs(t *testing.T) {
-	start := time.Now()
-	require.NoError(t, os.RemoveAll(m.n.orgDir(m.party)))
-	require.NoError(t, copyDir(m.newOrgDir, m.n.orgDir(m.party), copyAllPredicate, false))
-	knownCerts := []string{"orderer", "known-certs", "set", "--org", m.org}
-	for _, cert := range m.knownCertPaths(t) {
-		knownCerts = append(knownCerts, "--cert", cert)
-	}
-	m.operator.configUpdate(t, knownCerts, []string{
-		"party", "ca", "remove", "--party", m.partyFlag(),
-		"--sign-cert", m.signCAPath(m.oldDir), "--tls-cert", m.tlsCAPath(m.oldDir),
-	})
-	m.n.waitForDynamicRestart(t, allNodeTypes, m.n.parties)
-	partyConfig := m.n.partyConfig(t, m.party)
-	require.Equal(t, [][]byte{m.newSignCA}, partyConfig.GetCACerts())
-	require.Equal(t, [][]byte{m.newTLSCA}, partyConfig.GetTLSCACerts())
-	t.Logf("removing the old CAs of party %d took %s", m.party, time.Since(start))
-}
-
-// requireOldAdminRejected requires a config update of the party's org endorsed by the party's old admin identity to
-// be rejected by the routers, and no config block to be committed. The update removes a known certificate of the
-// party's org, which only the party's admin can authorize, and is endorsed by the admins of all the parties.
-func (m *chadminPartyMigration) requireOldAdminRejected(t *testing.T) {
-	adminConfigs := make(map[types.PartyID]string, len(m.operator.adminConfigs))
-	for party, adminConfig := range m.operator.adminConfigs {
-		adminConfigs[party] = adminConfig
-	}
-	adminConfigs[m.party] = m.oldAdminConfig
-	update := m.operator.prepareUpdate(t, []string{
-		"orderer", "known-certs", "remove", "--org", m.org, "--cert", m.knownCertPaths(t)[0],
-	})
-	require.ErrorContains(t, m.operator.trySend(m.operator.endorse(t, update, adminConfigs)), "below the quorum")
-	m.operator.requireLastConfigBlock(t)
-}
-
-// requireOldTLSCertRejected requires a transaction sent over a connection with the old TLS certificate of the party's
-// client to fail, though signed by the client's new identity.
-func (m *chadminPartyMigration) requireOldTLSCertRejected(t *testing.T) {
-	m.n.reloadClientTLS(t)
-	uc := *m.n.uc
-	tlsDir := filepath.Join(m.oldDir, "users", "client@"+m.org, "tls")
-	var err error
-	uc.TLSPrivateKey, err = utils.ReadPem(filepath.Join(tlsDir, "client.key"))
+// blockNumber returns the number of the block in the file at path.
+func blockNumber(t *testing.T, path string) uint64 {
+	content, err := os.ReadFile(path)
 	require.NoError(t, err)
-	uc.TLSCertificate, err = utils.ReadPem(filepath.Join(tlsDir, "client.crt"))
+	block, err := protoutil.UnmarshalBlock(content)
 	require.NoError(t, err)
-
-	signer, cert, err := testutil.LoadCryptoMaterialsFromDir(t, m.n.uc.MSPDir)
-	require.NoError(t, err)
-	broadcastClient := client.NewBroadcastTxClient(&uc, 10*time.Second)
-	defer broadcastClient.Stop()
-	env := tx.CreateSignedStructuredEnvelope(
-		tx.PrepareTxWithTimestamp(m.n.totalTxNumber, 64, []byte("sessionNumber")), signer, cert, m.org)
-	require.NotNil(t, env)
-	err = broadcastClient.SendTxTo(env, m.party)
-	require.Error(t, err)
-	t.Logf("a tx over a connection with the old TLS certificate of party %d failed: %v", m.party, err)
-}
-
-// migratedNode is a node of the migrated party, as chadmin modify party node selects it.
-type migratedNode struct {
-	// role is the node's --role, and shard its --shard, for a batcher.
-	role  string
-	shard types.ShardID
-	// name is the node's name in its crypto material, and dir its crypto dir in the party's new crypto material.
-	name string
-	dir  string
-}
-
-// nodes returns the nodes of the party.
-func (m *chadminPartyMigration) nodes() []migratedNode {
-	nodeDir := func(name string) string {
-		return filepath.Join(m.newOrgDir, "orderers", fmt.Sprintf("party%d", m.party), name)
-	}
-	nodes := []migratedNode{
-		{role: "router", name: "router", dir: nodeDir("router")},
-		{role: "consenter", name: "consenter", dir: nodeDir("consenter")},
-		{role: "assembler", name: "assembler", dir: nodeDir("assembler")},
-	}
-	for shard := types.ShardID(1); int(shard) <= m.n.numOfShards; shard++ {
-		name := fmt.Sprintf("batcher%d", shard)
-		nodes = append(nodes, migratedNode{role: "batcher", shard: shard, name: name, dir: nodeDir(name)})
-	}
-	return nodes
-}
-
-// knownCertPaths returns the paths of the known certificates of the party's new crypto material.
-func (m *chadminPartyMigration) knownCertPaths(t *testing.T) []string {
-	dir := filepath.Join(m.newOrgDir, "msp", "knowncerts")
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	var paths []string
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			paths = append(paths, filepath.Join(dir, entry.Name()))
-		}
-	}
-	require.NotEmpty(t, paths)
-	return paths
-}
-
-func (m *chadminPartyMigration) partyFlag() string {
-	return fmt.Sprint(m.party)
-}
-
-// signCAPath returns the path of the party's signing CA certificate in the org dir orgDir.
-func (m *chadminPartyMigration) signCAPath(orgDir string) string {
-	return filepath.Join(orgDir, "msp", "cacerts", m.org+"-CA-cert.pem")
-}
-
-// tlsCAPath returns the path of the party's TLS CA certificate in the org dir orgDir.
-func (m *chadminPartyMigration) tlsCAPath(orgDir string) string {
-	return filepath.Join(orgDir, "msp", "tlscacerts", "tls"+m.org+"-CA-cert.pem")
+	return block.GetHeader().GetNumber()
 }
 
 // partyCerts returns the CA certificates of a party's config, and the TLS and signing certificates of its nodes.
