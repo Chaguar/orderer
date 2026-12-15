@@ -14,11 +14,31 @@ import (
 )
 
 func serializeBlock(block *common.Block) []byte {
-	var buf []byte
+	buf := make([]byte, 0, serializedBlockSize(block))
 	buf = addHeaderBytes(block.Header, buf)
 	buf = addDataBytes(block.Data, buf)
 	buf = addMetadataBytes(block.Metadata, buf)
 	return buf
+}
+
+// serializedBlockSize is the length of serializeBlock(block), so that serializeBlock allocates its buffer once.
+// Without it, the buffer starts empty and is reallocated each time it fills, and every reallocation copies all the
+// bytes written so far: a large block is copied several times while it is serialized.
+func serializedBlockSize(block *common.Block) int {
+	h := block.GetHeader()
+	n := protowire.SizeVarint(h.GetNumber()) + protowire.SizeBytes(len(h.GetDataHash())) +
+		protowire.SizeBytes(len(h.GetPreviousHash()))
+	data := block.GetData().GetData()
+	n += protowire.SizeVarint(uint64(len(data)))
+	for _, d := range data {
+		n += protowire.SizeBytes(len(d))
+	}
+	md := block.GetMetadata().GetMetadata()
+	n += protowire.SizeVarint(uint64(len(md)))
+	for _, m := range md {
+		n += protowire.SizeBytes(len(m))
+	}
+	return n
 }
 
 func deserializeBlock(serializedBlockBytes []byte) (*common.Block, error) {
