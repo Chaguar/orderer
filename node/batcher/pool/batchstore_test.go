@@ -4,7 +4,7 @@ Copyright IBM Corp. All Rights Reserved.
 SPDX-License-Identifier: Apache-2.0
 */
 
-package request
+package pool
 
 import (
 	"context"
@@ -427,7 +427,7 @@ func TestBatchStorePruneConcurrentRemove(t *testing.T) {
 // and the crossover the goroutine-spawn/join overhead makes fan-out slower than
 // the serial loop, but only by microseconds in absolute terms. Run with:
 //
-//	go test -run '^$' -bench BenchmarkBatchStoreRemoveRequests ./request/...
+//	go test -run '^$' -bench BenchmarkBatchStoreRemoveRequests ./node/batcher/pool/...
 func BenchmarkBatchStoreRemoveRequests(b *testing.B) {
 	const lenByte = uint32(8)
 	requestInspector := &reqInspector{}

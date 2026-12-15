@@ -4,7 +4,7 @@ package mocks
 import (
 	"sync"
 
-	"github.com/Chaguar/orderer/request"
+	"github.com/Chaguar/orderer/node/batcher/pool"
 )
 
 type FakeStriker struct {
@@ -108,4 +108,4 @@ func (fake *FakeStriker) recordInvocation(key string, args []interface{}) {
 	fake.invocations[key] = append(fake.invocations[key], args)
 }
 
-var _ request.Striker = new(FakeStriker)
+var _ pool.Striker = new(FakeStriker)

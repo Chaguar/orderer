@@ -21,10 +21,10 @@ import (
 	arma_types "github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/batcher"
 	"github.com/Chaguar/orderer/node/batcher/mocks"
+	"github.com/Chaguar/orderer/node/batcher/pool"
 	"github.com/Chaguar/orderer/node/config"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	node_ledger "github.com/Chaguar/orderer/node/ledger"
-	"github.com/Chaguar/orderer/request"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/stretchr/testify/require"
@@ -1553,9 +1553,9 @@ func (p *testPrimary) requireAppendedStranded(t *testing.T, i int) {
 }
 
 // newStrandedTestPool returns a pool, holding strandedRequestIDs, whose request ids are the requests themselves.
-func newStrandedTestPool(t *testing.T) *request.Pool {
+func newStrandedTestPool(t *testing.T) *pool.Pool {
 	requestID := func(req []byte) string { return string(req) }
-	pool := request.NewPool(testutil.CreateLogger(t, 1), requestID, request.PoolOptions{
+	memPool := pool.New(testutil.CreateLogger(t, 1), requestID, pool.Options{
 		MaxSize:               10,
 		BatchMaxSize:          10,
 		BatchMaxSizeBytes:     100000,
@@ -1565,17 +1565,17 @@ func newStrandedTestPool(t *testing.T) *request.Pool {
 		SecondStrikeThreshold: time.Minute,
 		AutoRemoveTimeout:     10 * time.Second,
 	}, noopStriker{})
-	t.Cleanup(pool.Close)
+	t.Cleanup(memPool.Close)
 	for _, id := range strandedRequestIDs {
-		require.NoError(t, pool.Submit([]byte(id)))
+		require.NoError(t, memPool.Submit([]byte(id)))
 	}
-	return pool
+	return memPool
 }
 
 // containsAll reports whether the pool's pending store holds all of strandedRequestIDs.
-func containsAll(pool *request.Pool) bool {
+func containsAll(memPool *pool.Pool) bool {
 	for _, id := range strandedRequestIDs {
-		if !pool.Contains(id) {
+		if !memPool.Contains(id) {
 			return false
 		}
 	}
@@ -1607,13 +1607,13 @@ func acceptedAsCancelled(cancelled chan<- struct{}, release <-chan struct{}) fun
 // strandedBatch is a primary whose first batch holds strandedRequestIDs and whose first BAF send is firstSend.
 type strandedBatch struct {
 	*testPrimary
-	pool *request.Pool
+	memPool *pool.Pool
 }
 
 // newStrandedBatch starts the primary and returns once it has stored the batch and started sending its BAF.
 func newStrandedBatch(t *testing.T, firstSend func(ctx context.Context) error) *strandedBatch {
-	pool := newStrandedTestPool(t)
-	p := newTestPrimary(t, pool, 50*time.Millisecond)
+	memPool := newStrandedTestPool(t)
+	p := newTestPrimary(t, memPool, 50*time.Millisecond)
 	inFlight := make(chan struct{})
 	var sends atomic.Int32
 	p.bafSender.SendBAFCalls(func(_ arma_types.BatchAttestationFragment, ctx context.Context) error {
@@ -1632,13 +1632,13 @@ func newStrandedBatch(t *testing.T, firstSend func(ctx context.Context) error) *
 	}
 	require.Equal(t, 1, p.ledger.AppendCallCount())
 	p.requireAppendedStranded(t, 0)
-	return &strandedBatch{testPrimary: p, pool: pool}
+	return &strandedBatch{testPrimary: p, memPool: memPool}
 }
 
-// requireBatchedAfterRestart starts a new primary on pool, as the batcher does after a reconfiguration, and checks
+// requireBatchedAfterRestart starts a new primary on memPool, as the batcher does after a reconfiguration, and checks
 // that it batches strandedRequestIDs.
-func requireBatchedAfterRestart(t *testing.T, pool *request.Pool) {
-	p := newTestPrimary(t, pool, 50*time.Millisecond)
+func requireBatchedAfterRestart(t *testing.T, memPool *pool.Pool) {
+	p := newTestPrimary(t, memPool, 50*time.Millisecond)
 	p.role.Start()
 	defer p.role.Stop()
 
@@ -1647,7 +1647,7 @@ func requireBatchedAfterRestart(t *testing.T, pool *request.Pool) {
 	}, 10*time.Second, 10*time.Millisecond)
 	p.requireAppendedStranded(t, 0)
 	require.Eventually(t, func() bool {
-		return pool.RequestCount() == 0
+		return memPool.RequestCount() == 0
 	}, 10*time.Second, 10*time.Millisecond)
 }
 
@@ -1657,9 +1657,9 @@ func TestStrandedBatchReturnedOnReconfig(t *testing.T) {
 	s := newStrandedBatch(t, blockUntilCancelled)
 	s.softStopWithin(t, 5*time.Second)
 
-	s.pool.Prune(func([]byte) error { return nil })
-	require.Equal(t, int64(3), s.pool.RequestCount())
-	requireBatchedAfterRestart(t, s.pool)
+	s.memPool.Prune(func([]byte) error { return nil })
+	require.Equal(t, int64(3), s.memPool.RequestCount())
+	requireBatchedAfterRestart(t, s.memPool)
 }
 
 // TestStrandedBatchReturnedWhenBAFSendFails checks that the requests of a batch whose BAF send fails go back to the
@@ -1682,8 +1682,8 @@ func TestStrandedBatchReturnedOnTermChangeToSecondary(t *testing.T) {
 
 	s.setTerm(1)
 
-	require.Eventually(t, func() bool { return containsAll(s.pool) }, 10*time.Second, 10*time.Millisecond)
-	require.Equal(t, int64(3), s.pool.RequestCount())
+	require.Eventually(t, func() bool { return containsAll(s.memPool) }, 10*time.Second, 10*time.Millisecond)
+	require.Equal(t, int64(3), s.memPool.RequestCount())
 }
 
 // TestStrandedBatchReturnedOnTermChangeSamePrimary checks that the requests of a batch whose BAF was not sent are
@@ -1719,9 +1719,9 @@ func TestStrandedBatchRemovedWhenBAFAcceptedAsTermChanges(t *testing.T) {
 		return s.puller.PullBatchesCallCount() > 0
 	}, 10*time.Second, 10*time.Millisecond)
 	require.Equal(t, 1, s.ledger.AppendCallCount())
-	require.Equal(t, int64(0), s.pool.RequestCount())
+	require.Equal(t, int64(0), s.memPool.RequestCount())
 	for _, id := range strandedRequestIDs {
-		require.False(t, s.pool.Contains(id))
+		require.False(t, s.memPool.Contains(id))
 	}
 }
 
@@ -1738,12 +1738,12 @@ func TestStrandedBatchRemovedWhenBAFAcceptedAsStopping(t *testing.T) {
 
 	s.softStopWithin(t, 5*time.Second)
 
-	require.Equal(t, int64(0), s.pool.RequestCount())
+	require.Equal(t, int64(0), s.memPool.RequestCount())
 }
 
 // enteringPool is a pool that closes entered when NextRequests is first called.
 type enteringPool struct {
-	*request.Pool
+	*pool.Pool
 	entered chan struct{}
 	once    sync.Once
 }
@@ -1756,36 +1756,36 @@ func (p *enteringPool) NextRequests(ctx context.Context) ([][]byte, []string) {
 // newWaitingPrimary returns a primary on a pool that holds strandedRequestIDs, and that waits up to batchTimeout in
 // NextRequests for a batch, and the pool, whose entered is closed once the primary waits there.
 func newWaitingPrimary(t *testing.T, batchTimeout time.Duration) (*testPrimary, *enteringPool) {
-	pool := &enteringPool{Pool: newStrandedTestPool(t), entered: make(chan struct{})}
-	return newTestPrimary(t, pool, batchTimeout), pool
+	memPool := &enteringPool{Pool: newStrandedTestPool(t), entered: make(chan struct{})}
+	return newTestPrimary(t, memPool, batchTimeout), memPool
 }
 
 // TestSoftStopDoesNotCutABatch checks that a primary waiting for a batch when it soft stops does not cut, store and
 // send a batch of the requests it holds, since it also keeps them in the pool, to batch them again once it restarts.
 func TestSoftStopDoesNotCutABatch(t *testing.T) {
-	p, pool := newWaitingPrimary(t, 10*time.Second)
+	p, memPool := newWaitingPrimary(t, 10*time.Second)
 
 	p.role.Start()
-	<-pool.entered
+	<-memPool.entered
 	p.softStopWithin(t, 5*time.Second)
 
 	require.Equal(t, 0, p.ledger.AppendCallCount())
 	require.Equal(t, 0, p.bafSender.SendBAFCallCount())
-	require.Equal(t, int64(3), pool.RequestCount())
-	requireBatchedAfterRestart(t, pool.Pool)
+	require.Equal(t, int64(3), memPool.RequestCount())
+	requireBatchedAfterRestart(t, memPool.Pool)
 }
 
 // TestTermChangeDuringNextRequestsDoesNotCutABatch checks that a primary whose term changes while it waits for a
 // batch does not cut, store and send that batch in the term it left, but keeps its requests in the pool.
 func TestTermChangeDuringNextRequestsDoesNotCutABatch(t *testing.T) {
-	p, pool := newWaitingPrimary(t, time.Second)
+	p, memPool := newWaitingPrimary(t, time.Second)
 
 	p.role.Start()
 	defer p.role.Stop()
-	<-pool.entered
+	<-memPool.entered
 	p.setTerm(1)
 
-	require.Eventually(t, func() bool { return containsAll(pool.Pool) }, 10*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return containsAll(memPool.Pool) }, 10*time.Second, 10*time.Millisecond)
 	require.Equal(t, 0, p.ledger.AppendCallCount())
 	require.Equal(t, 0, p.bafSender.SendBAFCallCount())
 }
@@ -1794,14 +1794,14 @@ func TestTermChangeDuringNextRequestsDoesNotCutABatch(t *testing.T) {
 // notified of it, does not cut, store and send a batch in the term it left. The batcher updates the term before it
 // notifies the role.
 func TestTermChangeBeforeNotificationDoesNotCutABatch(t *testing.T) {
-	p, pool := newWaitingPrimary(t, 200*time.Millisecond)
+	p, memPool := newWaitingPrimary(t, 200*time.Millisecond)
 
 	p.role.Start()
 	defer p.role.Stop()
-	<-pool.entered
+	<-memPool.entered
 	p.termProvider.setTerm(1)
 
-	require.Eventually(t, func() bool { return containsAll(pool.Pool) }, 10*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return containsAll(memPool.Pool) }, 10*time.Second, 10*time.Millisecond)
 	require.Equal(t, 0, p.ledger.AppendCallCount())
 	require.Equal(t, 0, p.bafSender.SendBAFCallCount())
 }
