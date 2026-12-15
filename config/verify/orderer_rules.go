@@ -226,23 +226,23 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 // the new configuration is applied. The rules are as follows:
 //
 //  1. Channel ID must remain unchanged.
-//  2. At most one party can be added in a config tx.
-//  3. MaxPartyID transition rules:
+//  2. A party's MSP ID in the ConsenterMapping must not change: a party cannot move to another organization.
+//  3. At most one party can be added in a config tx.
+//  4. MaxPartyID transition rules:
 //     - If a party is added, its PartyID must equal current MaxPartyID + 1.
 //     - If a party is added, next MaxPartyID must equal that PartyID.
 //     - If no party is added, MaxPartyID must remain unchanged.
 //     This ensures PartyIDs are strictly increasing and never reused.
-//  4. At most one party can be removed in a config tx.
-//  5. At most one party can be modified in a config tx.
-//  6. Only one membership change is allowed per config tx (add, remove, or modify).
-//  7. Certificates of newly added and modified parties must be valid,
+//  5. At most one party can be removed in a config tx.
+//  6. At most one party can be modified in a config tx.
+//  7. Only one membership change is allowed per config tx (add, remove, or modify).
+//  8. Certificates of newly added and modified parties must be valid,
 //     with expiration enforced.
-//  8. Known certificates added to or changed in an orderer or application organization MSP must be
+//  9. Known certificates added to or changed in an orderer or application organization MSP must be
 //     PEM-encoded certificates that chain to the MSP's root or intermediate CA certificates, and must be
 //     neither expired nor not yet valid. When the update removes a root or intermediate CA certificate from
 //     an MSP, all of its known certificates must chain to the CA certificates that remain. The unchanged
 //     ones are verified at their NotBefore, as the MSP verifies the chain of an identity.
-//  9. A party's MSP ID in the ConsenterMapping must not change: a party cannot move to another organization.
 //
 // TODO: Validate ordering service remains live after the change (no quorum loss / no liveness loss).
 func (DefaultOrdererRules) ValidateTransition(current channelconfig.Resources, next *common.Envelope, bccsp bccsp.BCCSP) error {
@@ -278,6 +278,21 @@ func (DefaultOrdererRules) ValidateTransition(current channelconfig.Resources, n
 		return fmt.Errorf("failed to unmarshal next consensus metadata: %w", err)
 	}
 
+	// 2.
+	currMSPIDs, err := PartyMSPIDs(currOrdererCfg.Consenters())
+	if err != nil {
+		return fmt.Errorf("invalid current consenter mapping: %w", err)
+	}
+	nextMSPIDs, err := PartyMSPIDs(nextOrdererCfg.Consenters())
+	if err != nil {
+		return fmt.Errorf("invalid next consenter mapping: %w", err)
+	}
+	for _, partyID := range slices.Sorted(maps.Keys(currMSPIDs)) {
+		if nextMSPID, exists := nextMSPIDs[partyID]; exists && nextMSPID != currMSPIDs[partyID] {
+			return fmt.Errorf("MSP ID cannot change for party %d (current=%s, next=%s)", partyID, currMSPIDs[partyID], nextMSPID)
+		}
+	}
+
 	currMap := make(map[uint32]*ordererpb.PartyConfig)
 	nextMap := make(map[uint32]*ordererpb.PartyConfig)
 
@@ -300,12 +315,12 @@ func (DefaultOrdererRules) ValidateTransition(current channelconfig.Resources, n
 		return err
 	}
 
-	// 2.
+	// 3.
 	if len(changes.Added) > 1 {
 		return errors.New("more than one party added in config tx")
 	}
 
-	// 3.
+	// 4.
 	if len(changes.Added) == 1 {
 		newID := changes.Added[0].PartyID
 		if newID <= currCfg.MaxPartyID {
@@ -323,22 +338,22 @@ func (DefaultOrdererRules) ValidateTransition(current channelconfig.Resources, n
 		}
 	}
 
-	// 4.
+	// 5.
 	if len(changes.Removed) > 1 {
 		return errors.New("more than one party removed in config tx")
 	}
 
-	// 5.
+	// 6.
 	if len(changes.Modified) > 1 {
 		return errors.New("more than one party modified in config tx")
 	}
 
-	// 6.
+	// 7.
 	if len(changes.Added)+len(changes.Removed)+len(changes.Modified) > 1 {
 		return fmt.Errorf("only one party can be changed in a config tx (added=%d, removed=%d, modified=%d)", len(changes.Added), len(changes.Removed), len(changes.Modified))
 	}
 
-	// 7.
+	// 8.
 	for _, party := range changes.Added {
 		if err := validatePartyCertificates(party, false); err != nil {
 			return fmt.Errorf("certificate validation failed for added party ID %d: %w", party.PartyID, err)
@@ -351,25 +366,10 @@ func (DefaultOrdererRules) ValidateTransition(current channelconfig.Resources, n
 		}
 	}
 
-	// 8.
+	// 9.
 	nextConfig := nextBundle.ConfigtxValidator().ConfigProto()
 	if err := validateKnownCerts(nextConfig, current.ConfigtxValidator().ConfigProto()); err != nil {
 		return err
-	}
-
-	// 9.
-	currMSPIDs, err := PartyMSPIDs(currOrdererCfg.Consenters())
-	if err != nil {
-		return fmt.Errorf("invalid current consenter mapping: %w", err)
-	}
-	nextMSPIDs, err := PartyMSPIDs(nextOrdererCfg.Consenters())
-	if err != nil {
-		return fmt.Errorf("invalid next consenter mapping: %w", err)
-	}
-	for _, partyID := range slices.Sorted(maps.Keys(currMSPIDs)) {
-		if nextMSPID, exists := nextMSPIDs[partyID]; exists && nextMSPID != currMSPIDs[partyID] {
-			return fmt.Errorf("MSP ID cannot change for party %d (current=%s, next=%s)", partyID, currMSPIDs[partyID], nextMSPID)
-		}
 	}
 
 	return nil
