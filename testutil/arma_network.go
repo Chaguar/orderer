@@ -98,16 +98,6 @@ func (armaNetwork *ArmaNetwork) Len() int {
 	return totalNodes
 }
 
-func (armaNetwork *ArmaNetwork) Kill() {
-	for _, k := range []NodeType{Assembler, Consensus, Batcher, Router} {
-		for i := range armaNetwork.armaNodes[k] {
-			for j := range armaNetwork.armaNodes[k][i] {
-				armaNetwork.armaNodes[k][i][j].KillArmaNode()
-			}
-		}
-	}
-}
-
 func (armaNetwork *ArmaNetwork) AddAndStartNodes(t *testing.T, dir string, armaBinaryPath string, readyChan chan string, addedNetInfo map[NodeName]*ArmaNodeInfo) {
 	nodes := map[NodeType]string{
 		Router:    "local_config_router",
@@ -218,8 +208,4 @@ func (armaNodeInfo *ArmaNodeInfo) StopArmaNode() {
 		fmt.Fprintf(os.Stderr, "Graceful shutdown: timeout expired Party%d%s@%s is about to be killed", armaNodeInfo.PartyId, armaNodeInfo.NodeType, armaNodeInfo.Listener.Addr())
 		<-armaNodeInfo.RunInfo.Session.Kill().Exited
 	}
-}
-
-func (armaNodeInfo *ArmaNodeInfo) KillArmaNode() {
-	<-armaNodeInfo.RunInfo.Session.Kill().Exited
 }

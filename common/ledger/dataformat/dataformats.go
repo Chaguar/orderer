@@ -36,9 +36,3 @@ func (e *ErrFormatMismatch) Error() string {
 		e.DBInfo, e.Format, e.ExpectedFormat,
 	)
 }
-
-// IsVersionMismatch returns true if err is an ErrFormatMismatch
-func IsVersionMismatch(err error) bool {
-	_, ok := err.(*ErrFormatMismatch)
-	return ok
-}

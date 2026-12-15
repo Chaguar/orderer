@@ -57,8 +57,6 @@ Flags:
                             and --help-man).
   --output="arma-config"    The output directory in which to place config files
   --config=CONFIG           The configuration template to use
-  --useTLS                  Defines if the connection between a client to a
-                            router and an assembler is a TLS one or not
   --sampleConfigPath=SAMPLECONFIGPATH
                             The path to the sample config files
   --clientSignatureVerificationRequired

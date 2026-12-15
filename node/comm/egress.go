@@ -14,8 +14,6 @@ import (
 	ab "github.com/hyperledger/fabric-protos-go-apiv2/orderer"
 )
 
-//go:generate mockery -dir . -name RPC -case underscore -output mocks
-
 // Egress implementation
 type Egress struct {
 	Channel string

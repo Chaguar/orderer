@@ -522,51 +522,6 @@ func RecoverBatcher(t *testing.T, ca tlsgen.CA, conf *node_config.BatcherNodeCon
 	return batcher
 }
 
-func RecoverConsenter(t *testing.T, ca tlsgen.CA, conf *node_config.ConsenterNodeConfig, consenterNode *node, logger *flogging.FabricLogger, lastConfigBlock *common.Block) *consensus.Consensus {
-	newConsenterNode := &node{
-		TLSCert:  consenterNode.TLSCert,
-		TLSKey:   consenterNode.TLSKey,
-		sk:       consenterNode.sk,
-		signCert: consenterNode.signCert,
-	}
-	var err error
-
-	kp := &tlsgen.CertKeyPair{
-		Key:  newConsenterNode.TLSKey,
-		Cert: newConsenterNode.TLSCert,
-	}
-
-	newConsenterNode.GRPCServer, err = newGRPCServer(consenterNode.Address(), ca, kp)
-	require.NoError(t, err)
-	signer := signutil.NewSignerOfCert(t, newConsenterNode.sk, newConsenterNode.signCert, "org")
-
-	mockConfigUpdateProposer := &policyMocks.FakeConfigUpdateProposer{}
-	mockConfigUpdateProposer.ProposeConfigUpdateReturns(nil, nil)
-
-	consenter := consensus.CreateConsensus(conf, testutil.ConfigurationWithDefaultCluster(), lastConfigBlock, logger, make(chan struct{}), signer, mockConfigUpdateProposer)
-	consenter.Net = newConsenterNode.GRPCServer
-	mockConfigApplier := &consensusMocks.FakeConfigApplier{}
-	mockConfigApplier.ApplyConfigToStateCalls(func(s *state.State, request *state.ConfigRequest, _ []types.PartyID) (*state.State, error) {
-		return s, nil
-	})
-	consenter.ConfigApplier = mockConfigApplier
-
-	gRPCServer := newConsenterNode.Server()
-	protos.RegisterConsensusServer(gRPCServer, consenter)
-	orderer.RegisterAtomicBroadcastServer(gRPCServer, consenter.DeliverService)
-	orderer.RegisterClusterNodeServiceServer(gRPCServer, consenter)
-
-	go func() {
-		err := newConsenterNode.Start()
-		require.NoError(t, err)
-	}()
-
-	err = consenter.Start()
-	require.NoError(t, err)
-
-	return consenter
-}
-
 func SendTxn(workerID int, txnNum int, routers []*router.Router) {
 	txn := make([]byte, 32)
 	binary.BigEndian.PutUint64(txn, uint64(txnNum))

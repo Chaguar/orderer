@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/Chaguar/common/protoutil"
-	"github.com/Chaguar/common/protoutil/identity"
 	"github.com/Chaguar/common/protoutil/identity/mocks"
 	"github.com/Chaguar/orderer/node/comm"
 	"github.com/Chaguar/orderer/testutil"
@@ -47,12 +46,6 @@ var gRPCBalancerLock = sync.Mutex{}
 
 func init() {
 	factory.InitFactories(nil)
-}
-
-//go:generate counterfeiter -o mocks/signer_serializer.go --fake-name SignerSerializer . signerSerializer
-//lint:ignore U1000 used to generate mock
-type signerSerializer interface {
-	identity.SignerSerializer
 }
 
 type wrappedBalancer struct {

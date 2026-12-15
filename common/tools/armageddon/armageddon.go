@@ -119,7 +119,6 @@ type CLI struct {
 	outputDir                           *string
 	genConfigFile                       **os.File
 	sampleConfigPath                    *string
-	useTLS                              *bool
 	clientSignatureVerificationRequired *bool
 	noNodeOUs                           *bool
 	separateClientTLSCerts              *bool
@@ -162,7 +161,6 @@ func (cli *CLI) configureCommands() {
 	gen := cli.app.Command("generate", "Generate config material")
 	cli.outputDir = gen.Flag("output", "The output directory in which to place config files").Default("arma-config").String()
 	cli.genConfigFile = gen.Flag("config", "The configuration template to use").File()
-	cli.useTLS = gen.Flag("useTLS", "Defines if the connection between a client to a router and an assembler is a TLS one or not").Bool()
 	cli.sampleConfigPath = gen.Flag("sampleConfigPath", "The path to the sample config files").String()
 	cli.clientSignatureVerificationRequired = gen.Flag("clientSignatureVerificationRequired", "Specify if client signature verification is required").Bool()
 	cli.noNodeOUs = gen.Flag("noOUs", "Convey admin authority through admincerts instead of node-OU based identity classification (the default)").Bool()

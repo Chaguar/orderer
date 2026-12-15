@@ -31,11 +31,11 @@ The number of machines should be: (3 * number of parties + number of parties * s
     The certificates and keys in the YAMLs are stored in Base64-encoded format, which is a text-friendly representation of the raw binary data.
 4. Run Armageddon to create configuration files for each node:
    
-    Note: Arma can be executed either with TLS or without it. To enable TLS, include the `useTLS` flag. To run without TLS, simply omit the flag.
+    Note: `config.yaml` sets the TLS mode of client connections with `UseTLSRouter` and `UseTLSAssembler`, each one of `none`, `TLS` or `mTLS`.
 
    ```bash
    cd bin
-   ./armageddon generate --config=config.yaml --output=[output]/arma-config --useTLS
+   ./armageddon generate --config=config.yaml --output=[output]/arma-config
    ```
 
    Under the output directory, you will find an `arma-config` folder, which contains yaml configuration files for each party's nodes. The command also generates crypto material and embeds it in the yaml files.  

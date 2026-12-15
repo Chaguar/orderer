@@ -7,7 +7,6 @@ SPDX-License-Identifier: Apache-2.0
 package comm
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"sync"
@@ -18,20 +17,11 @@ import (
 	"google.golang.org/grpc"
 )
 
-//go:generate mockery --dir . --name StepClient --case underscore --output ./mocks/
-
 // StepClient defines a client that sends and receives Step requests and responses.
 type StepClient interface {
 	Send(*orderer.StepRequest) error
 	Recv() (*orderer.StepResponse, error)
 	grpc.ClientStream
-}
-
-//go:generate mockery --dir . --name ClusterClient --case underscore --output ./mocks/
-
-// ClusterClient creates streams that point to a remote cluster member.
-type ClusterClient interface {
-	Step(ctx context.Context, opts ...grpc.CallOption) (orderer.Cluster_StepClient, error)
 }
 
 // RPC performs remote procedure calls to remote cluster nodes.

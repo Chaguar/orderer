@@ -95,7 +95,7 @@ Write new tests with the standard `testing` package plus `testify/require`. Some
 suites use `ginkgo`/`gomega` (`ginkgolinter` is on, so follow gomega idioms when touching them);
 do not write new ginkgo/gomega tests.
 
-Mocks are generated (counterfeiter / mockery via `//go:generate`); after changing an interface,
+Mocks are generated (counterfeiter via `//go:generate`); after changing an interface,
 run `go generate` in that package rather than editing mocks by hand.
 
 ## Configuration model
