@@ -37,12 +37,12 @@ func NewUserConfig(mspDir string, privateKeyPath string, tlsCertPath string, tls
 
 	privateKey, err := utils.ReadPem(privateKeyPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed load private key: %s", err)
+		return nil, fmt.Errorf("failed load private key: %w", err)
 	}
 
 	tlsCert, err := utils.ReadPem(tlsCertPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed load TLS certificate: %s", err)
+		return nil, fmt.Errorf("failed load TLS certificate: %w", err)
 	}
 
 	return &UserConfig{

@@ -52,14 +52,14 @@ func (s *stream) createStream() error {
 	cc := clientConfig(s.TLSPrivateKey, s.TLSCertificate, s.ConsenterInfo.TLSCACerts)
 	conn, err := cc.Dial(s.ConsenterInfo.Endpoint)
 	if err != nil {
-		return fmt.Errorf("failed connecting to %s: %v", s.ConsenterInfo.Endpoint, err)
+		return fmt.Errorf("failed connecting to %s: %w", s.ConsenterInfo.Endpoint, err)
 	}
 	s.conn = conn
 	cl := protos.NewConsensusClient(conn)
 	s.stream, err = cl.NotifyEvent(s.ctx)
 	if err != nil {
 		s.closeConn()
-		return fmt.Errorf("failed creating notify event client: %v", err)
+		return fmt.Errorf("failed creating notify event client: %w", err)
 	}
 	return nil
 }
@@ -72,7 +72,7 @@ func (s *stream) SendControlEvent(ce state.ControlEvent) error {
 	}
 	if s.stream == nil {
 		if err := s.createStream(); err != nil { // TODO maybe retry
-			return fmt.Errorf("failed creating stream to consenter %d (endpoint: %s): %v", s.ConsenterInfo.PartyID, s.ConsenterInfo.Endpoint, err)
+			return fmt.Errorf("failed creating stream to consenter %d (endpoint: %s): %w", s.ConsenterInfo.PartyID, s.ConsenterInfo.Endpoint, err)
 		}
 	}
 	err := s.stream.Send(&protos.Event{
@@ -80,7 +80,7 @@ func (s *stream) SendControlEvent(ce state.ControlEvent) error {
 	})
 	if err != nil { // TODO maybe retry
 		s.closeConn()
-		return fmt.Errorf("failed sending control event to consenter %d (endpoint: %s); error: %v", s.ConsenterInfo.PartyID, s.ConsenterInfo.Endpoint, err)
+		return fmt.Errorf("failed sending control event to consenter %d (endpoint: %s); error: %w", s.ConsenterInfo.PartyID, s.ConsenterInfo.Endpoint, err)
 	}
 	return nil
 }

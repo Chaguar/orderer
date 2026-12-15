@@ -1615,7 +1615,7 @@ func broadcastTxWithRetry(t *testing.T, uc *armageddon.UserConfig, env *common.E
 				}
 			}
 			if err != nil {
-				return fmt.Errorf("failed to send tx to party %v after %d retries: %v", pid, numOfTries, err)
+				return fmt.Errorf("failed to send tx to party %v after %d retries: %w", pid, numOfTries, err)
 			}
 		}
 		return nil

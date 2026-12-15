@@ -128,27 +128,27 @@ func createPartyConfigFiles(partyLocalConfig PartyLocalConfig, configBaseDir str
 	configPath := path.Join(rootDir, "local_config_router.yaml")
 	err := utils.WriteToYAML(partyLocalConfig.RouterLocalConfig, configPath)
 	if err != nil {
-		return fmt.Errorf("error creating router local config yaml file, err: %v", err)
+		return fmt.Errorf("error creating router local config yaml file, err: %w", err)
 	}
 
 	for j, batcherConfig := range partyLocalConfig.BatchersLocalConfig {
 		configPath = path.Join(rootDir, fmt.Sprintf("local_config_batcher%d.yaml", j+1))
 		err = utils.WriteToYAML(batcherConfig, configPath)
 		if err != nil {
-			return fmt.Errorf("error creating batcher%d local config yaml file, err: %v", j, err)
+			return fmt.Errorf("error creating batcher%d local config yaml file, err: %w", j, err)
 		}
 	}
 
 	configPath = path.Join(rootDir, "local_config_consenter.yaml")
 	err = utils.WriteToYAML(partyLocalConfig.ConsenterLocalConfig, configPath)
 	if err != nil {
-		return fmt.Errorf("error creating consenter local config yaml file, err: %v", err)
+		return fmt.Errorf("error creating consenter local config yaml file, err: %w", err)
 	}
 
 	configPath = path.Join(rootDir, "local_config_assembler.yaml")
 	err = utils.WriteToYAML(partyLocalConfig.AssemblerLocalConfig, configPath)
 	if err != nil {
-		return fmt.Errorf("error creating assembler local config yaml file, err: %v", err)
+		return fmt.Errorf("error creating assembler local config yaml file, err: %w", err)
 	}
 
 	return nil
