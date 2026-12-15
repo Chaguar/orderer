@@ -80,7 +80,7 @@ func IsNodeConfigChangeRestartRequired(currentConfig, newConfig NodeConfig, logg
 	}
 
 	if !bytes.Equal(currentConfig.GetNodeConfig().GetServerTlsCert(), newConfig.GetNodeConfig().GetServerTlsCert()) {
-		logger.Infof("Nodes TLS certificate changed")
+		logger.Infof("Nodes server TLS certificate changed")
 		return true, nil
 	}
 
