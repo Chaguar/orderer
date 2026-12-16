@@ -31,6 +31,7 @@ jobs:
           - integration-reconfig-membership-rejoin-single-party
           - integration-reconfig-identity
           - integration-reconfig-pq-mldsa-migration
+          - integration-reconfig-pq-chadmin-migration
           - integration-reconfig-endpoints
           - integration-reconfig-params
           - integration-reconfig-configtx

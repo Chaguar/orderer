@@ -54,6 +54,8 @@ type OrganizationParameters struct {
 	ConsenterNodes   []Node
 	OrdererNodes     []Node
 	PeerNodes        []Node
+	// UserNames adds named clients alongside the default client.
+	UserNames []string
 }
 
 // Node describe an organization node.
@@ -165,7 +167,10 @@ func CreateOrExtendProfileWithCrypto(conf *ConfigBlockParameters) (*configtxgen.
 		}
 		profile.Orderer.ConsenterMapping = append(profile.Orderer.ConsenterMapping, allConsenters...)
 
-		spec := createOrgSpec(&o, conf.PublicKeyAlgorithm)
+		spec, err := createOrgSpec(&o, conf.PublicKeyAlgorithm)
+		if err != nil {
+			return nil, err
+		}
 		spec.EnableNodeOUs = conf.EnableNodeOUs
 		switch orgOU(&o) {
 		case PeerOU:
@@ -208,7 +213,12 @@ func orgOU(o *OrganizationParameters) string {
 	}
 }
 
-func createOrgSpec(o *OrganizationParameters, keyAlg string) OrgSpec {
+func createOrgSpec(o *OrganizationParameters, keyAlg string) (OrgSpec, error) {
+	users, err := fixtureUserSpecs(o)
+	if err != nil {
+		return OrgSpec{}, err
+	}
+
 	ordererNodeCount := len(o.ConsenterNodes) + len(o.OrdererNodes)
 	peerNodeCount := len(o.PeerNodes)
 	nodeSpecs := make([]NodeSpec, 0, ordererNodeCount+peerNodeCount)
@@ -251,14 +261,25 @@ func createOrgSpec(o *OrganizationParameters, keyAlg string) OrgSpec {
 			CommonName:         o.Name + "-CA",
 			PublicKeyAlgorithm: keyAlg,
 		},
-		Users: UsersSpec{
-			PublicKeyAlgorithm: keyAlg,
-			Specs: []UserSpec{
-				{Name: "client"},
-			},
-		},
+		Users: UsersSpec{PublicKeyAlgorithm: keyAlg, Specs: users},
 		Specs: nodeSpecs,
+	}, nil
+}
+
+func fixtureUserSpecs(org *OrganizationParameters) ([]UserSpec, error) {
+	users := make([]UserSpec, 1, 1+len(org.UserNames))
+	users[0] = UserSpec{Name: "client"}
+	seen := map[string]struct{}{"client": {}, strings.ToLower(adminBaseName): {}}
+	for _, name := range org.UserNames {
+		normalized := strings.ToLower(name)
+		_, duplicate := seen[normalized]
+		if duplicate || strings.TrimSpace(name) == "" || strings.ContainsAny(name, "/\\:@\x00") {
+			return nil, errors.Newf("organization %s: invalid fixture user name %q", org.Name, name)
+		}
+		seen[normalized] = struct{}{}
+		users = append(users, UserSpec{Name: name})
 	}
+	return users, nil
 }
 
 func createOrg(
