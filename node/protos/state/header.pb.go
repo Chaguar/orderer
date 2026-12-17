@@ -105,6 +105,122 @@ func (x *Header) GetState() []byte {
 	return nil
 }
 
+// OrdererBlockMetadata is a copy of Fabric's common.OrdererBlockMetadata with the commit_view field that Fabric adds
+// for SmartBFT. A consenter signs it in the message over the proposal. It has the same field numbers and types as
+// Fabric's, so it marshals to the same bytes, and can be replaced by Fabric's once the orderer uses a fabric-protos
+// version that has the field.
+type OrdererBlockMetadata struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	LastConfig        *LastConfig `protobuf:"bytes,1,opt,name=last_config,json=lastConfig,proto3" json:"last_config,omitempty"`
+	ConsenterMetadata []byte      `protobuf:"bytes,2,opt,name=consenter_metadata,json=consenterMetadata,proto3" json:"consenter_metadata,omitempty"`
+	// commit_view is the view in which the consenter signed the proposal. It is set in every signature over a proposal.
+	CommitView *uint64 `protobuf:"varint,3,opt,name=commit_view,json=commitView,proto3,oneof" json:"commit_view,omitempty"`
+}
+
+func (x *OrdererBlockMetadata) Reset() {
+	*x = OrdererBlockMetadata{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_node_protos_state_header_proto_msgTypes[1]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *OrdererBlockMetadata) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OrdererBlockMetadata) ProtoMessage() {}
+
+func (x *OrdererBlockMetadata) ProtoReflect() protoreflect.Message {
+	mi := &file_node_protos_state_header_proto_msgTypes[1]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OrdererBlockMetadata.ProtoReflect.Descriptor instead.
+func (*OrdererBlockMetadata) Descriptor() ([]byte, []int) {
+	return file_node_protos_state_header_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *OrdererBlockMetadata) GetLastConfig() *LastConfig {
+	if x != nil {
+		return x.LastConfig
+	}
+	return nil
+}
+
+func (x *OrdererBlockMetadata) GetConsenterMetadata() []byte {
+	if x != nil {
+		return x.ConsenterMetadata
+	}
+	return nil
+}
+
+func (x *OrdererBlockMetadata) GetCommitView() uint64 {
+	if x != nil && x.CommitView != nil {
+		return *x.CommitView
+	}
+	return 0
+}
+
+// LastConfig is a copy of Fabric's common.LastConfig, for OrdererBlockMetadata.
+type LastConfig struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	Index uint64 `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
+}
+
+func (x *LastConfig) Reset() {
+	*x = LastConfig{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_node_protos_state_header_proto_msgTypes[2]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *LastConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LastConfig) ProtoMessage() {}
+
+func (x *LastConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_node_protos_state_header_proto_msgTypes[2]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LastConfig.ProtoReflect.Descriptor instead.
+func (*LastConfig) Descriptor() ([]byte, []int) {
+	return file_node_protos_state_header_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *LastConfig) GetIndex() uint64 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
 var File_node_protos_state_header_proto protoreflect.FileDescriptor
 
 var file_node_protos_state_header_proto_rawDesc = []byte{
@@ -123,10 +239,24 @@ var file_node_protos_state_header_proto_rawDesc = []byte{
 	0x6c, 0x6f, 0x63, 0x6b, 0x73, 0x18, 0x04, 0x20, 0x03, 0x28, 0x0c, 0x52, 0x15, 0x61, 0x76, 0x61,
 	0x69, 0x6c, 0x61, 0x62, 0x6c, 0x65, 0x43, 0x6f, 0x6d, 0x6d, 0x6f, 0x6e, 0x42, 0x6c, 0x6f, 0x63,
 	0x6b, 0x73, 0x12, 0x14, 0x0a, 0x05, 0x73, 0x74, 0x61, 0x74, 0x65, 0x18, 0x05, 0x20, 0x01, 0x28,
-	0x0c, 0x52, 0x05, 0x73, 0x74, 0x61, 0x74, 0x65, 0x42, 0x2e, 0x5a, 0x2c, 0x67, 0x69, 0x74, 0x68,
-	0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x43, 0x68, 0x61, 0x67, 0x75, 0x61, 0x72, 0x2f, 0x6f,
-	0x72, 0x64, 0x65, 0x72, 0x65, 0x72, 0x2f, 0x6e, 0x6f, 0x64, 0x65, 0x2f, 0x70, 0x72, 0x6f, 0x74,
-	0x6f, 0x73, 0x2f, 0x73, 0x74, 0x61, 0x74, 0x65, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
+	0x0c, 0x52, 0x05, 0x73, 0x74, 0x61, 0x74, 0x65, 0x22, 0xaf, 0x01, 0x0a, 0x14, 0x4f, 0x72, 0x64,
+	0x65, 0x72, 0x65, 0x72, 0x42, 0x6c, 0x6f, 0x63, 0x6b, 0x4d, 0x65, 0x74, 0x61, 0x64, 0x61, 0x74,
+	0x61, 0x12, 0x32, 0x0a, 0x0b, 0x6c, 0x61, 0x73, 0x74, 0x5f, 0x63, 0x6f, 0x6e, 0x66, 0x69, 0x67,
+	0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x11, 0x2e, 0x73, 0x74, 0x61, 0x74, 0x65, 0x2e, 0x4c,
+	0x61, 0x73, 0x74, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x52, 0x0a, 0x6c, 0x61, 0x73, 0x74, 0x43,
+	0x6f, 0x6e, 0x66, 0x69, 0x67, 0x12, 0x2d, 0x0a, 0x12, 0x63, 0x6f, 0x6e, 0x73, 0x65, 0x6e, 0x74,
+	0x65, 0x72, 0x5f, 0x6d, 0x65, 0x74, 0x61, 0x64, 0x61, 0x74, 0x61, 0x18, 0x02, 0x20, 0x01, 0x28,
+	0x0c, 0x52, 0x11, 0x63, 0x6f, 0x6e, 0x73, 0x65, 0x6e, 0x74, 0x65, 0x72, 0x4d, 0x65, 0x74, 0x61,
+	0x64, 0x61, 0x74, 0x61, 0x12, 0x24, 0x0a, 0x0b, 0x63, 0x6f, 0x6d, 0x6d, 0x69, 0x74, 0x5f, 0x76,
+	0x69, 0x65, 0x77, 0x18, 0x03, 0x20, 0x01, 0x28, 0x04, 0x48, 0x00, 0x52, 0x0a, 0x63, 0x6f, 0x6d,
+	0x6d, 0x69, 0x74, 0x56, 0x69, 0x65, 0x77, 0x88, 0x01, 0x01, 0x42, 0x0e, 0x0a, 0x0c, 0x5f, 0x63,
+	0x6f, 0x6d, 0x6d, 0x69, 0x74, 0x5f, 0x76, 0x69, 0x65, 0x77, 0x22, 0x22, 0x0a, 0x0a, 0x4c, 0x61,
+	0x73, 0x74, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x12, 0x14, 0x0a, 0x05, 0x69, 0x6e, 0x64, 0x65,
+	0x78, 0x18, 0x01, 0x20, 0x01, 0x28, 0x04, 0x52, 0x05, 0x69, 0x6e, 0x64, 0x65, 0x78, 0x42, 0x2e,
+	0x5a, 0x2c, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x43, 0x68, 0x61,
+	0x67, 0x75, 0x61, 0x72, 0x2f, 0x6f, 0x72, 0x64, 0x65, 0x72, 0x65, 0x72, 0x2f, 0x6e, 0x6f, 0x64,
+	0x65, 0x2f, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x73, 0x2f, 0x73, 0x74, 0x61, 0x74, 0x65, 0x62, 0x06,
+	0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
 }
 
 var (
@@ -141,16 +271,19 @@ func file_node_protos_state_header_proto_rawDescGZIP() []byte {
 	return file_node_protos_state_header_proto_rawDescData
 }
 
-var file_node_protos_state_header_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_node_protos_state_header_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_node_protos_state_header_proto_goTypes = []interface{}{
-	(*Header)(nil), // 0: state.Header
+	(*Header)(nil),               // 0: state.Header
+	(*OrdererBlockMetadata)(nil), // 1: state.OrdererBlockMetadata
+	(*LastConfig)(nil),           // 2: state.LastConfig
 }
 var file_node_protos_state_header_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	2, // 0: state.OrdererBlockMetadata.last_config:type_name -> state.LastConfig
+	1, // [1:1] is the sub-list for method output_type
+	1, // [1:1] is the sub-list for method input_type
+	1, // [1:1] is the sub-list for extension type_name
+	1, // [1:1] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_node_protos_state_header_proto_init() }
@@ -171,14 +304,39 @@ func file_node_protos_state_header_proto_init() {
 				return nil
 			}
 		}
+		file_node_protos_state_header_proto_msgTypes[1].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*OrdererBlockMetadata); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_node_protos_state_header_proto_msgTypes[2].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*LastConfig); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
 	}
+	file_node_protos_state_header_proto_msgTypes[1].OneofWrappers = []interface{}{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_node_protos_state_header_proto_rawDesc,
 			NumEnums:      0,
-			NumMessages:   1,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
