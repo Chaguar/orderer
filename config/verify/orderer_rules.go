@@ -80,7 +80,7 @@ type DefaultOrdererRules struct{}
 //  15. Party signing CAs and node signing certificates must be consistent with the orderer organization MSP.
 //     Each party signing CA must appear among the MSP's root or intermediate CAs.
 //     The MSP must validate each node's signing certificate even when Node OUs are disabled.
-//     When Node OUs are enabled, any configured orderer OU CA must also appear in party.CACerts.
+//     When Node OUs are enabled, the admin and orderer OU CAs, if configured, must each appear in party.CACerts.
 func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccsp bccsp.BCCSP, partyID arma_types.PartyID) error {
 	bundle, err := channelconfig.NewBundleFromEnvelope(envelope, bccsp)
 	if err != nil {
@@ -760,16 +760,20 @@ func validateSigningCAConsistency(parties []*ordererpb.PartyConfig, partyOrgMap 
 			partyCAs = append(partyCAs, ca)
 		}
 
-		// The orderer OU's CA, if set, must be one of the party's signing CAs.
+		// The admin and orderer OU CAs, if set, must be among the party's signing CAs.
 		nodeOUs := mspConfig.GetFabricNodeOus()
-		ou := nodeOUs.GetOrdererOuIdentifier()
-		if nodeOUs.GetEnable() && len(ou.GetCertificate()) > 0 {
-			pin, err := parseCertificateFromBytes(ou.Certificate)
-			if err != nil {
-				return fmt.Errorf("party %d: invalid orderer node OU certificate: %w", party.PartyID, err)
-			}
-			if !slices.ContainsFunc(partyCAs, pin.Equal) {
-				return fmt.Errorf("party %d: the certificate of node OU %q is not one of the party's signing CA certificates", party.PartyID, ou.OrganizationalUnitIdentifier)
+		if nodeOUs.GetEnable() {
+			for _, ou := range []*msp.FabricOUIdentifier{nodeOUs.GetAdminOuIdentifier(), nodeOUs.GetOrdererOuIdentifier()} {
+				if len(ou.GetCertificate()) == 0 {
+					continue
+				}
+				pin, err := parseCertificateFromBytes(ou.Certificate)
+				if err != nil {
+					return fmt.Errorf("party %d: invalid certificate of node OU %q: %w", party.PartyID, ou.OrganizationalUnitIdentifier, err)
+				}
+				if !slices.ContainsFunc(partyCAs, pin.Equal) {
+					return fmt.Errorf("party %d: the certificate of node OU %q is not one of the party's signing CA certificates", party.PartyID, ou.OrganizationalUnitIdentifier)
+				}
 			}
 		}
 
