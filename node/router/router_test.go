@@ -1210,6 +1210,40 @@ func TestRouterSoftStopClosesAClientThatDoesNotRead(t *testing.T) {
 	}
 }
 
+// Scenario:
+//  1. Start a client, router and stub consenter, and stop the consenter, so that a config update waits in the
+//     config submitter.
+//  2. Open a Broadcast stream, send a config update on it, and end the client's side of the stream.
+//  3. Restart the consenter, so that the config update is answered after the client ended its side.
+//  4. Expect the consenter's answer, and then the end of the stream after the router's 5 s wait.
+func TestRouterBroadcastAnswersRequestsAfterClientEOF(t *testing.T) {
+	testSetup := createRouterTestSetup(t, types.PartyID(1), 1, true, false)
+	err := createServerTLSClientConnection(testSetup, testSetup.ca)
+	require.NoError(t, err)
+	defer testSetup.Close()
+
+	testSetup.consenter.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stream, err := ab.NewAtomicBroadcastClient(testSetup.clientConn).Broadcast(ctx)
+	require.NoError(t, err)
+
+	configEnvelope := protoutil.MarshalOrPanic(&common.ConfigUpdateEnvelope{})
+	require.NoError(t, stream.Send(tx.CreateStructuredConfigUpdateEnvelope(configEnvelope)))
+	require.NoError(t, stream.CloseSend())
+
+	testSetup.consenter.Restart()
+
+	resp, err := stream.Recv()
+	require.NoError(t, err)
+	require.Equal(t, common.Status_INTERNAL_SERVER_ERROR, resp.Status)
+	require.Equal(t, "dummy submit config", resp.Info)
+
+	_, err = stream.Recv()
+	require.ErrorIs(t, err, io.EOF)
+}
+
 func createServerTLSClientConnection(testSetup *routerTestSetup, ca tlsgen.CA) error {
 	cc := comm.ClientConfig{
 		SecOpts: comm.SecureOptions{

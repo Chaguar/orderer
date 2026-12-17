@@ -431,7 +431,7 @@ func (r *Router) Broadcast(stream orderer.AtomicBroadcast_BroadcastServer) error
 		recvDone <- r.receiveBroadcastRequests(stream, clientAddr, feedback)
 	}()
 
-	return r.sendResponses(feedback, recvDone, func(response *Response) error {
+	return r.sendResponses(stream.Context(), feedback, recvDone, func(response *Response) error {
 		return stream.Send(responseToBroadcastResponse(response))
 	})
 }
@@ -500,7 +500,7 @@ func (r *Router) SubmitStream(stream protos.RequestTransmit_SubmitStreamServer) 
 		recvDone <- r.receiveSubmitStreamRequests(stream, rand, feedback)
 	}()
 
-	return r.sendResponses(feedback, recvDone, func(response *Response) error {
+	return r.sendResponses(stream.Context(), feedback, recvDone, func(response *Response) error {
 		return stream.Send(responseToSubmitResponse(response))
 	})
 }
@@ -607,14 +607,27 @@ func (r *Router) Submit(ctx context.Context, request *protos.Request) (*protos.S
 }
 
 // sendResponses sends the client's responses with send, from the stream handler's goroutine, so that the stream
-// ends only after the responses it sent. It returns when the client's requests end (recvDone), when send fails, or
-// once the router is draining and the responses queued for the client by then are sent. In that last case it ends
-// the stream with UNAVAILABLE, so that the client reconnects.
-func (r *Router) sendResponses(feedback *clientFeedback, recvDone <-chan error, send func(*Response) error) error {
+// ends only after the responses it sent. Once the client has sent all its requests, it goes on sending the responses
+// that arrive within the timeout, and then ends the stream. It also returns when receiving or sending fails, when the
+// client goes away, or once the router is draining and the responses queued for the client by then are sent. In
+// that last case it ends the stream with UNAVAILABLE, so that the client reconnects.
+func (r *Router) sendResponses(ctx context.Context, feedback *clientFeedback, recvDone <-chan error, send func(*Response) error) error {
+	const timeout = 5 * time.Second
+
+	var responsesTimeout <-chan time.Time
 	for {
 		select {
 		case err := <-recvDone:
-			return err
+			if err != nil {
+				return err
+			}
+			// the client sent all its requests; the responses that arrive within the timeout are still sent.
+			recvDone = nil
+			responsesTimeout = time.After(timeout)
+		case <-responsesTimeout:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
 		case response := <-feedback.responses:
 			if err := r.sendSingleResponse(feedback, response, send); err != nil {
 				return err
