@@ -99,9 +99,9 @@ type State struct {
 	// unset, and is not encoded.
 	Timestamp time.Time
 	// PruneDecision is the decision at or below which every committed batch is pruned: the prune point of
-	// each <shard, primary> is above every seq it committed in those decisions. It never decreases. The
-	// committed batches that are not pruned yet are all in the decisions after it, so a restarting consenter
-	// only needs to replay those.
+	// each <shard, primary> is above every seq it committed in those decisions, and every batch committed after
+	// it is at or above the prune point of its <shard, primary>. It never decreases. The committed batches that
+	// are not pruned yet are all in the decisions after it, so a restarting consenter only needs to replay those.
 	PruneDecision types.DecisionNum
 }
 
