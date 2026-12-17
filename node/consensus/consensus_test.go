@@ -1957,7 +1957,7 @@ func TestSignProposal(t *testing.T) {
 	proposal := smartbft_types.Proposal{}
 
 	require.Panics(t, func() {
-		c.SignProposal(proposal, nil)
+		c.SignProposal(smartbft_types.ProposalInView{Proposal: proposal}, nil)
 	})
 
 	dig := make([]byte, 32-3)
@@ -1978,7 +1978,7 @@ func TestSignProposal(t *testing.T) {
 	proposal.Payload = brs.Serialize()
 
 	require.Panics(t, func() {
-		c.SignProposal(proposal, nil)
+		c.SignProposal(smartbft_types.ProposalInView{Proposal: proposal}, nil)
 	})
 
 	header := state.Header{}
@@ -1996,11 +1996,11 @@ func TestSignProposal(t *testing.T) {
 
 	proposal.Header = header.Serialize()
 
-	sig := c.SignProposal(proposal, nil)
+	sig := c.SignProposal(smartbft_types.ProposalInView{Proposal: proposal}, nil)
 
 	require.NotNil(t, sig)
 
-	_, err = c.VerifyConsenterSig(*sig, proposal)
+	_, _, err = c.VerifyConsenterSig(*sig, proposal)
 	require.NoError(t, err)
 }
 
@@ -2111,7 +2111,7 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 			Msg:   []byte("some message"),
 			ID:    1,
 		}
-		_, err := c.VerifyConsenterSig(invalidSig, proposal)
+		_, _, err := c.VerifyConsenterSig(invalidSig, proposal)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "signature value is nil")
 	})
@@ -2127,7 +2127,7 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 			Msg:   nil,
 			ID:    1,
 		}
-		_, err = c.VerifyConsenterSig(invalidSig, proposal)
+		_, _, err = c.VerifyConsenterSig(invalidSig, proposal)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "signature msg is nil")
 	})
@@ -2147,7 +2147,7 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 			Msg:   validMsgsBytes,
 			ID:    1,
 		}
-		_, err = c.VerifyConsenterSig(invalidSig, proposal)
+		_, _, err = c.VerifyConsenterSig(invalidSig, proposal)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "signature has 1 messages and 0 values, but the proposal has 0 blocks")
 	})
@@ -2168,7 +2168,7 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 			Msg:   emptyArrayBytes,
 			ID:    1,
 		}
-		_, err = c.VerifyConsenterSig(invalidSig, proposal)
+		_, _, err = c.VerifyConsenterSig(invalidSig, proposal)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "signature has 0 messages and 1 values, but the proposal has 0 blocks")
 	})
@@ -2179,7 +2179,7 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 			Msg:   []byte("some message"),
 			ID:    1,
 		}
-		_, err := c.VerifyConsenterSig(invalidSig, proposal)
+		_, _, err := c.VerifyConsenterSig(invalidSig, proposal)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "failed unmarshaling signature value")
 	})
@@ -2195,7 +2195,7 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 			Msg:   []byte("not valid asn1"),
 			ID:    1,
 		}
-		_, err = c.VerifyConsenterSig(invalidSig, proposal)
+		_, _, err = c.VerifyConsenterSig(invalidSig, proposal)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "failed unmarshaling signature msg")
 	})
@@ -2209,8 +2209,8 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 		withBlock.AvailableCommonBlocks = []*common.Block{block}
 		proposalWithBlock := smartbft_types.Proposal{Payload: brs.Serialize(), Header: withBlock.Serialize()}
 
-		validSig := c.SignProposal(proposalWithBlock, nil)
-		_, err = c.VerifyConsenterSig(*validSig, proposalWithBlock)
+		validSig := c.SignProposal(smartbft_types.ProposalInView{Proposal: proposalWithBlock}, nil)
+		_, _, err = c.VerifyConsenterSig(*validSig, proposalWithBlock)
 		require.NoError(t, err)
 
 		var values, msgs [][]byte
@@ -2237,7 +2237,8 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 			{name: "extra entries", values: append(values, values[1]), msgs: append(msgs, msgs[1]), expectedError: "signature has 3 messages and 3 values, but the proposal has 1 blocks"},
 		} {
 			t.Run(tst.name, func(t *testing.T) {
-				_, err := c.VerifyConsenterSig(smartbft_types.Signature{ID: validSig.ID, Value: marshal(tst.values), Msg: marshal(tst.msgs)}, proposalWithBlock)
+				sig := smartbft_types.Signature{ID: validSig.ID, Value: marshal(tst.values), Msg: marshal(tst.msgs)}
+				_, _, err := c.VerifyConsenterSig(sig, proposalWithBlock)
 				require.ErrorContains(t, err, tst.expectedError)
 			})
 		}
@@ -2250,8 +2251,8 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 			shortMetadata := header
 			shortMetadata.AvailableCommonBlocks = []*common.Block{short}
 			proposalShortMetadata := smartbft_types.Proposal{Payload: brs.Serialize(), Header: shortMetadata.Serialize()}
-			sig := c.SignProposal(proposalShortMetadata, nil)
-			_, err := c.VerifyConsenterSig(*sig, proposalShortMetadata)
+			sig := c.SignProposal(smartbft_types.ProposalInView{Proposal: proposalShortMetadata}, nil)
+			_, _, err := c.VerifyConsenterSig(*sig, proposalShortMetadata)
 			require.ErrorContains(t, err, "malformed block in index 0: block metadata has 4 entries")
 		})
 	})
@@ -2273,8 +2274,8 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 			Metadata: []byte{1, 2, 3},
 		}
 
-		sig := c.SignProposal(signed, nil)
-		_, err = c.VerifyConsenterSig(*sig, signed)
+		sig := c.SignProposal(smartbft_types.ProposalInView{Proposal: signed}, nil)
+		_, _, err = c.VerifyConsenterSig(*sig, signed)
 		require.NoError(t, err)
 
 		changedBlockData := proto.Clone(block).(*common.Block)
@@ -2315,7 +2316,7 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 			t.Run(tst.name, func(t *testing.T) {
 				changed := signed
 				tst.change(&changed)
-				_, err := c.VerifyConsenterSig(*sig, changed)
+				_, _, err := c.VerifyConsenterSig(*sig, changed)
 				require.ErrorContains(t, err, "failed verifying proposal msg: proposal message content is not as expected")
 
 				// Only the proposal message is recomputed; each SignProposal call puts a fresh nonce in every
@@ -2323,13 +2324,13 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 				var msgs, changedMsgs [][]byte
 				_, err = asn1.Unmarshal(sig.Msg, &msgs)
 				require.NoError(t, err)
-				_, err = asn1.Unmarshal(c.SignProposal(changed, nil).Msg, &changedMsgs)
+				_, err = asn1.Unmarshal(c.SignProposal(smartbft_types.ProposalInView{Proposal: changed}, nil).Msg, &changedMsgs)
 				require.NoError(t, err)
 				msgs[0] = changedMsgs[0]
 				forged := *sig
 				forged.Msg, err = asn1.Marshal(msgs)
 				require.NoError(t, err)
-				_, err = c.VerifyConsenterSig(forged, changed)
+				_, _, err = c.VerifyConsenterSig(forged, changed)
 				require.ErrorContains(t, err, "failed verifying signature over proposal")
 			})
 		}
@@ -2337,11 +2338,68 @@ func TestVerifyConsenterSigWithInvalidSignatures(t *testing.T) {
 
 	t.Run("valid signature passes", func(t *testing.T) {
 		// Create a valid signature using SignProposal
-		validSig := c.SignProposal(proposal, nil)
+		validSig := c.SignProposal(smartbft_types.ProposalInView{Proposal: proposal}, nil)
 		require.NotNil(t, validSig)
 
-		_, err := c.VerifyConsenterSig(*validSig, proposal)
+		_, _, err := c.VerifyConsenterSig(*validSig, proposal)
 		require.NoError(t, err)
+	})
+
+	// replaceProposalMsg returns sig with its message over the proposal changed by change. The signature values are
+	// kept, so they are over the original message.
+	replaceProposalMsg := func(
+		t *testing.T, sig smartbft_types.Signature, change func(m *protoutil.MessageToSign),
+	) smartbft_types.Signature {
+		var msgs [][]byte
+		_, err := asn1.Unmarshal(sig.Msg, &msgs)
+		require.NoError(t, err)
+		proposalMsg := &protoutil.MessageToSign{}
+		require.NoError(t, proposalMsg.ASN1Unmarshal(msgs[0]))
+		change(proposalMsg)
+		msgs[0] = proposalMsg.ASN1MarshalOrPanic()
+		sig.Msg, err = asn1.Marshal(msgs)
+		require.NoError(t, err)
+		return sig
+	}
+
+	t.Run("commit view is signed and returned", func(t *testing.T) {
+		for _, view := range []uint64{0, 7} {
+			sig := c.SignProposal(smartbft_types.ProposalInView{Proposal: proposal, CommitView: view}, nil)
+			commitView, aux, err := c.VerifyConsenterSig(*sig, proposal)
+			require.NoError(t, err)
+			require.Nil(t, aux)
+			require.Equal(t, view, commitView)
+
+			compoundView, err := state.CompoundSig(*sig).CommitView()
+			require.NoError(t, err)
+			require.Equal(t, view, compoundView)
+		}
+	})
+
+	// A signature made in one view must not be usable as a signature of another view: the sender can rewrite the
+	// view in the message, but the signature is over the original one.
+	t.Run("signature does not verify a changed commit view", func(t *testing.T) {
+		sig := c.SignProposal(smartbft_types.ProposalInView{Proposal: proposal, CommitView: 7}, nil)
+		forged := replaceProposalMsg(t, *sig, func(m *protoutil.MessageToSign) {
+			commitView, err := state.CommitViewOfProposalMetadata(m.OrdererBlockMetadata)
+			require.NoError(t, err)
+			m.OrdererBlockMetadata = state.ProposalOrdererBlockMetadata(0, proposal.Metadata, commitView+1)
+		})
+		_, _, err := c.VerifyConsenterSig(forged, proposal)
+		require.ErrorContains(t, err, "failed verifying signature over proposal")
+	})
+
+	t.Run("proposal message without a commit view", func(t *testing.T) {
+		sig := c.SignProposal(smartbft_types.ProposalInView{Proposal: proposal, CommitView: 7}, nil)
+		withoutView := replaceProposalMsg(t, *sig, func(m *protoutil.MessageToSign) {
+			m.OrdererBlockMetadata = protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
+				LastConfig:        &common.LastConfig{Index: 0},
+				ConsenterMetadata: proposal.Metadata,
+			})
+		})
+		_, _, err := c.VerifyConsenterSig(withoutView, proposal)
+		require.EqualError(t, err,
+			"failed verifying proposal msg: proposal message: the orderer block metadata has no commit view")
 	})
 }
 

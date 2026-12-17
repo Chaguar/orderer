@@ -702,34 +702,36 @@ func (c *Consensus) VerifyRequest(req []byte) (smartbft_types.RequestInfo, error
 }
 
 // VerifyConsenterSig verifies the signature for the given proposal
-// It returns the auxiliary data in the signature
+// It returns the view the signature was made in, and the auxiliary data in the signature
 // (from SmartBFT API)
-func (c *Consensus) VerifyConsenterSig(signature smartbft_types.Signature, prop smartbft_types.Proposal) ([]byte, error) {
+func (c *Consensus) VerifyConsenterSig(
+	signature smartbft_types.Signature, prop smartbft_types.Proposal,
+) (uint64, []byte, error) {
 	// Validate signature.Value is not nil to prevent panic in asn1.Unmarshal
 	if signature.Value == nil {
-		return nil, errors.New("signature value is nil")
+		return 0, nil, errors.New("signature value is nil")
 	}
 
 	var values [][]byte
 	if _, err := asn1.Unmarshal(signature.Value, &values); err != nil {
-		return nil, fmt.Errorf("failed unmarshaling signature value: %w", err)
+		return 0, nil, fmt.Errorf("failed unmarshaling signature value: %w", err)
 	}
 
 	// Validate signature.Msg is not nil to prevent panic in asn1.Unmarshal
 	if signature.Msg == nil {
-		return nil, errors.New("signature msg is nil")
+		return 0, nil, errors.New("signature msg is nil")
 	}
 
 	var msgs [][]byte
 	if _, err := asn1.Unmarshal(signature.Msg, &msgs); err != nil {
-		return nil, fmt.Errorf("failed unmarshaling signature msg: %w", err)
+		return 0, nil, fmt.Errorf("failed unmarshaling signature msg: %w", err)
 	}
 
 	decisionNumOfLastConfigBlock, lastConfigBlockNum := c.getBothDecisionNumAndLastConfigBlockNum()
 
 	var hdr state.Header
 	if err := hdr.Deserialize(prop.Header); err != nil {
-		return nil, fmt.Errorf("failed deserializing proposal header: %w", err)
+		return 0, nil, fmt.Errorf("failed deserializing proposal header: %w", err)
 	}
 
 	if hdr.Num == hdr.DecisionNumOfLastConfigBlock {
@@ -739,59 +741,73 @@ func (c *Consensus) VerifyConsenterSig(signature smartbft_types.Signature, prop 
 	// The signature carries one message and one value for the proposal and one for each of its blocks.
 	// Both come from the signer, so their count is checked before they are indexed by block.
 	if expected := len(hdr.AvailableCommonBlocks) + 1; len(msgs) != expected || len(values) != expected {
-		return nil, fmt.Errorf("signature has %d messages and %d values, but the proposal has %d blocks", len(msgs), len(values), len(hdr.AvailableCommonBlocks))
+		return 0, nil, fmt.Errorf("signature has %d messages and %d values, but the proposal has %d blocks",
+			len(msgs), len(values), len(hdr.AvailableCommonBlocks))
 	}
 
 	proposalMsgBytes := msgs[0]
 	proposalMsg := &protoutil.MessageToSign{}
 	if err := proposalMsg.ASN1Unmarshal(proposalMsgBytes); err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 
-	if err := verifyProposalMessageToSign(proposalMsg, proposalMsgBytes, signature.ID, prop, uint64(hdr.Num), decisionNumOfLastConfigBlock, hdr.PrevHash); err != nil {
-		return nil, fmt.Errorf("failed verifying proposal msg: %w", err)
+	commitView, err := verifyProposalMessageToSign(
+		proposalMsg, proposalMsgBytes, signature.ID, prop, uint64(hdr.Num), decisionNumOfLastConfigBlock, hdr.PrevHash,
+	)
+	if err != nil {
+		return 0, nil, fmt.Errorf("failed verifying proposal msg: %w", err)
 	}
 	if err := c.VerifySignature(smartbft_types.Signature{
 		Value: values[0],
 		Msg:   proposalMsgBytes,
 		ID:    signature.ID,
 	}); err != nil {
-		return nil, fmt.Errorf("failed verifying signature over proposal: %w", err)
+		return 0, nil, fmt.Errorf("failed verifying signature over proposal: %w", err)
 	}
 
 	for i, ab := range hdr.AvailableCommonBlocks {
 		// The proposal may come from another node (in a view change) without having passed VerifyProposal,
 		// so the block's shape is checked before it is read.
 		if err := checkBlockShape(ab); err != nil {
-			return nil, fmt.Errorf("malformed block in index %d: %w", i, err)
+			return 0, nil, fmt.Errorf("malformed block in index %d: %w", i, err)
 		}
 		msgBytes := msgs[i+1]
 		msg := &protoutil.MessageToSign{}
 		if err := msg.ASN1Unmarshal(msgBytes); err != nil {
-			return nil, err
+			return 0, nil, err
 		}
 		if err := verifyBlockMessageToSign(msg, msgBytes, signature.ID, ab, lastConfigBlockNum); err != nil {
-			return nil, fmt.Errorf("failed verifying msg over block in index %d: %w", i, err)
+			return 0, nil, fmt.Errorf("failed verifying msg over block in index %d: %w", i, err)
 		}
 		if err := c.VerifySignature(smartbft_types.Signature{
 			Value: values[i+1],
 			Msg:   msgBytes,
 			ID:    signature.ID,
 		}); err != nil {
-			return nil, fmt.Errorf("failed verifying signature over block in index %d: %w", i, err)
+			return 0, nil, fmt.Errorf("failed verifying signature over block in index %d: %w", i, err)
 		}
 	}
 
-	return nil, nil
+	return commitView, nil, nil
 }
 
-func verifyProposalMessageToSign(proposalMsg *protoutil.MessageToSign, proposalMsgBytes []byte, signatureID uint64, proposal smartbft_types.Proposal, num uint64, decisionNumOfLastConfigBlock uint64, prevHash []byte) error {
+// verifyProposalMessageToSign verifies the message of a signature over the proposal, and returns the view the signature
+// was made in.
+func verifyProposalMessageToSign(
+	proposalMsg *protoutil.MessageToSign, proposalMsgBytes []byte, signatureID uint64, proposal smartbft_types.Proposal,
+	num uint64, decisionNumOfLastConfigBlock uint64, prevHash []byte,
+) (uint64, error) {
 	idHeader, err := protoutil.UnmarshalIdentifierHeader(proposalMsg.IdentifierHeader)
 	if err != nil {
-		return fmt.Errorf("failed to unmarshal identifier header from proposal message: %w", err)
+		return 0, fmt.Errorf("failed to unmarshal identifier header from proposal message: %w", err)
 	}
 	if uint64(idHeader.GetIdentifier()) != signatureID {
-		return fmt.Errorf("signature ID %d does not match identifier header ID %d in proposal message", signatureID, idHeader.GetIdentifier())
+		return 0, fmt.Errorf("signature ID %d does not match identifier header ID %d in proposal message",
+			signatureID, idHeader.GetIdentifier())
+	}
+	commitView, err := state.CommitViewOfProposalMetadata(proposalMsg.OrdererBlockMetadata)
+	if err != nil {
+		return 0, fmt.Errorf("proposal message: %w", err)
 	}
 
 	proposalBytes := state.ProposalToBytes(proposal)
@@ -807,12 +823,9 @@ func verifyProposalMessageToSign(proposalMsg *protoutil.MessageToSign, proposalM
 	}
 
 	computedProposalMsg := &protoutil.MessageToSign{
-		BlockHeader:      protoutil.BlockHeaderBytes(proposalMsgBlockHeader),
-		IdentifierHeader: proposalMsg.IdentifierHeader,
-		OrdererBlockMetadata: protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-			LastConfig:        &common.LastConfig{Index: decisionNumOfLastConfigBlock},
-			ConsenterMetadata: proposal.Metadata,
-		}),
+		BlockHeader:          protoutil.BlockHeaderBytes(proposalMsgBlockHeader),
+		IdentifierHeader:     proposalMsg.IdentifierHeader,
+		OrdererBlockMetadata: state.ProposalOrdererBlockMetadata(decisionNumOfLastConfigBlock, proposal.Metadata, commitView),
 	}
 
 	computedProposalMsgBytes := computedProposalMsg.ASN1MarshalOrPanic()
@@ -822,12 +835,12 @@ func verifyProposalMessageToSign(proposalMsg *protoutil.MessageToSign, proposalM
 	// Fabric's protoutil.BlockSigVerifier, which verifies the signature over the
 	// received header||metadata and trusts the metadata value as-is. The re-marshal +
 	// bytes.Equal pins each signature to exactly one (blockHeader, ordererMetadata,
-	// lastConfig) tuple, closing the proto.Marshal malleability / signature-substitution class.
+	// lastConfig, commitView) tuple, closing the proto.Marshal malleability / signature-substitution class.
 	if !bytes.Equal(proposalMsgBytes, computedProposalMsgBytes) {
-		return errors.New("proposal message content is not as expected")
+		return 0, errors.New("proposal message content is not as expected")
 	}
 
-	return nil
+	return commitView, nil
 }
 
 func verifyBlockMessageToSign(msg *protoutil.MessageToSign, msgBytes []byte, signatureID uint64, block *common.Block, lastConfigBlockNum uint64) error {
@@ -933,9 +946,10 @@ func (c *Consensus) RequestID(req []byte) smartbft_types.RequestInfo {
 	}
 }
 
-// SignProposal signs on the given proposal and returns a composite Signature
+// SignProposal signs on the given proposal, in the view in which it is committed, and returns a composite Signature
 // (from SmartBFT API)
-func (c *Consensus) SignProposal(proposal smartbft_types.Proposal, _ []byte) *smartbft_types.Signature {
+func (c *Consensus) SignProposal(proposalInView smartbft_types.ProposalInView, _ []byte) *smartbft_types.Signature {
+	proposal := proposalInView.Proposal
 	var requests arma_types.BatchedRequests
 	if err := requests.Deserialize(proposal.Payload); err != nil {
 		c.Logger.Panicf("Failed deserializing proposal payload: %v", err)
@@ -966,13 +980,13 @@ func (c *Consensus) SignProposal(proposal smartbft_types.Proposal, _ []byte) *sm
 		PreviousHash: hdr.PrevHash,
 	}
 
+	proposalOrdererBlockMetadata := state.ProposalOrdererBlockMetadata(
+		decisionNumOfLastConfigBlock, proposal.Metadata, proposalInView.CommitView,
+	)
 	proposalMsg := &protoutil.MessageToSign{
-		BlockHeader:      protoutil.BlockHeaderBytes(proposalMsgBlockHeader),
-		IdentifierHeader: protoutil.MarshalOrPanic(protoutil.NewIdentifierHeaderOrPanic(uint32(c.PartyID))),
-		OrdererBlockMetadata: protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-			LastConfig:        &common.LastConfig{Index: decisionNumOfLastConfigBlock},
-			ConsenterMetadata: proposal.Metadata,
-		}),
+		BlockHeader:          protoutil.BlockHeaderBytes(proposalMsgBlockHeader),
+		IdentifierHeader:     protoutil.MarshalOrPanic(protoutil.NewIdentifierHeaderOrPanic(uint32(c.PartyID))),
+		OrdererBlockMetadata: proposalOrdererBlockMetadata,
 	}
 
 	proposalMsgBytes := proposalMsg.ASN1MarshalOrPanic()

@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package consensus
 
 import (
+	"encoding/asn1"
 	"testing"
 
 	"github.com/Chaguar/common/protoutil"
@@ -184,8 +185,44 @@ func TestGetInitialStateAndMetadataDecisionNumOfLastConfigBlock(t *testing.T) {
 			defer consLedger.Close()
 			appendDecisions(t, consLedger, tc.ledgerHeight, tc.ledgerConfigDecision)
 
-			_, _, _, _, decisionNumOfLastConfigBlock, _ := getInitialStateAndMetadata(logger, &node_config.ConsenterNodeConfig{}, tc.lastConfigBlock, consLedger)
+			_, _, _, decisionNumOfLastConfigBlock, _ := getInitialStateAndMetadata(
+				logger, &node_config.ConsenterNodeConfig{}, tc.lastConfigBlock, consLedger,
+			)
 			require.Equal(t, tc.expected, decisionNumOfLastConfigBlock)
 		})
 	}
+}
+
+func TestGetInitialStateAndMetadataLastCommitView(t *testing.T) {
+	logger := flogging.MustGetLogger("test")
+	consLedger, err := ledger.NewConsensusLedger(t.TempDir())
+	require.NoError(t, err)
+	defer consLedger.Close()
+	appendDecisions(t, consLedger, 2, 0)
+	last, err := consLedger.RetrieveBlockByNumber(1)
+	require.NoError(t, err)
+
+	// The last decision is signed in view 6. Only the messages of its signatures are read on restart, so their values
+	// aren't valid signatures.
+	proposal := smartbft_types.Proposal{Header: (&state.Header{Num: 2}).Serialize()}
+	sigs := make([]smartbft_types.Signature, 0, 3)
+	for id := uint32(1); id <= 3; id++ {
+		proposalMsg := protoutil.MessageToSign{
+			IdentifierHeader:     protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: id}),
+			OrdererBlockMetadata: state.ProposalOrdererBlockMetadata(0, proposal.Metadata, 6),
+		}
+		msgs, err := asn1.Marshal([][]byte{proposalMsg.ASN1MarshalOrPanic()})
+		require.NoError(t, err)
+		values, err := asn1.Marshal([][]byte{{1}})
+		require.NoError(t, err)
+		sigs = append(sigs, smartbft_types.Signature{ID: uint64(id), Msg: msgs, Value: values})
+	}
+	consLedger.Append(state.CreateBlockToAppendFromDecision(2, proposal, sigs, protoutil.BlockHeaderHash(last.Header), 0))
+
+	genesis := &common.Block{Header: &common.BlockHeader{Number: 0}}
+	_, _, decision, _, _ := getInitialStateAndMetadata(logger, &node_config.ConsenterNodeConfig{}, genesis, consLedger)
+	require.NotNil(t, decision)
+	require.Len(t, decision.Signatures, 3)
+	require.NotNil(t, decision.CommitView)
+	require.Equal(t, uint64(6), *decision.CommitView)
 }
