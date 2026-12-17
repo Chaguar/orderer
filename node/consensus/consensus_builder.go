@@ -89,7 +89,9 @@ func (c *Consensus) configureConsensus(nodeConfig *node_config.ConsenterNodeConf
 		c.Logger.Panicf("Failed creating consensus ledger: %s", err)
 	}
 
-	initialState, metadata, lastProposal, lastSigs, decisionNumOfLastConfigBlock, prevHash := getInitialStateAndMetadata(c.Logger, nodeConfig, lastConfigBlock, consLedger)
+	initialState, metadata, lastDecision, decisionNumOfLastConfigBlock, prevHash := getInitialStateAndMetadata(
+		c.Logger, nodeConfig, lastConfigBlock, consLedger,
+	)
 	txCount := getTxCount(consLedger)
 	// Indicate that a sync is required on startup when the node is behind the cluster: either a
 	// brand-new node joining an established cluster, or a node rejoining from a join config block
@@ -154,7 +156,7 @@ func (c *Consensus) configureConsensus(nodeConfig *node_config.ConsenterNodeConf
 	c.publishConfigSnapshot()
 
 	if createNewBFT {
-		c.BFT = createBFT(c, metadata, lastProposal, lastSigs, nodeConfig.WALDir)
+		c.BFT = createBFT(c, metadata, lastDecision, nodeConfig.WALDir)
 		setupComm(c)
 	} else {
 		configureComm(c)
@@ -164,11 +166,11 @@ func (c *Consensus) configureConsensus(nodeConfig *node_config.ConsenterNodeConf
 		c.Logger,
 		uint64(nodeConfig.PartyId),
 		*c.fullConfig.LocalConfig.ClusterConfig,
-		c,                                      // implements synchronizer.BFTConfigGetter,
-		state.ConsenterBlockToDecision,         // func(block *cb.Block) *types.Decision
-		c.PruneRequestsFromMemPool,             // pruneCommittedRequests func(block *cb.Block),
-		c.UpdateStateAndRuntimeConfig,          // updateRuntimeConfig func(block *cb.Block) types.Reconfig,
-		&ConsenterSupportAdapter{consensus: c}, // support ConsenterSupport,
+		c, // implements synchronizer.BFTConfigGetter,
+		state.ConsenterBlockToDecisionWithCommitView, // func(block *cb.Block) (*types.Decision, error)
+		c.PruneRequestsFromMemPool,                   // pruneCommittedRequests func(block *cb.Block),
+		c.UpdateStateAndRuntimeConfig,                // updateRuntimeConfig func(block *cb.Block) types.Reconfig,
+		&ConsenterSupportAdapter{consensus: c},       // support ConsenterSupport,
 		nodeConfig.BCCSP,
 		&comm.PredicateDialer{Config: c.clientConfig()},
 		lastConfigBlock, // lastConfigBlock is the config block that was used to join the cluster
@@ -200,7 +202,9 @@ func (c *Consensus) InitOperationSystem() {
 	c.opsSystem = operations.NewOperationsSystem(*c.Config.Operations, *c.Config.Metrics)
 }
 
-func createBFT(c *Consensus, m *smartbftprotos.ViewMetadata, lastProposal *smartbft_types.Proposal, lastSigs []smartbft_types.Signature, walPath string) *smartbft_consensus.Consensus {
+func createBFT(
+	c *Consensus, m *smartbftprotos.ViewMetadata, lastDecision *smartbft_types.Decision, walPath string,
+) *smartbft_consensus.Consensus {
 	walDir := walPath
 	if walDir == "" {
 		walDir = filepath.Join(c.Config.Directory, "wal")
@@ -225,9 +229,10 @@ func createBFT(c *Consensus, m *smartbftprotos.ViewMetadata, lastProposal *smart
 		Scheduler:         time.NewTicker(time.Second).C,
 		ViewChangerTicker: time.NewTicker(time.Second).C,
 	}
-	if lastProposal != nil {
-		bft.LastProposal = *lastProposal
-		bft.LastSignatures = lastSigs
+	if lastDecision != nil {
+		bft.LastProposal = lastDecision.Proposal
+		bft.LastSignatures = lastDecision.Signatures
+		bft.LastCommitView = lastDecision.CommitView
 	}
 	return bft
 }
@@ -309,7 +314,10 @@ func decisionNumOfConfigBlock(logger *flogging.FabricLogger, configBlock *common
 	return ordInfo.DecisionNum
 }
 
-func getInitialStateAndMetadata(logger *flogging.FabricLogger, config *node_config.ConsenterNodeConfig, lastConfigBlock *common.Block, consLedger *ledger.ConsensusLedger) (*state.State, *smartbftprotos.ViewMetadata, *smartbft_types.Proposal, []smartbft_types.Signature, arma_types.DecisionNum, []byte) {
+func getInitialStateAndMetadata(
+	logger *flogging.FabricLogger, config *node_config.ConsenterNodeConfig, lastConfigBlock *common.Block,
+	consLedger *ledger.ConsensusLedger,
+) (*state.State, *smartbftprotos.ViewMetadata, *smartbft_types.Decision, arma_types.DecisionNum, []byte) {
 	height := consLedger.Height()
 	logger.Infof("Initial consenter ledger height is: %d", height)
 	if height == 0 {
@@ -317,10 +325,10 @@ func getInitialStateAndMetadata(logger *flogging.FabricLogger, config *node_conf
 		if lastConfigBlock.Header.Number == 0 {
 			logger.Info("Starting from genesis block")
 			prevHash := appendGenesisBlock(lastConfigBlock, initState, consLedger)
-			return initState, &smartbftprotos.ViewMetadata{}, nil, nil, 0, prevHash
+			return initState, &smartbftprotos.ViewMetadata{}, nil, 0, prevHash
 		}
 		logger.Infof("Starting from join config block number %d", lastConfigBlock.Header.Number)
-		return initState, &smartbftprotos.ViewMetadata{}, nil, nil, decisionNumOfConfigBlock(logger, lastConfigBlock), nil
+		return initState, &smartbftprotos.ViewMetadata{}, nil, decisionNumOfConfigBlock(logger, lastConfigBlock), nil
 	}
 
 	block, err := consLedger.RetrieveBlockByNumber(height - 1)
@@ -328,7 +336,7 @@ func getInitialStateAndMetadata(logger *flogging.FabricLogger, config *node_conf
 		panic(fmt.Sprintf("couldn't retrieve last block from ledger: %v", err))
 	}
 
-	decision, err := state.ConsenterBlockToDecision(block)
+	decision, err := state.ConsenterBlockToDecisionWithCommitView(block)
 	if err != nil {
 		panic(fmt.Sprintf("couldn't read decision from last block: %v", err))
 	}
@@ -357,7 +365,7 @@ func getInitialStateAndMetadata(logger *flogging.FabricLogger, config *node_conf
 		}
 	}
 
-	return header.State, md, &decision.Proposal, decision.Signatures, decisionNumOfLastConfigBlock, protoutil.BlockHeaderHash(block.Header)
+	return header.State, md, decision, decisionNumOfLastConfigBlock, protoutil.BlockHeaderHash(block.Header)
 }
 
 func initialStateFromConfig(config *node_config.ConsenterNodeConfig) *state.State {

@@ -7,12 +7,14 @@ SPDX-License-Identifier: Apache-2.0
 package state
 
 import (
+	"encoding/asn1"
 	"testing"
 
 	"github.com/Chaguar/common/protoutil"
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -682,6 +684,64 @@ func TestCreateBlockToAppendFromDecision(t *testing.T) {
 			index, err := GetLastConfigIndexFromConsenterBlock(block)
 			assert.NoError(t, err)
 			assert.Equal(t, tt.lastConfig, index)
+		})
+	}
+}
+
+// compoundSigInView returns a compound signature of id whose message over the proposal carries the given orderer block
+// metadata. The signature values aren't valid: only the commit view is read from it.
+func compoundSigInView(t *testing.T, id uint64, ordererBlockMetadata []byte) smartbft_types.Signature {
+	t.Helper()
+	proposalMsg := protoutil.MessageToSign{
+		IdentifierHeader:     protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: uint32(id)}),
+		OrdererBlockMetadata: ordererBlockMetadata,
+	}
+	msgs, err := asn1.Marshal([][]byte{proposalMsg.ASN1MarshalOrPanic()})
+	require.NoError(t, err)
+	values, err := asn1.Marshal([][]byte{{1}})
+	require.NoError(t, err)
+	return smartbft_types.Signature{ID: id, Msg: msgs, Value: values}
+}
+
+func TestConsenterBlockToDecisionWithCommitView(t *testing.T) {
+	proposal := createValidTestProposal()
+	inView := func(id, view uint64) smartbft_types.Signature {
+		return compoundSigInView(t, id, ProposalOrdererBlockMetadata(0, proposal.Metadata, view))
+	}
+	withoutView := compoundSigInView(t, 1, protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
+		LastConfig:        &common.LastConfig{Index: 0},
+		ConsenterMetadata: proposal.Metadata,
+	}))
+	view := func(v uint64) *uint64 { return &v }
+
+	for _, tst := range []struct {
+		name     string
+		sigs     []smartbft_types.Signature
+		expected *uint64
+		err      string
+	}{
+		{name: "signatures of view 0", sigs: []smartbft_types.Signature{inView(1, 0), inView(2, 0)}, expected: view(0)},
+		{name: "signatures of view 4", sigs: []smartbft_types.Signature{inView(1, 4), inView(2, 4)}, expected: view(4)},
+		{name: "no signatures"},
+		{
+			name: "first signature without a view", sigs: []smartbft_types.Signature{withoutView, inView(2, 4)},
+			err: "block 7: signature of 1: the orderer block metadata has no commit view",
+		},
+		{
+			name: "malformed first signature", sigs: []smartbft_types.Signature{{ID: 4, Msg: []byte{1, 2, 3}}},
+			err: "block 7: signature of 4: empty signature value",
+		},
+	} {
+		t.Run(tst.name, func(t *testing.T) {
+			block := CreateBlockToAppendFromDecision(7, proposal, tst.sigs, nil, 0)
+			decision, err := ConsenterBlockToDecisionWithCommitView(block)
+			if tst.err != "" {
+				require.EqualError(t, err, tst.err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tst.expected, decision.CommitView)
+			require.Len(t, decision.Signatures, len(tst.sigs))
 		})
 	}
 }

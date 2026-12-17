@@ -82,6 +82,26 @@ func ConsenterBlockToDecision(block *common.Block) (*smartbft_types.Decision, er
 	return &smartbft_types.Decision{Proposal: *proposal, Signatures: signatures}, nil
 }
 
+// ConsenterBlockToDecisionWithCommitView is ConsenterBlockToDecision, and also sets the decision's commit view, as
+// SmartBFT needs it on a restart and a sync: it is the view of the first signature, as the signatures of a stored
+// decision are all of one view. A decision without signatures, such as the genesis block's, has no commit view.
+func ConsenterBlockToDecisionWithCommitView(block *common.Block) (*smartbft_types.Decision, error) {
+	decision, err := ConsenterBlockToDecision(block)
+	if err != nil {
+		return nil, err
+	}
+	if len(decision.Signatures) == 0 {
+		return decision, nil
+	}
+	first := decision.Signatures[0]
+	commitView, err := CompoundSig(first).CommitView()
+	if err != nil {
+		return nil, fmt.Errorf("block %d: signature of %d: %w", block.Header.Number, first.ID, err)
+	}
+	decision.CommitView = &commitView
+	return decision, nil
+}
+
 func ProposalToBytes(proposal smartbft_types.Proposal) []byte {
 	rawBytes, err := asn1.Marshal(asn1Proposal{
 		VerificationSequence: proposal.VerificationSequence,
