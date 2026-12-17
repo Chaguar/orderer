@@ -43,14 +43,15 @@ func TestBlockVerifierAssembler(t *testing.T) {
 		}, "mychannel")
 		require.NoError(t, err)
 
-		require.Error(t, verifier(nil, nil))
+		_, err = verifier(nil, nil)
+		require.Error(t, err)
 	})
 
 	t.Run("Bad config envelope", func(t *testing.T) {
 		bva := &deliverclient.BlockVerifierAssembler{BCCSP: cryptoProvider}
 		verifier, err := bva.VerifierFromConfig(&common.ConfigEnvelope{}, "mychannel")
 		require.EqualError(t, err, "channelconfig Config cannot be nil")
-		err = verifier(nil, nil)
+		_, err = verifier(nil, nil)
 		require.EqualError(t, err, "failed to initialize block verifier function: channelconfig Config cannot be nil")
 	})
 }

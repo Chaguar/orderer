@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package deliverclient
 
 import (
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -14,14 +15,20 @@ import (
 	"path"
 	"testing"
 
+	"github.com/Chaguar/common/api/msppb"
 	"github.com/Chaguar/common/common/crypto/tlsgen"
+	"github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/common/tools/configtxgen"
+	"github.com/Chaguar/orderer/common/ledger/testutil/fakes"
+	"github.com/Chaguar/orderer/common/msputils/mock"
+	policymocks "github.com/Chaguar/orderer/common/policy/mocks"
 	arma_testutil "github.com/Chaguar/orderer/testutil/fabric"
 	"github.com/hyperledger/fabric-lib-go/bccsp/sw"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestNewBlockVerificationAssistantFromConfig(t *testing.T) {
@@ -53,7 +60,7 @@ func TestNewBlockVerificationAssistantFromConfig(t *testing.T) {
 		require.Equal(t, &common.BlockHeader{Number: 1}, assistant.lastBlockHeader)
 		require.Equal(t, blockHeaderHash, assistant.lastBlockHeaderHash)
 		require.Equal(t, logger, assistant.logger)
-		err = assistant.sigVerifierFunc(block.Header, block.Metadata)
+		_, err = assistant.sigVerifierFunc(block.Header, block.Metadata)
 		require.EqualError(t, err, "signature set did not satisfy policy")
 	})
 
@@ -101,7 +108,7 @@ func TestNewBlockVerificationAssistantFromConfigBlock(t *testing.T) {
 		require.Equal(t, lastBlock.Header, assistant.lastBlockHeader)
 		require.Equal(t, protoutil.BlockHeaderHash(lastBlock.Header), assistant.lastBlockHeaderHash)
 		require.Equal(t, logger, assistant.logger)
-		err = assistant.sigVerifierFunc(nextBlock.Header, nextBlock.Metadata)
+		_, err = assistant.sigVerifierFunc(nextBlock.Header, nextBlock.Metadata)
 		require.EqualError(t, err, "signature set did not satisfy policy")
 	})
 
@@ -373,7 +380,9 @@ func TestBlockVerificationAssistant_UpdateConfig(t *testing.T) {
 		require.Equal(t, assistant.configBlockHeader, configBlock.Header)
 		require.Equal(t, assistant.lastBlockHeader, configBlock.Header)
 		require.Equal(t, assistant.lastBlockHeaderHash, protoutil.BlockHeaderHash(configBlock.Header))
-		require.Equal(t, assistant.sigVerifierFunc(configBlock.Header, configBlock.Metadata).Error(), expectedVerifierFunc(configBlock.Header, configBlock.Metadata).Error())
+		_, err = assistant.sigVerifierFunc(configBlock.Header, configBlock.Metadata)
+		_, expectedErr := expectedVerifierFunc(configBlock.Header, configBlock.Metadata)
+		require.EqualError(t, err, expectedErr.Error())
 	})
 
 	t.Run("block data is corrupt", func(t *testing.T) {
@@ -691,6 +700,296 @@ func TestBlockVerificationAssistant_VerifyOrdererMetadata(t *testing.T) {
 	})
 }
 
+func TestBlockVerificationAssistant_KeepsOnlyVerifiedSignatures(t *testing.T) {
+	certDir := t.TempDir()
+	tlsCA, err := tlsgen.NewCA()
+	require.NoError(t, err)
+	configProfile := configtxgen.Load(configtxgen.SampleAppChannelSmartBftProfile, arma_testutil.GetDevConfigDir())
+	generateCertificatesSmartBFT(t, configProfile, tlsCA, certDir)
+	group, err := configtxgen.NewChannelGroup(configProfile)
+	require.NoError(t, err)
+	cryptoProvider, err := sw.NewDefaultSecurityLevelWithKeystore(sw.NewDummyKeyStore())
+	require.NoError(t, err)
+	config := &common.Config{ChannelGroup: group}
+	logger := flogging.MustGetLogger("logger")
+
+	// The signature verifier keeps only the first signature of the block.
+	keepFirst := func(_ *common.BlockHeader, metadata *common.BlockMetadata) (*common.Metadata, error) {
+		md, err := protoutil.UnmarshalBlockMetadataSignatures(metadata.GetMetadata())
+		if err != nil {
+			return nil, err
+		}
+		return &common.Metadata{Value: md.Value, Signatures: md.Signatures[:1]}, nil
+	}
+	blockWithTwoSignatures := func() *common.Block {
+		block := nonConfigBlock("channel1", 1)
+		md, err := protoutil.UnmarshalBlockMetadataSignatures(block.Metadata.Metadata)
+		require.NoError(t, err)
+		md.Signatures = []*common.MetadataSignature{
+			{IdentifierHeader: []byte("verified"), Signature: []byte("verified")},
+			{IdentifierHeader: []byte("junk"), Signature: []byte("junk")},
+		}
+		block.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = protoutil.MarshalOrPanic(md)
+		return block
+	}
+	newAssistant := func(t *testing.T, sigVerifier BlockSigVerifierFunc) *BlockVerificationAssistant {
+		assistant, err := NewBlockVerificationAssistantFromConfig(
+			config, 0, []byte{1, 2, 3}, "channel1", cryptoProvider, logger,
+		)
+		require.NoError(t, err)
+		assistant.sigVerifierFunc = sigVerifier
+		return assistant
+	}
+	verifiedSignatures := func(t *testing.T, block *common.Block) []*common.MetadataSignature {
+		md, err := protoutil.UnmarshalBlockMetadataSignatures(block.Metadata.Metadata)
+		require.NoError(t, err)
+		return md.Signatures
+	}
+
+	verifiers := map[string]func(*BlockVerificationAssistant, *common.Block) error{
+		"block":       (*BlockVerificationAssistant).VerifyBlock,
+		"attestation": (*BlockVerificationAssistant).VerifyBlockAttestation,
+	}
+	for name, verify := range verifiers {
+		t.Run(name+": signatures that do not verify are removed from the block", func(t *testing.T) {
+			block := blockWithTwoSignatures()
+			require.NoError(t, verify(newAssistant(t, keepFirst), block))
+			signatures := verifiedSignatures(t, block)
+			require.Len(t, signatures, 1)
+			require.Equal(t, []byte("verified"), signatures[0].Signature)
+		})
+
+		t.Run(name+": a block that fails verification is left as it is", func(t *testing.T) {
+			block := blockWithTwoSignatures()
+			before := proto.Clone(block.Metadata)
+			require.Error(t, verify(newAssistant(t, sigVerifierFuncReturnPolicyError()), block))
+			require.True(t, proto.Equal(before, block.Metadata))
+		})
+	}
+}
+
+// Consenters 1, 2 and 3 are known. A signature verifies iff it is "valid by <consenter>" over the message the
+// consenters sign: the entry's identifier header, the block header and the signed orderer metadata.
+func TestBlockSigVerifier(t *testing.T) {
+	header := &common.BlockHeader{Number: 5, PreviousHash: []byte{1}, DataHash: []byte{2}}
+	signedValue := []byte("signed orderer metadata")
+	consenters := []*common.Consenter{
+		{Id: 1, MspId: "org1", Identity: []byte("consenter1")},
+		{Id: 2, MspId: "org2", Identity: []byte("consenter2")},
+		{Id: 3, MspId: "org3", Identity: []byte("consenter3")},
+	}
+	idHeader := func(id uint32) []byte {
+		return protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: id, Nonce: []byte{byte(id)}})
+	}
+	entry := func(id uint32, sig string) *common.MetadataSignature {
+		return &common.MetadataSignature{IdentifierHeader: idHeader(id), Signature: []byte(sig)}
+	}
+	valid := func(id uint32) *common.MetadataSignature {
+		return entry(id, "valid by "+string(consenters[id-1].Identity))
+	}
+
+	deserializer := &mock.MSPManager{}
+	deserializer.DeserializeIdentityCalls(func(id *msppb.Identity) (msp.Identity, error) {
+		for _, c := range consenters {
+			if c.MspId == id.GetMspId() && bytes.Equal(c.Identity, id.GetCertificate()) {
+				return newIdentity(
+					&msp.IdentityIdentifier{Mspid: c.MspId, Id: string(c.Identity)},
+					func(msg, sig []byte) error {
+						expected := protoutil.MessageToSign{
+							IdentifierHeader:     idHeader(c.Id),
+							BlockHeader:          protoutil.BlockHeaderBytes(header),
+							OrdererBlockMetadata: signedValue,
+						}
+						if !bytes.Equal(msg, expected.ASN1MarshalOrPanic()) || string(sig) != "valid by "+string(c.Identity) {
+							return errors.New("invalid signature")
+						}
+						return nil
+					},
+				), nil
+			}
+		}
+		return nil, errors.New("unknown identity")
+	})
+	newVerifier := func() (*blockSigVerifier, *policymocks.FakePolicyEvaluator) {
+		policy := &policymocks.FakePolicyEvaluator{}
+		return &blockSigVerifier{policy: policy, consenters: consenters, deserializer: deserializer}, policy
+	}
+	metadataWith := func(sigs ...*common.MetadataSignature) *common.BlockMetadata {
+		metadata := &common.BlockMetadata{Metadata: make([][]byte, len(common.BlockMetadataIndex_name))}
+		metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = protoutil.MarshalOrPanic(&common.Metadata{
+			Value:      signedValue,
+			Signatures: sigs,
+		})
+		return metadata
+	}
+	signersOf := func(policy *policymocks.FakePolicyEvaluator) []string {
+		var signers []string
+		for _, identity := range policy.EvaluateIdentitiesArgsForCall(0) {
+			signers = append(signers, identity.GetIdentifier().Id)
+		}
+		return signers
+	}
+
+	t.Run("all signatures valid", func(t *testing.T) {
+		verifier, policy := newVerifier()
+		verified, err := verifier.verify(header, metadataWith(valid(1), valid(2), valid(3)))
+		require.NoError(t, err)
+		require.Equal(t, signedValue, verified.Value)
+		require.Len(t, verified.Signatures, 3)
+		require.Equal(t, []string{"consenter1", "consenter2", "consenter3"}, signersOf(policy))
+	})
+
+	t.Run("signatures that do not verify are dropped", func(t *testing.T) {
+		verifier, policy := newVerifier()
+		withSignatureHeader := valid(3)
+		withSignatureHeader.SignatureHeader = []byte("signature header")
+		verified, err := verifier.verify(header, metadataWith(
+			valid(1),
+			nil,
+			&common.MetadataSignature{IdentifierHeader: []byte{0xff}, Signature: []byte("junk")}, // no identifier
+			entry(9, "valid by consenter9"), // unknown consenter
+			entry(3, "junk"),                // invalid signature
+			valid(1),                        // repeated signer
+			withSignatureHeader,             // not how consenters sign
+			valid(3),                        // repeat of an invalid signer
+			valid(2),
+		))
+		require.NoError(t, err)
+		require.Equal(t, signedValue, verified.Value)
+		require.True(t, proto.Equal(valid(1), verified.Signatures[0]))
+		require.True(t, proto.Equal(valid(2), verified.Signatures[1]))
+		require.Len(t, verified.Signatures, 2)
+		require.Equal(t, []string{"consenter1", "consenter2"}, signersOf(policy))
+	})
+
+	t.Run("policy not satisfied", func(t *testing.T) {
+		verifier, policy := newVerifier()
+		policy.EvaluateIdentitiesReturns(errors.New("signature set did not satisfy policy"))
+		_, err := verifier.verify(header, metadataWith(valid(1), entry(2, "junk")))
+		require.EqualError(t, err, "signature set did not satisfy policy")
+		require.Equal(t, []string{"consenter1"}, signersOf(policy))
+	})
+
+	t.Run("signatures metadata is not well formed", func(t *testing.T) {
+		verifier, _ := newVerifier()
+		metadata := metadataWith()
+		metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = []byte{0xff}
+		_, err := verifier.verify(header, metadata)
+		require.ErrorContains(t, err, "error unmarshalling signatures from metadata")
+	})
+}
+
+// The deserializer knows the identities "a" and "b" of MSP "org"; a signature verifies iff it is "valid".
+func TestValidSignatures(t *testing.T) {
+	var verifies int
+	deserializer := &mock.MSPManager{}
+	deserializer.DeserializeIdentityCalls(func(id *msppb.Identity) (msp.Identity, error) {
+		name := string(id.GetCertificate())
+		if name != "a" && name != "b" {
+			return nil, errors.New("unknown identity")
+		}
+		return newIdentity(
+			&msp.IdentityIdentifier{Mspid: "org", Id: name},
+			func(_, sig []byte) error {
+				verifies++
+				if string(sig) != "valid" {
+					return errors.New("invalid signature")
+				}
+				return nil
+			},
+		), nil
+	})
+	// signedBy returns the signatures that id made, one per given signature.
+	signedBy := func(id string, sigs ...string) []*protoutil.SignedData {
+		var signedData []*protoutil.SignedData
+		for _, sig := range sigs {
+			signedData = append(signedData, &protoutil.SignedData{
+				Identity:  msppb.NewIdentity("org", []byte(id)),
+				Data:      []byte("data"),
+				Signature: []byte(sig),
+			})
+		}
+		return signedData
+	}
+
+	for _, tc := range []struct {
+		name             string
+		signers          [][]*protoutil.SignedData
+		expectedValid    []int
+		expectedIDs      []string
+		expectedVerifies int
+	}{
+		{
+			name:             "all valid",
+			signers:          [][]*protoutil.SignedData{signedBy("a", "valid"), signedBy("b", "valid", "valid")},
+			expectedValid:    []int{0, 1},
+			expectedIDs:      []string{"a", "b"},
+			expectedVerifies: 3,
+		},
+		{
+			name:             "invalid signature",
+			signers:          [][]*protoutil.SignedData{signedBy("a", "junk"), signedBy("b", "valid")},
+			expectedValid:    []int{1},
+			expectedIDs:      []string{"b"},
+			expectedVerifies: 2,
+		},
+		{
+			name:             "one of the signer's signatures is invalid",
+			signers:          [][]*protoutil.SignedData{signedBy("a", "valid", "junk"), signedBy("b", "valid", "valid")},
+			expectedValid:    []int{1},
+			expectedIDs:      []string{"b"},
+			expectedVerifies: 4,
+		},
+		{
+			name:             "unknown identity",
+			signers:          [][]*protoutil.SignedData{signedBy("a", "valid"), signedBy("c", "valid")},
+			expectedValid:    []int{0},
+			expectedIDs:      []string{"a"},
+			expectedVerifies: 1,
+		},
+		{
+			name:             "repeated identity after a valid signer",
+			signers:          [][]*protoutil.SignedData{signedBy("a", "valid"), signedBy("a", "valid"), signedBy("b", "valid")},
+			expectedValid:    []int{0, 2},
+			expectedIDs:      []string{"a", "b"},
+			expectedVerifies: 2,
+		},
+		{
+			// Only the first signature of an identity is considered, so repeats cost no verification.
+			name:             "repeated identity after an invalid signer",
+			signers:          [][]*protoutil.SignedData{signedBy("a", "junk"), signedBy("a", "valid")},
+			expectedVerifies: 1,
+		},
+		{
+			name: "many repeats of an invalid signer",
+			signers: [][]*protoutil.SignedData{
+				signedBy("a", "valid", "junk"), signedBy("a", "valid", "junk"), signedBy("a", "valid", "junk"),
+				signedBy("b", "valid"),
+			},
+			expectedValid:    []int{3},
+			expectedIDs:      []string{"b"},
+			expectedVerifies: 3,
+		},
+		{
+			name:             "none valid",
+			signers:          [][]*protoutil.SignedData{signedBy("a", "junk"), signedBy("b"), nil, {nil}},
+			expectedVerifies: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			verifies = 0
+			valid, identities := ValidSignatures(tc.signers, deserializer)
+			require.Equal(t, tc.expectedVerifies, verifies)
+			require.Equal(t, tc.expectedValid, valid)
+			var ids []string
+			for _, identity := range identities {
+				ids = append(ids, identity.GetIdentifier().Id)
+			}
+			require.Equal(t, tc.expectedIDs, ids)
+		})
+	}
+}
+
 func TestBlockVerificationAssistant_Clone(t *testing.T) {
 	certDir := t.TempDir()
 	tlsCA, err := tlsgen.NewCA()
@@ -817,14 +1116,23 @@ func lastConfigMetadata(lastConfigIndex uint64) []byte {
 	})
 }
 
-func sigVerifierFuncReturnNoError() func(header *common.BlockHeader, metadata *common.BlockMetadata) error {
-	return func(header *common.BlockHeader, metadata *common.BlockMetadata) error {
-		return nil
+// sigVerifierFuncReturnNoError returns a signature verifier that accepts every block and keeps all its signatures.
+func sigVerifierFuncReturnNoError() BlockSigVerifierFunc {
+	return func(header *common.BlockHeader, metadata *common.BlockMetadata) (*common.Metadata, error) {
+		return protoutil.UnmarshalBlockMetadataSignatures(metadata.GetMetadata())
 	}
 }
 
-func sigVerifierFuncReturnPolicyError() func(header *common.BlockHeader, metadata *common.BlockMetadata) error {
-	return func(header *common.BlockHeader, metadata *common.BlockMetadata) error {
-		return errors.New("signature set did not satisfy policy")
+func sigVerifierFuncReturnPolicyError() BlockSigVerifierFunc {
+	return func(header *common.BlockHeader, metadata *common.BlockMetadata) (*common.Metadata, error) {
+		return nil, errors.New("signature set did not satisfy policy")
 	}
+}
+
+// newIdentity returns an identity that only names itself and verifies signatures with verify.
+func newIdentity(identifier *msp.IdentityIdentifier, verify func(msg, sig []byte) error) *fakes.SigningIdentity {
+	identity := &fakes.SigningIdentity{}
+	identity.GetIdentifierReturns(identifier)
+	identity.VerifyCalls(verify)
+	return identity
 }

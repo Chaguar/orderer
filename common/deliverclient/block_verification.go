@@ -61,7 +61,7 @@ type BlockVerificationAssistant struct {
 	// Creates the sigVerifierFunc whenever the configuration is set or updated.
 	verifierAssembler *BlockVerifierAssembler
 	// Verifies block signature(s). Recreated whenever the configuration is set or updated.
-	sigVerifierFunc protoutil.BlockVerifierFunc
+	sigVerifierFunc BlockSigVerifierFunc
 	// The current config block header.
 	// It may be nil if the BlockVerificationAssistant is created from common.Config and not a config block.
 	// After 'UpdateConfig(*common.Block) error' this field is always set.
@@ -272,8 +272,7 @@ func (a *BlockVerificationAssistant) VerifyBlock(block *common.Block) error {
 		return err
 	}
 
-	err = a.sigVerifierFunc(block.Header, block.Metadata)
-	if err != nil {
+	if err := a.verifySignatures(block); err != nil {
 		return err
 	}
 
@@ -299,13 +298,14 @@ func (a *BlockVerificationAssistant) VerifyBlockAttestation(block *common.Block)
 		return err
 	}
 
-	err := a.sigVerifierFunc(block.Header, block.Metadata)
-	if err == nil {
-		a.lastBlockHeader = block.Header
-		a.lastBlockHeaderHash = protoutil.BlockHeaderHash(block.Header)
+	if err := a.verifySignatures(block); err != nil {
+		return err
 	}
 
-	return err
+	a.lastBlockHeader = block.Header
+	a.lastBlockHeaderHash = protoutil.BlockHeaderHash(block.Header)
+
+	return nil
 }
 
 // UpdateBlockHeader saves the last block header that was verified and handled successfully.
@@ -320,6 +320,24 @@ func (a *BlockVerificationAssistant) verifyMetadata(block *common.Block) error {
 		return fmt.Errorf("block with id [%d] on channel [%s] does not have metadata or contains too few entries", block.Header.Number, a.channelID)
 	}
 
+	return nil
+}
+
+// verifySignatures verifies the consenters' signatures over the block and, if they satisfy the policy, removes from
+// the block's SIGNATURES metadata the signatures that did not verify, so that the block is stored and served without
+// them.
+func (a *BlockVerificationAssistant) verifySignatures(block *common.Block) error {
+	verified, err := a.sigVerifierFunc(block.Header, block.Metadata)
+	if err != nil {
+		return err
+	}
+	received, err := protoutil.UnmarshalBlockMetadataSignatures(block.Metadata.Metadata)
+	if err != nil || len(verified.Signatures) == len(received.Signatures) {
+		return nil
+	}
+	a.logger.Warnf("Removed %d of the %d signatures of block [%d] on channel [%s], which did not verify",
+		len(received.Signatures)-len(verified.Signatures), len(received.Signatures), block.Header.Number, a.channelID)
+	block.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = protoutil.MarshalOrPanic(verified)
 	return nil
 }
 
