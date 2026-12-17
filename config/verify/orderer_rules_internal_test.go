@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -304,6 +305,104 @@ func TestValidatePartyAndShardIDs(t *testing.T) {
 	t.Run("batcher config is nil", func(t *testing.T) {
 		err := validatePartyAndShardIDs([]*ordererpb.PartyConfig{{PartyID: 1, BatchersConfig: []*ordererpb.BatcherNodeConfig{nil}}}, 1)
 		require.EqualError(t, err, "nil batcher config for party 1")
+	})
+}
+
+func TestValidatePartyNodes(t *testing.T) {
+	node := func() *ordererpb.NodeConfig {
+		return &ordererpb.NodeConfig{Host: "127.0.0.1", Port: 7050}
+	}
+	party := func(partyID uint32, shardIDs ...uint32) *ordererpb.PartyConfig {
+		p := &ordererpb.PartyConfig{
+			PartyID:         partyID,
+			RouterConfig:    &ordererpb.RouterNodeConfig{NodeConfig: node()},
+			ConsenterConfig: &ordererpb.ConsenterNodeConfig{NodeConfig: node()},
+			AssemblerConfig: &ordererpb.AssemblerNodeConfig{NodeConfig: node()},
+		}
+		for _, shardID := range shardIDs {
+			p.BatchersConfig = append(p.BatchersConfig, &ordererpb.BatcherNodeConfig{NodeConfig: node(), ShardId: shardID})
+		}
+		return p
+	}
+
+	t.Run("valid", func(t *testing.T) {
+		require.NoError(t, validatePartyNodes([]*ordererpb.PartyConfig{party(1, 1, 2), party(2, 2, 1)}))
+	})
+
+	t.Run("party config is nil", func(t *testing.T) {
+		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{nil}), "party config is nil")
+	})
+
+	t.Run("batcher config is nil", func(t *testing.T) {
+		p := party(1, 1)
+		p.BatchersConfig[0] = nil
+		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{p}), "nil batcher config for party 1")
+	})
+
+	t.Run("missing node config", func(t *testing.T) {
+		p := party(1, 1)
+		p.RouterConfig = nil
+		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{p}), "router of party 1: missing node config")
+
+		p = party(1, 1)
+		p.ConsenterConfig.NodeConfig = nil
+		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{p}), "consenter of party 1: missing node config")
+
+		p = party(1, 1)
+		p.BatchersConfig[0].NodeConfig = nil
+		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{p}), "batcher of party 1 in shard 1: missing node config")
+	})
+
+	t.Run("empty host", func(t *testing.T) {
+		p := party(1, 1)
+		p.AssemblerConfig.NodeConfig.Host = ""
+		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{p}), "assembler of party 1: empty host")
+	})
+
+	t.Run("valid host", func(t *testing.T) {
+		for _, host := range []string{
+			"10.0.0.1", "::1", "2001:db8::1", "localhost", "router1.org1.example.com",
+			strings.Repeat("a", 63) + ".example.com", strings.Repeat("a.", 126) + "a",
+		} {
+			p := party(1, 1)
+			p.RouterConfig.NodeConfig.Host = host
+			require.NoError(t, validatePartyNodes([]*ordererpb.PartyConfig{p}), host)
+		}
+	})
+
+	t.Run("invalid host", func(t *testing.T) {
+		for _, host := range []string{
+			"host:7050", "[::1]", "300.1.1.1", "a_b", "-router",
+			strings.Repeat("a", 64) + ".example.com", strings.Repeat("a.", 127) + "a",
+		} {
+			p := party(1, 1)
+			p.RouterConfig.NodeConfig.Host = host
+			require.ErrorContains(t, validatePartyNodes([]*ordererpb.PartyConfig{p}),
+				fmt.Sprintf("router of party 1: invalid host %q", host))
+		}
+	})
+
+	t.Run("invalid port", func(t *testing.T) {
+		for _, port := range []uint32{0, math.MaxUint16 + 1} {
+			p := party(1, 1)
+			p.BatchersConfig[0].NodeConfig.Port = port
+			require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{p}),
+				fmt.Sprintf("batcher of party 1 in shard 1: invalid port %d", port))
+		}
+	})
+
+	t.Run("no batchers", func(t *testing.T) {
+		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{party(1)}), "party 1 has no batchers")
+	})
+
+	t.Run("two batchers in the same shard", func(t *testing.T) {
+		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{party(1, 1, 1)}),
+			"party 1 has more than one batcher in shard 1")
+	})
+
+	t.Run("different shards", func(t *testing.T) {
+		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{party(1, 1, 2), party(2, 1)}),
+			"party 2 has batchers in shards [1], but party 1 has batchers in shards [1 2]")
 	})
 }
 
