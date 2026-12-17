@@ -828,10 +828,15 @@ func TestValidateTransition_PartyMSPID(t *testing.T) {
 
 	_, env, currBundle, _, _, _, _ := setupOrdererRulesTest(t, 2)
 
-	// move party 1 to the MSP of party 2
+	// move party 1 to the MSP of party 2, and modify both parties
 	nextEnv := updateConsenterMapping(t, env, func(orderers *common.Orderers) {
 		require.Equal(t, uint32(1), orderers.ConsenterMapping[0].Id)
 		orderers.ConsenterMapping[0].MspId = orderers.ConsenterMapping[1].MspId
+	})
+	nextEnv = updateSharedConfig(t, nextEnv, func(shared *ordererpb.SharedConfig) {
+		for _, party := range shared.PartiesConfig {
+			party.RouterConfig.NodeConfig.Port++
+		}
 	})
 
 	err := or.ValidateTransition(currBundle, nextEnv, bccsp)
