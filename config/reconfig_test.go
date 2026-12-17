@@ -53,6 +53,40 @@ func TestIsNodeConfigChangeRestartRequired_Fail(t *testing.T) {
 	require.ErrorContains(t, err, "type mismatch")
 }
 
+// TestIsNodeConfigChangeRestartRequiredTLSCerts checks that a change of either TLS certificate of a node, its server
+// or its client one, requires a restart: a node reads its certificates only when it starts.
+func TestIsNodeConfigChangeRestartRequiredTLSCerts(t *testing.T) {
+	logger := flogging.MustGetLogger(t.Name())
+	routerConfig := func(clientTLSCert, serverTLSCert string) *ordererpb.RouterNodeConfig {
+		return &ordererpb.RouterNodeConfig{
+			NodeConfig: &ordererpb.NodeConfig{
+				Host:          "127.0.0.1",
+				Port:          5060,
+				ClientTlsCert: []byte(clientTLSCert),
+				ServerTlsCert: []byte(serverTLSCert),
+				SignCert:      []byte("SignCert"),
+			},
+		}
+	}
+	currentConfig := routerConfig("ClientTLSCert", "ServerTLSCert")
+
+	for _, tc := range []struct {
+		name            string
+		newConfig       *ordererpb.RouterNodeConfig
+		restartRequired bool
+	}{
+		{name: "no change", newConfig: routerConfig("ClientTLSCert", "ServerTLSCert"), restartRequired: false},
+		{name: "server TLS certificate", newConfig: routerConfig("ClientTLSCert", "NewServerTLSCert"), restartRequired: true},
+		{name: "client TLS certificate", newConfig: routerConfig("NewClientTLSCert", "ServerTLSCert"), restartRequired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restartRequired, err := config.IsNodeConfigChangeRestartRequired(currentConfig, tc.newConfig, logger)
+			require.NoError(t, err)
+			require.Equal(t, tc.restartRequired, restartRequired)
+		})
+	}
+}
+
 func TestIsNodeConfigChangeRestartRequired(t *testing.T) {
 	logger := flogging.MustGetLogger("TestIsNodeConfigChangeRestartRequired")
 
