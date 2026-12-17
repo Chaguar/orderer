@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net"
+	"regexp"
 	"slices"
 	"time"
 
@@ -60,24 +62,27 @@ type DefaultOrdererRules struct{}
 //  4. SmartBFTConfig must pass SmartBFT validation.
 //  5. OrdererEndpoints for each organization must be defined, non-empty,
 //     and include both "broadcast" and "deliver" roles.
-//  6. ConsenterMapping must be consistent with the consenters defined in the shared config.
-//  7. Consenter IDs in the ConsenterMapping must be unique and within the uint16 range, and each consenter
+//  6. Every party must have a router, a consenter, an assembler, and one batcher
+//     per shard, with the same non-empty shard set across all parties.
+//     Each node must have a node_config with a valid host and port.
+//  7. ConsenterMapping must be consistent with the consenters defined in the shared config.
+//  8. Consenter IDs in the ConsenterMapping must be unique and within the uint16 range, and each consenter
 //     must have a matching organization.
-//  8. Party TLS CA certificates in SharedConfig must match the orderer organization MSP.
-//  9. BlockValidationPolicy must be consistent with the current consenters.
-//  10. Party certificates must be valid, with expiration enforced for genesis
+//  9. Party TLS CA certificates in SharedConfig must match the orderer organization MSP.
+//  10. BlockValidationPolicy must be consistent with the current consenters.
+//  11. Party certificates must be valid, with expiration enforced for genesis
 //     configs and ignored for later config updates.
-//  11. Party IDs, shard IDs, and MaxPartyID must be within their valid ranges.
+//  12. Party IDs, shard IDs, and MaxPartyID must be within their valid ranges.
 //     No PartyID may exceed MaxPartyID.
-//  12. Router and assembler hosts and ports in SharedConfig should match the corresponding
+//  13. Router and assembler hosts and ports in SharedConfig should match the corresponding
 //     broadcast and deliver OrdererEndpoints. Mismatches are logged as warnings.
-//  13. Signing certificates must have unique public keys across all nodes.
-//  14. Known certificates of the orderer and application organization MSPs must be PEM-encoded
+//  14. Signing certificates must have unique public keys across all nodes.
+//  15. Known certificates of the orderer and application organization MSPs must be PEM-encoded
 //     certificates that chain to their MSP's root or intermediate CA certificates, and must be neither
 //     expired nor not yet valid. Checked only for genesis configs, whose known certificates are all new.
 //     For a later config update, ValidateTransition checks the known certificates it adds or changes, and
 //     those of an MSP it removes a CA certificate from.
-//  15. Party signing CAs and node signing certificates must be consistent with the orderer organization MSP.
+//  16. Party signing CAs and node signing certificates must be consistent with the orderer organization MSP.
 //     Each party signing CA must appear among the MSP's root or intermediate CAs.
 //     The MSP must validate each node's signing certificate even when Node OUs are disabled.
 //     When Node OUs are enabled, any configured orderer OU CA must also appear in party.CACerts.
@@ -139,11 +144,16 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 	}
 
 	// 6.
+	if err := validatePartyNodes(sharedConfig.PartiesConfig); err != nil {
+		return fmt.Errorf("invalid party nodes in shared config: %w", err)
+	}
+
+	// 7.
 	if err := validateConsenterConsistency(ordererConfig.Consenters(), sharedConfig.PartiesConfig); err != nil {
 		return fmt.Errorf("consenter mapping is inconsistent with shared config parties: %w", err)
 	}
 
-	// 7.
+	// 8.
 	orgMap := make(map[string]channelconfig.OrdererOrg, len(ordererConfig.Organizations()))
 	for _, org := range ordererConfig.Organizations() {
 		if org == nil {
@@ -167,12 +177,12 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 		partyOrgMap[uint32(partyID)] = org
 	}
 
-	// 8.
+	// 9.
 	if err := validateTLSCACertsConsistency(sharedConfig.PartiesConfig, partyOrgMap); err != nil {
 		return fmt.Errorf("orderer organization TLS CA certificates are inconsistent with shared config: %w", err)
 	}
 
-	// 9.
+	// 10.
 	config := bundle.ConfigtxValidator().ConfigProto()
 	ordererGroup := config.ChannelGroup.Groups["Orderer"]
 
@@ -180,7 +190,7 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 		return fmt.Errorf("invalid block validation policy: %w", err)
 	}
 
-	// 10.
+	// 11.
 	ignoreExpiration := bundle.ConfigtxValidator().Sequence() > 0
 	for _, party := range sharedConfig.PartiesConfig {
 		if err := validatePartyCertificates(party, ignoreExpiration); err != nil {
@@ -188,7 +198,7 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 		}
 	}
 
-	// 11.
+	// 12.
 	if sharedConfig.MaxPartyID > math.MaxUint16 {
 		return fmt.Errorf("MaxPartyID %d exceeds uint16 maximum %d", sharedConfig.MaxPartyID, math.MaxUint16)
 	}
@@ -196,24 +206,24 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 		return fmt.Errorf("invalid party or shard ID in shared config: %w", err)
 	}
 
-	// 12.
+	// 13.
 	if err := validateRouterAndAssemblerEndpoints(sharedConfig.PartiesConfig, partyOrgMap); err != nil {
 		return fmt.Errorf("failed to verify router and assembler endpoints against shared config: %w", err)
 	}
 
-	// 13.
+	// 14.
 	if err := validateUniqueSigningCerts(sharedConfig.PartiesConfig); err != nil {
 		return err
 	}
 
-	// 14.
+	// 15.
 	if !ignoreExpiration {
 		if err := validateKnownCerts(config, nil); err != nil {
 			return err
 		}
 	}
 
-	// 15.
+	// 16.
 	if err := validateSigningCAConsistency(sharedConfig.PartiesConfig, partyOrgMap, ordererGroup); err != nil {
 		return err
 	}
@@ -493,6 +503,93 @@ func validateOrdererOrgEndpoints(endpoints []string) error {
 	}
 	if !hasDeliver {
 		return errors.New("missing deliver endpoint")
+	}
+
+	return nil
+}
+
+func validatePartyNodes(parties []*ordererpb.PartyConfig) error {
+	var shardIDs []uint32
+	for i, party := range parties {
+		if party == nil {
+			return errors.New("party config is nil")
+		}
+		if err := validateNodeConfig(party.GetRouterConfig().GetNodeConfig()); err != nil {
+			return fmt.Errorf("router of party %d: %w", party.PartyID, err)
+		}
+		if err := validateNodeConfig(party.GetConsenterConfig().GetNodeConfig()); err != nil {
+			return fmt.Errorf("consenter of party %d: %w", party.PartyID, err)
+		}
+		if err := validateNodeConfig(party.GetAssemblerConfig().GetNodeConfig()); err != nil {
+			return fmt.Errorf("assembler of party %d: %w", party.PartyID, err)
+		}
+
+		var partyShardIDs []uint32
+		for _, batcher := range party.BatchersConfig {
+			if batcher == nil {
+				return fmt.Errorf("nil batcher config for party %d", party.PartyID)
+			}
+			if slices.Contains(partyShardIDs, batcher.GetShardId()) {
+				return fmt.Errorf("party %d has more than one batcher in shard %d", party.PartyID, batcher.GetShardId())
+			}
+			if err := validateNodeConfig(batcher.GetNodeConfig()); err != nil {
+				return fmt.Errorf("batcher of party %d in shard %d: %w", party.PartyID, batcher.GetShardId(), err)
+			}
+			partyShardIDs = append(partyShardIDs, batcher.GetShardId())
+		}
+		if len(partyShardIDs) == 0 {
+			return fmt.Errorf("party %d has no batchers", party.PartyID)
+		}
+
+		slices.Sort(partyShardIDs)
+		if i == 0 {
+			shardIDs = partyShardIDs
+		} else if !slices.Equal(partyShardIDs, shardIDs) {
+			return fmt.Errorf("party %d has batchers in shards %v, but party %d has batchers in shards %v", party.PartyID, partyShardIDs, parties[0].PartyID, shardIDs)
+		}
+	}
+
+	return nil
+}
+
+func validateNodeConfig(node *ordererpb.NodeConfig) error {
+	if node == nil {
+		return errors.New("missing node config")
+	}
+	if node.GetHost() == "" {
+		return errors.New("empty host")
+	}
+	if err := validateHost(node.GetHost()); err != nil {
+		return err
+	}
+	if node.GetPort() == 0 || node.GetPort() > math.MaxUint16 {
+		return fmt.Errorf("invalid port %d", node.GetPort())
+	}
+
+	return nil
+}
+
+const hostNameMaxLength = 253
+
+var (
+	hostNameRegex = regexp.MustCompile(
+		`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`,
+	)
+	ipv4LikeRegex = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+)
+
+func validateHost(host string) error {
+	if net.ParseIP(host) != nil {
+		return nil
+	}
+	if ipv4LikeRegex.MatchString(host) {
+		return fmt.Errorf("invalid host %q: not a valid IPv4 address", host)
+	}
+	if len(host) > hostNameMaxLength {
+		return fmt.Errorf("invalid host %q: hostname exceeds maximum length of %d characters", host, hostNameMaxLength)
+	}
+	if !hostNameRegex.MatchString(host) {
+		return fmt.Errorf("invalid host %q: expected an IP address or hostname without a port", host)
 	}
 
 	return nil
