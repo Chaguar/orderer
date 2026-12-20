@@ -34,7 +34,7 @@ runHelp() {
       $command --help 2>&1 | sed -E 's/[[:space:]]+$//g' | normalizeCommandOrder "help router assembler batcher consensus"
       ;;
     "armageddon")
-      $command --help 2>&1 | sed -E 's/[[:space:]]+$//g' | normalizeCommandOrder "help generate showtemplate version submit load receive createSharedConfigProto createBlock"
+      $command --help 2>&1 | sed -E 's/[[:space:]]+$//g' | normalizeCommandOrder "help generate showtemplate version submit load receive createSharedConfigProto createBlock mockParty"
       ;;
     *)
       $command --help 2>&1 | sed -E 's/[[:space:]]+$//g'
@@ -158,7 +158,7 @@ generateOrCheck \
   arma \
   "${commands[@]}"
 
-commands=("armageddon" "armageddon generate" "armageddon showtemplate" "armageddon version" "armageddon submit" "armageddon load" "armageddon receive" "armageddon createSharedConfigProto" "armageddon createBlock")
+commands=("armageddon" "armageddon generate" "armageddon showtemplate" "armageddon version" "armageddon submit" "armageddon load" "armageddon receive" "armageddon createSharedConfigProto" "armageddon createBlock" "armageddon mockParty")
 generateOrCheck \
   docs/cli/armageddon.md \
   armageddon \

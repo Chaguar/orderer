@@ -43,6 +43,10 @@ Commands:
 
   createBlock [<flags>]
     Create a new block with the given shared configuration
+
+  mockParty --configDir=CONFIGDIR --realParty=REALPARTY [<flags>]
+    Emulate the batchers and routers of all parties except one real party,
+    for single-party evaluation
 ```
 
 
@@ -178,5 +182,26 @@ Flags:
                              material is saved
   --sampleConfigPath=SAMPLECONFIGPATH
                              The path to the sample config files
+```
+
+
+## armageddon mockParty
+```
+usage: armageddon mockParty --configDir=CONFIGDIR --realParty=REALPARTY [<flags>]
+
+Emulate the batchers and routers of all parties except one real party, for
+single-party evaluation
+
+Flags:
+  --help                 Show context-sensitive help (also try --help-long and
+                         --help-man).
+  --configDir=CONFIGDIR  The config directory produced by generate (holding
+                         party1, party2, ...)
+  --realParty=REALPARTY  The party ID that runs real nodes; all other parties
+                         are mocked
+  --roles=ROLES          Comma separated shard roles of the real batcher, e.g.
+                         1:primary,2:secondary; unlisted shards are not steered
+  --criticalPath         Mocks contribute only f BAFs and acks per batch,
+                         so the real batcher is needed for every batch
 ```
 

@@ -53,7 +53,7 @@ keys and the shared config. No new config format is needed.
 
 - Pulls batches from the real primary using the existing `Deliver` path. This keeps the real
   primary's outbound bandwidth realistic: it serves N-1 pullers.
-- Checks only the digest (tx signature checks are optional with `--verify`) and keeps nothing on
+- Does not verify the batch (an optional `--verify` is planned) and keeps nothing on
   disk.
 - Signs a BAF with that party's key and sends it to all consenters. Reuse `CreateBAF` and
   `ControlEventBroadcaster`.
@@ -89,9 +89,22 @@ keys and the shared config. No new config format is needed.
 
 ### 2.3 Where the command lives
 
-Add `armageddon mock-party --configs=<dir> --real-party=<id> --roles=shard1:primary,shard2:secondary`
-so the mocks stay out of the production `arma` binary. You will need to update the help docs
-(`make check-help-docs`).
+The mocks are in `common/tools/mockparty` and run as `armageddon mockParty`, so they stay out of
+the production `arma` binary:
+
+```bash
+armageddon mockParty --configDir=<output>/config --realParty=1 --roles=1:primary,2:secondary [--criticalPath]
+```
+
+- `--configDir` is the `config` directory written by `armageddon generate`. The mock reads
+  `partyN/local_config_batcher<shard>.yaml` and `partyN/local_config_router.yaml` for every party
+  except the real one. Each mocked batcher and router listens on the endpoint those files give it.
+- `--roles` sets the real batcher's role per shard. Shards that are not listed are not steered.
+- `--criticalPath` is the strictness setting from section 3.
+
+The mocked parties' consenters must already be running (real `arma consensus`), because the mock
+follows the shard terms through its own party's consenter. Start the load only after the mock logs
+show that steering has finished (`mockparty.MockParty.Steered()` in code).
 
 ## 3. Choosing the evaluation mode
 
@@ -150,7 +163,27 @@ example 5-10%. Repeat this check after any big change to the mock code.
 4. **Term following and steering.** Its test: steer shard 1 so a chosen party becomes primary.
 5. **Scripts for the harness and validity checks, then the full-network comparison.**
 
-## 7. Left out for now
+## 7. Status
+
+Done (steps 2-4): mock secondaries, mock primary with router ingress, term following, steering, and
+`--criticalPath`.
+`test/mockparty` runs real party 1 (consensus leader, steered to primary of shard 1 and secondary of
+shard 2) and real party 2 (follower, critical path) against mocked parties. In both cases it checks
+that the real assembler delivers every transaction exactly once, with the expected primaries and no
+term changes during the load.
+
+Differences from the plan:
+
+- The mock primary keeps its batches in the normal batch ledger (on disk, so put it on tmpfs for
+  long runs), not in an in-memory ring buffer. The ledger is reused so the real batcher's
+  `Deliver` service can be reused unchanged.
+- `--verify` and `--ack-delay` are not implemented yet. Mock secondaries do not check signatures
+  and ack immediately.
+
+Not done yet: step 1 (the packed baseline), step 5 (harness scripts, validity checks and the
+comparison against a full network), and the `make` target for `test/mockparty`.
+
+## 8. Left out for now
 
 - **Mock assemblers and routers:** nothing on the real party's path uses them.
 - **A fake SmartBFT:** packed real consenters cover it unless measurements show they are the

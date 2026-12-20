@@ -144,6 +144,11 @@ type CLI struct {
 	blockDir                    *string
 	baseDir                     *string
 	sampleConfigPathToBlock     *string
+	// mockParty command flags
+	mockConfigDir    *string
+	mockRealParty    *int
+	mockRoles        *string
+	mockCriticalPath *bool
 }
 
 func NewCLI() *CLI {
@@ -203,6 +208,13 @@ func (cli *CLI) configureCommands() {
 	cli.sampleConfigPathToBlock = createBlock.Flag("sampleConfigPath", "The path to the sample config files").String()
 	commands["createBlock"] = createBlock
 
+	mockParty := cli.app.Command("mockParty", "Emulate the batchers and routers of all parties except one real party, for single-party evaluation")
+	cli.mockConfigDir = mockParty.Flag("configDir", "The config directory produced by generate (holding party1, party2, ...)").Required().String()
+	cli.mockRealParty = mockParty.Flag("realParty", "The party ID that runs real nodes; all other parties are mocked").Required().Int()
+	cli.mockRoles = mockParty.Flag("roles", "Comma separated shard roles of the real batcher, e.g. 1:primary,2:secondary; unlisted shards are not steered").String()
+	cli.mockCriticalPath = mockParty.Flag("criticalPath", "Mocks contribute only f BAFs and acks per batch, so the real batcher is needed for every batch").Bool()
+	commands["mockParty"] = mockParty
+
 	cli.commands = commands
 }
 
@@ -241,6 +253,10 @@ func (cli *CLI) Run(args []string) {
 	// "createBlock" command
 	case cli.commands["createBlock"].FullCommand():
 		createBlock(cli.sharedConfigYamlPathToBlock, cli.blockDir, cli.baseDir, cli.sampleConfigPathToBlock)
+
+	// "mockParty" command
+	case cli.commands["mockParty"].FullCommand():
+		runMockParty(*cli.mockConfigDir, *cli.mockRealParty, *cli.mockRoles, *cli.mockCriticalPath)
 	}
 }
 
