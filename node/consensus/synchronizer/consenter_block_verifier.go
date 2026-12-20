@@ -267,7 +267,8 @@ func (c *ConsenterBlockVerifier) keepSignatures(consenterBlock *common.Block, ve
 	if err != nil || len(verified) == len(received) {
 		return
 	}
-	c.logger.Warnf("Removed %d of the %d signatures of block [%d] on channel [%s], which did not verify",
+	c.logger.Warnf("Removed %d of the %d signatures of block [%d] on channel [%s], "+
+		"which are of another view or did not verify",
 		len(received)-len(verified), len(received), consenterBlock.Header.Number, c.channelID)
 	consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_SIGNATURES] = state.DecisionSignaturesToBytes(verified)
 }

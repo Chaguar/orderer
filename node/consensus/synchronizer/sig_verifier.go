@@ -11,6 +11,8 @@ import (
 	"encoding/asn1"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/Chaguar/common/api/msppb"
 	"github.com/Chaguar/common/common/channelconfig"
@@ -97,7 +99,9 @@ type BlockSigVerifier struct {
 // Verify verifies a consenter block's signatures using the verifier's policy, and returns the signatures that
 // verified. A signature verifies if each of its parts, the one over the proposal and, if verifyData is set, the ones
 // over the available common blocks, is made by its consenter over the message computed from the block. A repeated
-// signature of a consenter is dropped too.
+// signature of a consenter is dropped too. The signatures of a decision must all be of the view it was committed in,
+// so the signatures are grouped by the commit view in their message over the proposal, and the block is accepted by
+// the signatures of the lowest view that satisfy the policy; the signatures of other views are dropped.
 func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool) ([]smartbft_types.Signature, error) {
 	if consenterBlock == nil {
 		return nil, errors.New("consenter block is nil")
@@ -133,10 +137,6 @@ func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get last config index from consenter block: %w", err)
 	}
-	proposalOrdererBlockMetadata := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-		LastConfig:        &common.LastConfig{Index: lastConfigIndex},
-		ConsenterMetadata: proposalMetadata,
-	})
 
 	var hdr state.Header
 	var availableCommonBlocksHeaderBytes [][]byte
@@ -179,8 +179,7 @@ func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool)
 		}
 	}
 
-	candidates := make([]smartbft_types.Signature, 0, len(sigs))
-	signers := make([][]*protoutil.SignedData, 0, len(sigs))
+	views := make(map[uint64]*viewSignatures)
 	for _, sig := range sigs {
 		var values [][]byte
 		if _, err := asn1.Unmarshal(sig.Value, &values); err != nil {
@@ -227,10 +226,15 @@ func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool)
 			continue
 		}
 
+		commitView, err := state.CommitViewOfProposalMetadata(proposalMsg.OrdererBlockMetadata)
+		if err != nil {
+			v.Logger.Warnf("first signature msg with id %d has no commit view; err: %s", sig.ID, err)
+			continue
+		}
 		computedMsg := &protoutil.MessageToSign{
 			IdentifierHeader:     proposalMsg.IdentifierHeader,
 			BlockHeader:          blockHeaderBytes,
-			OrdererBlockMetadata: proposalOrdererBlockMetadata,
+			OrdererBlockMetadata: state.ProposalOrdererBlockMetadata(lastConfigIndex, proposalMetadata, commitView),
 		}
 		marshaledComputedMsg := computedMsg.ASN1MarshalOrPanic()
 		if !bytes.Equal(marshaledComputedMsg, msgs[0]) {
@@ -254,19 +258,44 @@ func (v *BlockSigVerifier) Verify(consenterBlock *common.Block, verifyData bool)
 			signatures = append(signatures, blocksSignatures...)
 		}
 
-		candidates = append(candidates, sig)
-		signers = append(signers, signatures)
+		if views[commitView] == nil {
+			views[commitView] = &viewSignatures{}
+		}
+		views[commitView].add(sig, signatures)
 	}
 
-	valid, identities := deliverclient.ValidSignatures(signers, v.Deserializer)
+	blockNum := consenterBlock.GetHeader().GetNumber()
+	if len(views) == 0 {
+		// No signature is of any view; evaluate the policy on none, for its error.
+		return v.verifyView(&viewSignatures{}, blockNum)
+	}
+	// The views a sender can make up are not bounded, so only the error of the view with the most signatures, the
+	// lowest one if several have as many, is reported.
+	var mostSigned uint64
+	var mostSignedErr error
+	for _, view := range slices.Sorted(maps.Keys(views)) {
+		verified, err := v.verifyView(views[view], blockNum)
+		if err == nil {
+			return verified, nil
+		}
+		if mostSignedErr == nil || len(views[view].candidates) > len(views[mostSigned].candidates) {
+			mostSigned, mostSignedErr = view, err
+		}
+	}
+	return nil, fmt.Errorf("no view's signatures satisfy the policy, of %d views; view %d, with the most signatures: %w",
+		len(views), mostSigned, mostSignedErr)
+}
+
+// verifyView verifies the signatures of one view, and returns those that verified if they satisfy the policy.
+func (v *BlockSigVerifier) verifyView(view *viewSignatures, blockNum uint64) ([]smartbft_types.Signature, error) {
+	valid, identities := deliverclient.ValidSignatures(view.signers, v.Deserializer)
 	if err := v.Policy.EvaluateIdentities(identities); err != nil {
-		return nil, fmt.Errorf("failed to evaluate the signatures of block ID %d: %w",
-			consenterBlock.GetHeader().GetNumber(), err)
+		return nil, fmt.Errorf("failed to evaluate the signatures of block ID %d: %w", blockNum, err)
 	}
 
 	verified := make([]smartbft_types.Signature, 0, len(valid))
 	for _, i := range valid {
-		verified = append(verified, candidates[i])
+		verified = append(verified, view.candidates[i])
 	}
 	return verified, nil
 }
@@ -318,4 +347,15 @@ func (v *BlockSigVerifier) collectBlocksSignatures(msgs, values, blockHeaderByte
 		})
 	}
 	return signatureSet, nil
+}
+
+// viewSignatures are the signatures of a block that were made in one view, with the signed data of the parts of each.
+type viewSignatures struct {
+	candidates []smartbft_types.Signature
+	signers    [][]*protoutil.SignedData
+}
+
+func (vs *viewSignatures) add(sig smartbft_types.Signature, parts []*protoutil.SignedData) {
+	vs.candidates = append(vs.candidates, sig)
+	vs.signers = append(vs.signers, parts)
 }

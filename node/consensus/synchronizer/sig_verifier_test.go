@@ -416,10 +416,7 @@ func TestBlockSigVerifier_VerifyWithMockedPolicy(t *testing.T) {
 	// Now we need to add proper signatures to the block
 	// Create the message to sign for the proposal
 	blockHeaderBytes := protoutil.BlockHeaderBytes(block.GetHeader())
-	proposalOrdererBlockMetadata := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-		LastConfig:        &common.LastConfig{Index: configBlockNum},
-		ConsenterMetadata: proposal.Metadata,
-	})
+	proposalOrdererBlockMetadata := state.ProposalOrdererBlockMetadata(configBlockNum, proposal.Metadata, 0)
 
 	// Create message to sign for signer 1
 	msgToSign1 := &protoutil.MessageToSign{
@@ -685,10 +682,9 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 
 		// Proposal message
 		lastConfigIndex, _ := state.GetLastConfigIndexFromConsenterBlock(consenterBlock)
-		proposalOrdererBlockMetadata := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-			LastConfig:        &common.LastConfig{Index: lastConfigIndex},
-			ConsenterMetadata: consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
-		})
+		proposalOrdererBlockMetadata := state.ProposalOrdererBlockMetadata(
+			lastConfigIndex, consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER], 0,
+		)
 		proposalMsg := &protoutil.MessageToSign{
 			IdentifierHeader:     idHeaderBytes,
 			BlockHeader:          protoutil.BlockHeaderBytes(consenterBlock.GetHeader()),
@@ -770,10 +766,9 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 
 		idHeaderBytes := protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: 1})
 		lastConfigIndex, _ := state.GetLastConfigIndexFromConsenterBlock(consenterBlock)
-		proposalOrdererBlockMetadata := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-			LastConfig:        &common.LastConfig{Index: lastConfigIndex},
-			ConsenterMetadata: consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
-		})
+		proposalOrdererBlockMetadata := state.ProposalOrdererBlockMetadata(
+			lastConfigIndex, consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER], 0,
+		)
 		proposalMsg := &protoutil.MessageToSign{
 			IdentifierHeader:     idHeaderBytes,
 			BlockHeader:          protoutil.BlockHeaderBytes(consenterBlock.GetHeader()),
@@ -813,10 +808,9 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 
 		idHeaderBytes := protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: 1})
 		lastConfigIndex, _ := state.GetLastConfigIndexFromConsenterBlock(consenterBlock)
-		proposalOrdererBlockMetadata := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-			LastConfig:        &common.LastConfig{Index: lastConfigIndex},
-			ConsenterMetadata: consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
-		})
+		proposalOrdererBlockMetadata := state.ProposalOrdererBlockMetadata(
+			lastConfigIndex, consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER], 0,
+		)
 		proposalMsg := &protoutil.MessageToSign{
 			IdentifierHeader:     idHeaderBytes,
 			BlockHeader:          protoutil.BlockHeaderBytes(consenterBlock.GetHeader()),
@@ -864,10 +858,9 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 		// Per-block message uses a different identifier (2) than the outer sig (1).
 		wrongIDHeaderBytes := protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: 2})
 		lastConfigIndex, _ := state.GetLastConfigIndexFromConsenterBlock(consenterBlock)
-		proposalOrdererBlockMetadata := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-			LastConfig:        &common.LastConfig{Index: lastConfigIndex},
-			ConsenterMetadata: consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
-		})
+		proposalOrdererBlockMetadata := state.ProposalOrdererBlockMetadata(
+			lastConfigIndex, consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER], 0,
+		)
 		proposalMsg := &protoutil.MessageToSign{
 			IdentifierHeader:     idHeaderBytes,
 			BlockHeader:          protoutil.BlockHeaderBytes(consenterBlock.GetHeader()),
@@ -913,10 +906,9 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 		idHeaderBytes := protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: 1})
 		unknownIDHeaderBytes := protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: 99})
 		lastConfigIndex, _ := state.GetLastConfigIndexFromConsenterBlock(consenterBlock)
-		proposalOrdererBlockMetadata := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-			LastConfig:        &common.LastConfig{Index: lastConfigIndex},
-			ConsenterMetadata: consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
-		})
+		proposalOrdererBlockMetadata := state.ProposalOrdererBlockMetadata(
+			lastConfigIndex, consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER], 0,
+		)
 		proposalMsg := &protoutil.MessageToSign{
 			IdentifierHeader:     idHeaderBytes,
 			BlockHeader:          protoutil.BlockHeaderBytes(consenterBlock.GetHeader()),
@@ -1004,10 +996,9 @@ func TestBlockSigVerifier_VerifyWithData_InvalidSignatureInputs(t *testing.T) {
 		// collectBlocksSignatures is reached.
 		idHeaderBytes := protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: 1})
 		lastConfigIndex, _ := state.GetLastConfigIndexFromConsenterBlock(consenterBlock)
-		proposalObm := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-			LastConfig:        &common.LastConfig{Index: lastConfigIndex},
-			ConsenterMetadata: consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
-		})
+		proposalObm := state.ProposalOrdererBlockMetadata(
+			lastConfigIndex, consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER], 0,
+		)
 		proposalMsg := &protoutil.MessageToSign{
 			IdentifierHeader:     idHeaderBytes,
 			BlockHeader:          protoutil.BlockHeaderBytes(consenterBlock.GetHeader()),
@@ -1087,10 +1078,9 @@ func TestBlockSigVerifier_VerifyWithData_MockedPolicy(t *testing.T) {
 
 		lastConfigIndex, err := state.GetLastConfigIndexFromConsenterBlock(consenterBlock)
 		require.NoError(t, err)
-		proposalOrdererBlockMetadata := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-			LastConfig:        &common.LastConfig{Index: lastConfigIndex},
-			ConsenterMetadata: consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
-		})
+		proposalOrdererBlockMetadata := state.ProposalOrdererBlockMetadata(
+			lastConfigIndex, consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER], 0,
+		)
 		proposalMsg := &protoutil.MessageToSign{
 			IdentifierHeader:     idHeaderBytes,
 			BlockHeader:          protoutil.BlockHeaderBytes(consenterBlock.GetHeader()),
@@ -1197,10 +1187,9 @@ func TestBlockSigVerifier_VerifyWithData_MockedPolicy(t *testing.T) {
 		cfgIDHeaderBytes := protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: 1})
 		cfgLastConfigIndex, err := state.GetLastConfigIndexFromConsenterBlock(cfgConsenterBlock)
 		require.NoError(t, err)
-		cfgProposalObm := protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-			LastConfig:        &common.LastConfig{Index: cfgLastConfigIndex},
-			ConsenterMetadata: cfgConsenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
-		})
+		cfgProposalObm := state.ProposalOrdererBlockMetadata(
+			cfgLastConfigIndex, cfgConsenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER], 0,
+		)
 		cfgProposalMsg := &protoutil.MessageToSign{
 			IdentifierHeader:     cfgIDHeaderBytes,
 			BlockHeader:          protoutil.BlockHeaderBytes(cfgConsenterBlock.GetHeader()),
@@ -1278,9 +1267,9 @@ func TestBlockSigVerifier_KeepsOnlyVerifiedSignatures(t *testing.T) {
 	proposal := smartbft_types.Proposal{Header: hdr.Serialize(), Payload: []byte{4, 5, 6}, Metadata: []byte{7, 8, 9}}
 	consenterBlock := state.CreateBlockToAppendFromDecision(10, proposal, nil, []byte{0, 1, 2}, configBlockNum)
 
-	// compoundSig builds the signature of signerID over the proposal and the common block; a part listed in
-	// badParts carries a signature that does not verify.
-	compoundSig := func(signerID uint32, badParts ...int) smartbft_types.Signature {
+	// compoundSigInView builds the signature of signerID over the proposal, in view, and the common block; a part
+	// listed in badParts carries a signature that does not verify.
+	compoundSigInView := func(view uint64, signerID uint32, badParts ...int) smartbft_types.Signature {
 		idHeaderBytes := protoutil.MarshalOrPanic(&common.IdentifierHeader{Identifier: signerID})
 		lastConfigIndex, err := state.GetLastConfigIndexFromConsenterBlock(consenterBlock)
 		require.NoError(t, err)
@@ -1288,10 +1277,9 @@ func TestBlockSigVerifier_KeepsOnlyVerifiedSignatures(t *testing.T) {
 			(&protoutil.MessageToSign{
 				IdentifierHeader: idHeaderBytes,
 				BlockHeader:      protoutil.BlockHeaderBytes(consenterBlock.GetHeader()),
-				OrdererBlockMetadata: protoutil.MarshalOrPanic(&common.OrdererBlockMetadata{
-					LastConfig:        &common.LastConfig{Index: lastConfigIndex},
-					ConsenterMetadata: consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER],
-				}),
+				OrdererBlockMetadata: state.ProposalOrdererBlockMetadata(
+					lastConfigIndex, consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER], view,
+				),
 			}).ASN1MarshalOrPanic(),
 			(&protoutil.MessageToSign{
 				IdentifierHeader: idHeaderBytes,
@@ -1314,6 +1302,9 @@ func TestBlockSigVerifier_KeepsOnlyVerifiedSignatures(t *testing.T) {
 		msgsBytes, err := asn1.Marshal(msgs)
 		require.NoError(t, err)
 		return smartbft_types.Signature{ID: uint64(signerID), Value: valuesBytes, Msg: msgsBytes}
+	}
+	compoundSig := func(signerID uint32, badParts ...int) smartbft_types.Signature {
+		return compoundSigInView(0, signerID, badParts...)
 	}
 
 	valid1, valid3 := compoundSig(1), compoundSig(3)
@@ -1366,6 +1357,67 @@ func TestBlockSigVerifier_KeepsOnlyVerifiedSignatures(t *testing.T) {
 		kept, err := newVerifier(policy).Verify(consenterBlock, true)
 		require.ErrorContains(t, err, "not enough signers")
 		require.Nil(t, kept)
+	})
+
+	// The signatures of a decision must all be of one view, so those of other views do not count toward the policy.
+	blockWith := func(sigs ...smartbft_types.Signature) *common.Block {
+		return state.CreateBlockToAppendFromDecision(10, proposal, sigs, []byte{0, 1, 2}, configBlockNum)
+	}
+	// The policy is satisfied by two signers or more.
+	twoSigners := func() *mocks.FakePolicy {
+		policy := &mocks.FakePolicy{}
+		policy.EvaluateIdentitiesStub = func(identities []msp.Identity) error {
+			if len(identities) < 2 {
+				return fmt.Errorf("%d signers are not enough", len(identities))
+			}
+			return nil
+		}
+		return policy
+	}
+
+	t.Run("signatures of the lowest view that satisfies the policy are kept", func(t *testing.T) {
+		policy := twoSigners()
+		kept, err := newVerifier(policy).Verify(blockWith(
+			compoundSigInView(6, 1), compoundSigInView(5, 2), compoundSigInView(4, 3), compoundSigInView(5, 4),
+			compoundSigInView(6, 3),
+		), true)
+		require.NoError(t, err)
+		require.Equal(t, []smartbft_types.Signature{compoundSigInView(5, 2), compoundSigInView(5, 4)}, kept)
+		// View 4 is evaluated first, as it is the lowest, and does not satisfy the policy.
+		require.Equal(t, 2, policy.EvaluateIdentitiesCallCount())
+		require.Equal(t, []string{"identity3"}, identityNames(policy.EvaluateIdentitiesArgsForCall(0)))
+	})
+
+	t.Run("signatures of different views do not add up", func(t *testing.T) {
+		// Each view has one signature, so the error is of the lowest.
+		_, err := newVerifier(twoSigners()).Verify(blockWith(
+			compoundSigInView(6, 1), compoundSigInView(5, 2), compoundSigInView(4, 3),
+		), true)
+		require.EqualError(t, err, "no view's signatures satisfy the policy, of 3 views; "+
+			"view 4, with the most signatures: failed to evaluate the signatures of block ID 10: 1 signers are not enough")
+	})
+
+	t.Run("a signature does not verify in another view than it was made in", func(t *testing.T) {
+		// The view in the message over the proposal is rewritten, and the values are kept.
+		inView5 := compoundSigInView(5, 2)
+		var msgs [][]byte
+		_, err := asn1.Unmarshal(inView5.Msg, &msgs)
+		require.NoError(t, err)
+		proposalMsg := &protoutil.MessageToSign{}
+		require.NoError(t, proposalMsg.ASN1Unmarshal(msgs[0]))
+		proposalMsg.OrdererBlockMetadata = state.ProposalOrdererBlockMetadata(
+			0, consenterBlock.Metadata.Metadata[common.BlockMetadataIndex_ORDERER], 6,
+		)
+		msgs[0] = proposalMsg.ASN1MarshalOrPanic()
+		movedToView6 := inView5
+		movedToView6.Msg, err = asn1.Marshal(msgs)
+		require.NoError(t, err)
+
+		policy := twoSigners()
+		_, err = newVerifier(policy).Verify(blockWith(compoundSigInView(6, 1), movedToView6), true)
+		require.ErrorContains(t, err, "view 6, with the most signatures: "+
+			"failed to evaluate the signatures of block ID 10: 1 signers are not enough")
+		require.Equal(t, []string{"identity1"}, identityNames(policy.EvaluateIdentitiesArgsForCall(0)))
 	})
 }
 
