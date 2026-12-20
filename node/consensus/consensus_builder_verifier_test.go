@@ -19,7 +19,6 @@ import (
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/cryptogenutil"
 	"github.com/Chaguar/orderer/testutil/signutil"
-	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/stretchr/testify/require"
 )
 
@@ -221,16 +220,9 @@ func newVerifierTestNetwork(t *testing.T, keyAlg string) *verifierTestNetwork {
 // newVerifierTestBundle returns a config bundle whose MSP manager is configMSPs, and whose consenter mapping maps each
 // of the parties, in order, to verifierTestMSPID.
 func newVerifierTestBundle(configMSPs msp.MSPManager, parties ...types.PartyID) *mocks.FakeConfigResources {
-	consenters := make([]*common.Consenter, 0, len(parties))
-	for _, partyID := range parties {
-		consenters = append(consenters, &common.Consenter{Id: uint32(partyID), MspId: verifierTestMSPID})
-	}
-	ordererConfig := &mocks.FakeOrdererConfig{}
-	ordererConfig.ConsentersReturns(consenters)
-
 	bundle := &mocks.FakeConfigResources{}
 	bundle.MSPManagerReturns(configMSPs)
-	bundle.OrdererConfigReturns(ordererConfig, true)
+	testutil.SetConsenterMSPs(bundle, verifierTestMSPID, parties)
 	return bundle
 }
 

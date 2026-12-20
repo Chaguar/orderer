@@ -18,7 +18,7 @@ import (
 	mspMocks "github.com/Chaguar/orderer/common/msputils/mock"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/test/mocks"
-	"github.com/hyperledger/fabric-protos-go-apiv2/common"
+	"github.com/Chaguar/orderer/testutil"
 )
 
 // SetPartyMSPs gives the bundle an orderer config whose consenter of each of the parties names mspID, and MSPs that
@@ -28,13 +28,7 @@ import (
 // certificate is one of validCerts. An identity of another MSP still deserializes, so that the deliver access
 // control, which reads only its expiry, serves it as when the bundle has no MSPs.
 func SetPartyMSPs(bundle *mocks.FakeConfigResources, mspID string, parties []types.PartyID, validCerts ...[]byte) {
-	consenters := make([]*common.Consenter, 0, len(parties))
-	for _, partyID := range parties {
-		consenters = append(consenters, &common.Consenter{Id: uint32(partyID), MspId: mspID})
-	}
-	ordererConfig := &mocks.FakeOrdererConfig{}
-	ordererConfig.ConsentersReturns(consenters)
-	bundle.OrdererConfigReturns(ordererConfig, true)
+	testutil.SetConsenterMSPs(bundle, mspID, parties)
 
 	identities := &mspMocks.MSPManager{}
 	identities.DeserializeIdentityStub = func(identity *msppb.Identity) (msp.Identity, error) {
