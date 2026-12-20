@@ -8,7 +8,7 @@ require (
 	github.com/cockroachdb/errors v1.14.0
 	github.com/cockroachdb/pebble/v2 v2.1.7
 	github.com/grpc-ecosystem/go-grpc-middleware v1.4.0
-	github.com/hyperledger/SmartBFT v1.1.1
+	github.com/hyperledger/SmartBFT v1.1.2-0.20261220125702-8dacaa1d7424
 	github.com/hyperledger/fabric-lib-go v1.1.6
 	github.com/hyperledger/fabric-protos-go-apiv2 v0.3.7
 	github.com/onsi/ginkgo/v2 v2.32.2
