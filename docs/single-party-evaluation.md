@@ -53,12 +53,12 @@ keys and the shared config. No new config format is needed.
 
 - Pulls batches from the real primary using the existing `Deliver` path. This keeps the real
   primary's outbound bandwidth realistic: it serves N-1 pullers.
-- Does not verify the batch (an optional `--verify` is planned) and keeps nothing on
+- Does not verify the batch (unless `--verify` is set) and keeps nothing on
   disk.
 - Signs a BAF with that party's key and sends it to all consenters. Reuse `CreateBAF` and
   `ControlEventBroadcaster`.
 - Acks the primary through `NotifyAck`. Reuse `PrimaryAckConnector`.
-- Optional `--ack-delay` setting to imitate slow peers.
+- Optional `--ackDelay` setting to imitate slow peers.
 
 **Mock primary (when the real batcher is secondary):**
 
@@ -90,10 +90,12 @@ keys and the shared config. No new config format is needed.
 ### 2.3 Where the command lives
 
 The mocks are in `common/tools/mockparty` and run as `armageddon mockParty`, so they stay out of
-the production `arma` binary:
+the production `arma` binary. The command is registered in `cmd/armageddon/main.go`, not in the
+armageddon package, because `testutil` imports that package and the mocks import node packages.
 
 ```bash
-armageddon mockParty --configDir=<output>/config --realParty=1 --roles=1:primary,2:secondary [--criticalPath]
+armageddon mockParty --configDir=<output>/config --realParty=1 --roles=1:primary,2:secondary \
+  [--criticalPath] [--verify] [--ackDelay=5ms] [--storageDir=<dir>]
 ```
 
 - `--configDir` is the `config` directory written by `armageddon generate`. The mock reads
@@ -101,10 +103,17 @@ armageddon mockParty --configDir=<output>/config --realParty=1 --roles=1:primary
   except the real one. Each mocked batcher and router listens on the endpoint those files give it.
 - `--roles` sets the real batcher's role per shard. Shards that are not listed are not steered.
 - `--criticalPath` is the strictness setting from section 3.
+- `--verify` makes mock secondaries verify pulled batches (digest, primary signature, requests) as
+  a real secondary does. It costs CPU on the mock machine, so it is off by default.
+- `--ackDelay` delays every mock ack to the real primary, to imitate slower peers.
+- `--storageDir` is where the mocks keep their state, one subdirectory per mocked node. The default
+  is `mockparty-storage` next to `--configDir`; tmpfs is fine.
 
 The mocked parties' consenters must already be running (real `arma consensus`), because the mock
-follows the shard terms through its own party's consenter. Start the load only after the mock logs
-show that steering has finished (`mockparty.MockParty.Steered()` in code).
+follows the shard terms through a mocked party's consenter. Start the load only after the mock has
+finished steering (its log shows the last `Term changed ... primary is now <real party>`;
+`mockparty.MockParty.Steered()` in code). A consenter that started late catches up first, which
+can delay steering by about 30 seconds.
 
 ## 3. Choosing the evaluation mode
 
@@ -129,20 +138,51 @@ There are two separate "strictness" settings:
 
 ## 4. Evaluation harness
 
-1. **Setup:** run `armageddon generate` for a full N-party network as usual. Deploy the real
-   party on real hardware, and run `mock-party` plus the packed consenters on one cheap machine.
-2. **Load:** sweep fixed rates with `armageddon load`, and measure TPS and latency at the **real
-   assembler** with `armageddon receive`. The real assembler only collates once both the real
-   consenter and the real batcher have done their part, so this end-to-end number covers the
-   whole real party.
-3. **Validity checks: discard the run if any fail.**
-   - The mock machine's CPU and network stay below about 70%.
-   - No unplanned term changes or complaints (`roleChangesTotal`, `complaintsTotal`).
-   - In full-peers mode, the gap between the real consenter's decision height and the mocks'
-     height stays bounded.
-   - The sustainable rate is the highest rate at which all of these hold.
-4. **Network realism:** inject cross-organisation latency with `tc netem` on the mock machine. No
-   code is needed for this.
+`scripts/single_party_eval.sh` starts the processes of one machine, and `armageddon evaluate`
+drives the load and applies the validity checks:
+
+```bash
+make binary
+bin/armageddon generate --config=config.yaml --output=out    # the full N-party network, as usual
+
+# real party machine(s): every node of the real party (or start each node on its own VM, as in deployment/README.md)
+scripts/single_party_eval.sh party out 2
+# peers machine: the real consenters of all other parties, plus the mocks
+EVAL_STORE=/mnt/tmpfs scripts/single_party_eval.sh peers out 2 --roles=2:primary
+# ... or the packed baseline instead of the mocks (step 1): every other node as a real binary
+scripts/single_party_eval.sh baseline out 2
+# peers machine, during the run: CPU use of everything started there (100 = one core)
+scripts/single_party_eval.sh cpu out
+
+# client machine, once steering is done
+bin/armageddon evaluate --config=out/config/party2/user_config.yaml --party=2 \
+  --rates="1000 2000 4000 8000" --duration=60s --drain=30s
+
+scripts/single_party_eval.sh stop out
+```
+
+Each node the script starts gets its own copy of its config, with its store at
+`${EVAL_STORE:-<output>/eval/store}/<node>`, because co-located nodes would otherwise share the
+store path of the generated configs. Logs and pid files are in `<output>/eval/`.
+
+`armageddon evaluate` sends txs open-loop at each rate, to all routers as a real client does, for
+`--duration`. It measures them at the **real assembler**, which only collates once both the real
+consenter and the real batcher have done their part, so this end-to-end number covers the whole
+real party. Each step prints the delivered rate (over the span from the first to the last
+delivery), p50 and p99 latency, and a verdict. A step is valid only if:
+
+- every tx sent in the step is delivered within `--duration` plus `--drain`, exactly once;
+- no shard primary changes during the step (from the primary recorded in each block), which rules
+  out unplanned term changes caused by complaints;
+- the delivered rate is at least 95% of the offered rate. In full-peers mode, a real node that
+  falls behind delivers late, so this also catches it lagging behind the mocks.
+
+The sweep stops at the first invalid step and prints the highest valid rate as the max sustained
+rate. On top of that, check by hand that the peers machine stays below about 70% CPU
+(`single_party_eval.sh cpu`) and network, or the mocks may be the bottleneck.
+
+**Network realism:** inject cross-organisation latency with `tc netem` on the peers machine. No
+code is needed for this.
 
 ## 5. Proving the numbers are reliable: do this before trusting them
 
@@ -165,23 +205,28 @@ example 5-10%. Repeat this check after any big change to the mock code.
 
 ## 7. Status
 
-Done (steps 2-4): mock secondaries, mock primary with router ingress, term following, steering, and
-`--criticalPath`.
-`test/mockparty` runs real party 1 (consensus leader, steered to primary of shard 1 and secondary of
-shard 2) and real party 2 (follower, critical path) against mocked parties. In both cases it checks
-that the real assembler delivers every transaction exactly once, with the expected primaries and no
-term changes during the load.
+All steps are implemented. The full-network comparison (section 5) needs real hardware and is
+still to be run. On a single machine it is only a smoke check.
+
+`test/mockparty` (run by `make integration-basic`) covers:
+
+- real party 1 as consensus leader, steered to primary of shard 1 and secondary of shard 2, with
+  `Verify` and `AckDelay`: every tx delivered exactly once, the expected primaries, no term change;
+- real party 2 as follower in critical-path mode, with the same checks;
+- `armageddon evaluate` against the mocked peers and against a full network of real nodes,
+  measured at the same party.
 
 Differences from the plan:
 
-- The mock primary keeps its batches in the normal batch ledger (on disk, so put it on tmpfs for
-  long runs), not in an in-memory ring buffer. The ledger is reused so the real batcher's
+- The mock primary keeps its batches in the normal batch ledger (on disk, so put `--storageDir` on
+  tmpfs for long runs), not in an in-memory ring buffer. The ledger is reused so the real batcher's
   `Deliver` service can be reused unchanged.
-- `--verify` and `--ack-delay` are not implemented yet. Mock secondaries do not check signatures
-  and ack immediately.
-
-Not done yet: step 1 (the packed baseline), step 5 (harness scripts, validity checks and the
-comparison against a full network), and the `make` target for `test/mockparty`.
+- Validity is checked from what the real assembler delivers (missing or duplicate txs, primary
+  changes, delivered rate), not by scraping the nodes' metrics endpoints. It also works when the
+  client cannot reach those endpoints.
+- A mock secondary that fails `--verify` logs an error instead of complaining, because the real
+  primary is the node under test.
+- Reconfiguration is not followed: the mock reads the config once, at start.
 
 ## 8. Left out for now
 

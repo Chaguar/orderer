@@ -144,11 +144,15 @@ type CLI struct {
 	blockDir                    *string
 	baseDir                     *string
 	sampleConfigPathToBlock     *string
-	// mockParty command flags
-	mockConfigDir    *string
-	mockRealParty    *int
-	mockRoles        *string
-	mockCriticalPath *bool
+	// commands registered from outside this package
+	extraCommands []extraCommand
+	// evaluate command flags
+	evalUserConfigFile **os.File
+	evalParty          *int
+	evalRates          *string
+	evalDuration       *time.Duration
+	evalDrain          *time.Duration
+	evalTxSize         *int
 }
 
 func NewCLI() *CLI {
@@ -208,18 +212,43 @@ func (cli *CLI) configureCommands() {
 	cli.sampleConfigPathToBlock = createBlock.Flag("sampleConfigPath", "The path to the sample config files").String()
 	commands["createBlock"] = createBlock
 
-	mockParty := cli.app.Command("mockParty", "Emulate the batchers and routers of all parties except one real party, for single-party evaluation")
-	cli.mockConfigDir = mockParty.Flag("configDir", "The config directory produced by generate (holding party1, party2, ...)").Required().String()
-	cli.mockRealParty = mockParty.Flag("realParty", "The party ID that runs real nodes; all other parties are mocked").Required().Int()
-	cli.mockRoles = mockParty.Flag("roles", "Comma separated shard roles of the real batcher, e.g. 1:primary,2:secondary; unlisted shards are not steered").String()
-	cli.mockCriticalPath = mockParty.Flag("criticalPath", "Mocks contribute only f BAFs and acks per batch, so the real batcher is needed for every batch").Bool()
-	commands["mockParty"] = mockParty
+	eval := cli.app.Command("evaluate", "Send txs at a sweep of fixed rates and measure each at one party's assembler; stops at the first rate that is not sustained")
+	cli.evalUserConfigFile = eval.Flag("config", "The user configuration needed to connect with routers and assemblers").Required().File()
+	cli.evalParty = eval.Flag("party", "The party ID whose assembler is measured").Required().Int()
+	cli.evalRates = eval.Flag("rates", "The rates to try, in txs per second, separated by spaces, e.g. \"1000 2000 4000\"").Required().String()
+	cli.evalDuration = eval.Flag("duration", "How long to send at each rate").Default("60s").Duration()
+	cli.evalDrain = eval.Flag("drain", "How long to wait for a rate's txs after sending ends").Default("30s").Duration()
+	cli.evalTxSize = eval.Flag("txSize", "The required transaction size in bytes").Default("512").Int()
+	commands["evaluate"] = eval
 
 	cli.commands = commands
 }
 
+type extraCommand struct {
+	clause *kingpin.CmdClause
+	run    func()
+}
+
+// App returns the kingpin application, so commands defined outside this package can be added to it.
+// Such commands depend on node packages that must not be imported here, since testutil imports this package.
+func (cli *CLI) App() *kingpin.Application {
+	return cli.app
+}
+
+// AddCommand registers a command created on App(); run is called when the command is selected.
+func (cli *CLI) AddCommand(clause *kingpin.CmdClause, run func()) {
+	cli.extraCommands = append(cli.extraCommands, extraCommand{clause: clause, run: run})
+}
+
 func (cli *CLI) Run(args []string) {
-	switch kingpin.MustParse(cli.app.Parse(args)) {
+	selected := kingpin.MustParse(cli.app.Parse(args))
+	for _, c := range cli.extraCommands {
+		if selected == c.clause.FullCommand() {
+			c.run()
+			return
+		}
+	}
+	switch selected {
 
 	// "generate" command
 	case cli.commands["generate"].FullCommand():
@@ -254,9 +283,9 @@ func (cli *CLI) Run(args []string) {
 	case cli.commands["createBlock"].FullCommand():
 		createBlock(cli.sharedConfigYamlPathToBlock, cli.blockDir, cli.baseDir, cli.sampleConfigPathToBlock)
 
-	// "mockParty" command
-	case cli.commands["mockParty"].FullCommand():
-		runMockParty(*cli.mockConfigDir, *cli.mockRealParty, *cli.mockRoles, *cli.mockCriticalPath)
+	// "evaluate" command
+	case cli.commands["evaluate"].FullCommand():
+		evaluate(cli.evalUserConfigFile, *cli.evalParty, *cli.evalRates, *cli.evalDuration, *cli.evalDrain, *cli.evalTxSize)
 	}
 }
 

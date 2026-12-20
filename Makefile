@@ -118,6 +118,7 @@ integration-tests: integration-basic integration-faulttolerance integration-reco
 .PHONY: integration-basic
 integration-basic:
 	go test -race -timeout 15m ./test/basic/...
+	go test -race -timeout 15m ./test/mockparty/...
 
 .PHONY: integration-faulttolerance
 integration-faulttolerance:

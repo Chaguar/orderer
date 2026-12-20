@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package mockparty
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/x509"
@@ -55,6 +56,10 @@ type member struct {
 
 	// pulled holds, per primary, the next batch sequence to pull. Only used by the follow loop.
 	pulled map[types.PartyID]uint64
+
+	// used only with Options.Verify
+	requestsVerifier *batcher.RequestsInspectorVerifier
+	sigVerifier      crypto.ECDSAVerifier
 }
 
 func newMember(conf *node_config.BatcherNodeConfig) (*member, error) {
@@ -92,16 +97,23 @@ func newMember(conf *node_config.BatcherNodeConfig) (*member, error) {
 		}
 	}
 
+	sigVerifier := make(crypto.ECDSAVerifier)
+	for _, b := range batchers {
+		sigVerifier.AddPublicKeyToVerifier(b.PublicKey, "batcher", conf.ShardId, b.PartyID, logger)
+	}
+
 	return &member{
-		conf:        conf,
-		id:          conf.PartyId,
-		logger:      logger,
-		signer:      signer,
-		cfgSeq:      types.ConfigSequence(conf.Bundle.ConfigtxValidator().Sequence()),
-		ledger:      ledger,
-		broadcaster: broadcaster,
-		certToID:    certToID,
-		pulled:      make(map[types.PartyID]uint64),
+		requestsVerifier: batcher.NewRequestsInspectorVerifier(logger, conf, nil, batcher.DefaultRequestID),
+		sigVerifier:      sigVerifier,
+		conf:             conf,
+		id:               conf.PartyId,
+		logger:           logger,
+		signer:           signer,
+		cfgSeq:           types.ConfigSequence(conf.Bundle.ConfigtxValidator().Sequence()),
+		ledger:           ledger,
+		broadcaster:      broadcaster,
+		certToID:         certToID,
+		pulled:           make(map[types.PartyID]uint64),
 	}, nil
 }
 
@@ -222,9 +234,22 @@ func (m *member) follow(ctx context.Context, primary node_config.BatcherInfo, si
 		if uint64(seq) != m.pulled[primary.PartyID] {
 			return
 		}
+		if m.shard.verify {
+			if err := m.verify(batch); err != nil {
+				// A real secondary would complain; the mock only reports it, since the real primary is under test.
+				m.logger.Errorf("Batch %d from the real primary failed verification: %v", seq, err)
+			}
+		}
 		if sign {
 			baf := m.createBAF(seq, primary.PartyID, batch.Digest(), len(batch.Requests()), batch.PrimarySignature())
 			m.broadcast(ctx, state.ControlEvent{BAF: baf})
+			if m.shard.ackDelay > 0 {
+				select {
+				case <-time.After(m.shard.ackDelay):
+				case <-ctx.Done():
+					return
+				}
+			}
 			acks.SendAck(seq)
 		}
 		m.pulled[primary.PartyID]++
@@ -232,6 +257,21 @@ func (m *member) follow(ctx context.Context, primary node_config.BatcherInfo, si
 
 	endpoint := func() string { return primary.Endpoint }
 	delivery.Pull(ctx, channel, m.logger, endpoint, envelope, m.pullClientConfig(primary), handle, nil)
+}
+
+// verify does what the real secondary's verifyBatch does.
+func (m *member) verify(batch *node_ledger.FabricBatch) error {
+	reqs := batch.Requests()
+	if !bytes.Equal(reqs.Digest(), batch.Digest()) {
+		return errors.New("digest mismatch")
+	}
+	primaryBAF := types.NewSimpleBatchAttestationFragment(batch.Shard(), batch.Primary(), batch.Seq(), batch.Digest(),
+		batch.Primary(), batch.ConfigSequence(), uint64(len(reqs)), nil)
+	err := m.sigVerifier.VerifySignature(batch.Primary(), batch.Shard(), primaryBAF.ToBeSigned(), batch.PrimarySignature())
+	if err != nil {
+		return errors.Wrap(err, "primary signature")
+	}
+	return m.requestsVerifier.VerifyBatchedRequests(reqs)
 }
 
 func (m *member) pullClientConfig(primary node_config.BatcherInfo) comm.ClientConfig {

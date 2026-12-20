@@ -33,6 +33,8 @@ type shard struct {
 
 	wantRealPrimary *bool
 	critical        bool
+	verify          bool
+	ackDelay        time.Duration
 
 	batchMaxCount uint32
 	batchMaxBytes uint32
@@ -58,6 +60,8 @@ func newShard(conf *node_config.BatcherNodeConfig, opts Options) *shard {
 		f:             (n - 1) / 3,
 		logger:        flogging.MustGetLogger("MockShard").With("shard", conf.ShardId),
 		critical:      opts.CriticalPath,
+		verify:        opts.Verify,
+		ackDelay:      opts.AckDelay,
 		batchMaxCount: conf.BatchMaxSize,
 		batchMaxBytes: conf.BatchMaxBytes,
 		batchTimeout:  conf.BatchCreationTimeout,

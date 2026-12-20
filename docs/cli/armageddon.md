@@ -44,6 +44,10 @@ Commands:
   createBlock [<flags>]
     Create a new block with the given shared configuration
 
+  evaluate --config=CONFIG --party=PARTY --rates=RATES [<flags>]
+    Send txs at a sweep of fixed rates and measure each at one party's
+    assembler; stops at the first rate that is not sustained
+
   mockParty --configDir=CONFIGDIR --realParty=REALPARTY [<flags>]
     Emulate the batchers and routers of all parties except one real party,
     for single-party evaluation
@@ -185,6 +189,27 @@ Flags:
 ```
 
 
+## armageddon evaluate
+```
+usage: armageddon evaluate --config=CONFIG --party=PARTY --rates=RATES [<flags>]
+
+Send txs at a sweep of fixed rates and measure each at one party's assembler;
+stops at the first rate that is not sustained
+
+Flags:
+  --help           Show context-sensitive help (also try --help-long and
+                   --help-man).
+  --config=CONFIG  The user configuration needed to connect with routers and
+                   assemblers
+  --party=PARTY    The party ID whose assembler is measured
+  --rates=RATES    The rates to try, in txs per second, separated by spaces,
+                   e.g. "1000 2000 4000"
+  --duration=60s   How long to send at each rate
+  --drain=30s      How long to wait for a rate's txs after sending ends
+  --txSize=512     The required transaction size in bytes
+```
+
+
 ## armageddon mockParty
 ```
 usage: armageddon mockParty --configDir=CONFIGDIR --realParty=REALPARTY [<flags>]
@@ -193,15 +218,22 @@ Emulate the batchers and routers of all parties except one real party, for
 single-party evaluation
 
 Flags:
-  --help                 Show context-sensitive help (also try --help-long and
-                         --help-man).
-  --configDir=CONFIGDIR  The config directory produced by generate (holding
-                         party1, party2, ...)
-  --realParty=REALPARTY  The party ID that runs real nodes; all other parties
-                         are mocked
-  --roles=ROLES          Comma separated shard roles of the real batcher, e.g.
-                         1:primary,2:secondary; unlisted shards are not steered
-  --criticalPath         Mocks contribute only f BAFs and acks per batch,
-                         so the real batcher is needed for every batch
+  --help                   Show context-sensitive help (also try --help-long and
+                           --help-man).
+  --configDir=CONFIGDIR    The config directory produced by generate (holding
+                           party1, party2, ...)
+  --realParty=REALPARTY    The party ID that runs real nodes; all other parties
+                           are mocked
+  --roles=ROLES            Comma separated shard roles of the real batcher,
+                           e.g. 1:primary,2:secondary; unlisted shards are not
+                           steered
+  --criticalPath           Mocks contribute only f BAFs and acks per batch,
+                           so the real batcher is needed for every batch
+  --verify                 Mock secondaries verify pulled batches as a real
+                           secondary does (costs CPU on the mock machine)
+  --ackDelay=ACKDELAY      Delay every mock ack to the real primary, to imitate
+                           slower peers
+  --storageDir=STORAGEDIR  Where the mocks keep their state (default:
+                           mockparty-storage next to configDir); tmpfs is fine
 ```
 

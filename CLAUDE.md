@@ -72,8 +72,9 @@ make unit-tests-batcher            # node/batcher
 make integration-tests             # test/basic + test/faulttolerance + test/reconfig
 ```
 
-Integration/e2e suites live under `test/` (`basic`, `faulttolerance`, `reconfig/*`, `chaos`) and
-spin up real multi-node networks. Test helpers (network setup, MSP/crypto gen, TLS, stub nodes,
+Integration/e2e suites live under `test/` (`basic`, `faulttolerance`, `reconfig/*`, `chaos`, `mockparty`) and
+spin up real multi-node networks. `test/mockparty` (run by `integration-basic`) covers single-party
+evaluation against mocked peers, see `docs/single-party-evaluation.md`. Test helpers (network setup, MSP/crypto gen, TLS, stub nodes,
 port allocation) live in `testutil/`.
 
 Run a single test:

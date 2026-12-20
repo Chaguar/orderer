@@ -10,9 +10,11 @@ import (
 	"os"
 
 	"github.com/hyperledger/fabric-x-orderer/common/tools/armageddon"
+	"github.com/hyperledger/fabric-x-orderer/common/tools/mockparty"
 )
 
 func main() {
 	cli := armageddon.NewCLI()
+	cli.AddCommand(mockparty.Command(cli.App()))
 	cli.Run(os.Args[1:])
 }

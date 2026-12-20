@@ -17,7 +17,9 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-x-orderer/common/types"
@@ -40,6 +42,15 @@ type Options struct {
 	// CriticalPath makes the mocks contribute only f BAFs and acks per batch,
 	// so the real batcher is always needed to reach the f+1 threshold.
 	CriticalPath bool
+	// Verify makes mock secondaries verify pulled batches (digest, primary signature and requests)
+	// as a real secondary does. Off by default to keep the mock machine cheap.
+	Verify bool
+	// AckDelay delays every mock ack to the real primary, to imitate slower peers.
+	AckDelay time.Duration
+	// StorageDir holds the mocks' local state; each mocked node gets its own subdirectory,
+	// because the generated configs of co-located nodes would otherwise share one store.
+	// Defaults to "mockparty-storage" next to ConfigDir.
+	StorageDir string
 }
 
 // MockParty runs the mocked batchers and routers.
@@ -58,6 +69,9 @@ var partyDirRegex = regexp.MustCompile(`^party(\d+)$`)
 // Start loads the configuration of all mocked parties and starts serving.
 func Start(opts Options) (*MockParty, error) {
 	logger := flogging.MustGetLogger("MockParty")
+	if opts.StorageDir == "" {
+		opts.StorageDir = filepath.Join(filepath.Dir(filepath.Clean(opts.ConfigDir)), "mockparty-storage")
+	}
 	mp := &MockParty{logger: logger, shards: map[types.ShardID]*shard{}, stop: make(chan struct{})}
 
 	entries, err := os.ReadDir(opts.ConfigDir)
@@ -73,7 +87,8 @@ func Start(opts Options) (*MockParty, error) {
 		if types.PartyID(id) == opts.RealParty {
 			continue
 		}
-		if err := mp.loadParty(filepath.Join(opts.ConfigDir, e.Name()), opts); err != nil {
+		storage := filepath.Join(opts.StorageDir, e.Name())
+		if err := mp.loadParty(filepath.Join(opts.ConfigDir, e.Name()), storage, opts); err != nil {
 			return nil, err
 		}
 	}
@@ -115,7 +130,7 @@ func Start(opts Options) (*MockParty, error) {
 	return mp, nil
 }
 
-func (mp *MockParty) loadParty(partyDir string, opts Options) error {
+func (mp *MockParty) loadParty(partyDir, storage string, opts Options) error {
 	batcherFiles, err := filepath.Glob(filepath.Join(partyDir, "local_config_batcher*.yaml"))
 	if err != nil || len(batcherFiles) == 0 {
 		return errors.Errorf("no batcher configs found in %s", partyDir)
@@ -123,7 +138,7 @@ func (mp *MockParty) loadParty(partyDir string, opts Options) error {
 	sort.Strings(batcherFiles)
 
 	for _, f := range batcherFiles {
-		conf, err := loadBatcherConfig(f)
+		conf, err := loadBatcherConfig(f, storage)
 		if err != nil {
 			return err
 		}
@@ -141,7 +156,7 @@ func (mp *MockParty) loadParty(partyDir string, opts Options) error {
 		m.shard = s
 	}
 
-	routerConf, err := loadRouterConfig(filepath.Join(partyDir, "local_config_router.yaml"))
+	routerConf, err := loadRouterConfig(filepath.Join(partyDir, "local_config_router.yaml"), storage)
 	if err != nil {
 		return err
 	}
@@ -191,7 +206,29 @@ func (mp *MockParty) Stop() {
 	}
 }
 
-func loadBatcherConfig(path string) (*node_config.BatcherNodeConfig, error) {
+// withOwnStorage writes a copy of a node config whose file store is a subdirectory of storage, and returns its path.
+func withOwnStorage(path, storage string) (string, error) {
+	nodeConf, err := config.LoadLocalConfigYaml(path)
+	if err != nil {
+		return "", errors.Wrapf(err, "failed loading %s", path)
+	}
+	dir := filepath.Join(storage, strings.TrimSuffix(filepath.Base(path), ".yaml"))
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", err
+	}
+	if nodeConf.FileStore == nil {
+		nodeConf.FileStore = &config.FileStore{}
+	}
+	nodeConf.FileStore.Path = dir
+	out := filepath.Join(dir, "node_config.yaml")
+	return out, node_config.NodeConfigToYAML(nodeConf, out)
+}
+
+func loadBatcherConfig(path, storage string) (*node_config.BatcherNodeConfig, error) {
+	path, err := withOwnStorage(path, storage)
+	if err != nil {
+		return nil, err
+	}
 	conf, lastConfigBlock, err := config.ReadConfig(path, flogging.MustGetLogger("MockPartyConfig"))
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed reading batcher config %s", path)
@@ -199,7 +236,11 @@ func loadBatcherConfig(path string) (*node_config.BatcherNodeConfig, error) {
 	return conf.ExtractBatcherConfig(lastConfigBlock), nil
 }
 
-func loadRouterConfig(path string) (*node_config.RouterNodeConfig, error) {
+func loadRouterConfig(path, storage string) (*node_config.RouterNodeConfig, error) {
+	path, err := withOwnStorage(path, storage)
+	if err != nil {
+		return nil, err
+	}
 	conf, lastConfigBlock, err := config.ReadConfig(path, flogging.MustGetLogger("MockPartyConfig"))
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed reading router config %s", path)
