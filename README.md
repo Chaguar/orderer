@@ -42,7 +42,7 @@ Arma is composed of 4 types of servers: routers, batchers, consenters and assemb
 
 Clients submit transactions to the routers, whereas blocks are consumed from the assemblers.
 
-More details on the internal architecture and inner workings of Arma can be found in the white paper: [https://ia.cr/2024/808]
+More details on the internal architecture and inner workings of Arma can be found in the white paper: [https://arxiv.org/abs/2612.27544]
 
 ## Client API
 
