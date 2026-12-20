@@ -53,7 +53,8 @@ func FindParty(partyID types.PartyID, config *Configuration) (*ordererpb.PartyCo
 // IsNodeConfigChangeRestartRequired reports whether a restart is required due to configuration updates.
 // A restart is required if any of the following parts were updated:
 //   - host or port
-//   - TLS certificate
+//   - server TLS certificate
+//   - client TLS certificate
 //   - sign certificate
 //
 // Both arguments must represent the same node type and be non-nil.
@@ -79,7 +80,12 @@ func IsNodeConfigChangeRestartRequired(currentConfig, newConfig NodeConfig, logg
 	}
 
 	if !bytes.Equal(currentConfig.GetNodeConfig().GetServerTlsCert(), newConfig.GetNodeConfig().GetServerTlsCert()) {
-		logger.Infof("Nodes TLS certificate changed")
+		logger.Infof("Nodes server TLS certificate changed")
+		return true, nil
+	}
+
+	if !bytes.Equal(currentConfig.GetNodeConfig().GetClientTlsCert(), newConfig.GetNodeConfig().GetClientTlsCert()) {
+		logger.Infof("Nodes client TLS certificate changed")
 		return true, nil
 	}
 
