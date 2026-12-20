@@ -22,10 +22,10 @@ import (
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/common/utils"
 	"github.com/Chaguar/orderer/test/mocks"
+	"github.com/Chaguar/orderer/testutil"
 	"github.com/Chaguar/orderer/testutil/tlsgen"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
-	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	mspproto "github.com/hyperledger/fabric-protos-go-apiv2/msp"
 	"github.com/stretchr/testify/require"
 )
@@ -73,13 +73,7 @@ func TrustNodeSignCerts(t *testing.T, bundle *mocks.FakeConfigResources, ca tlsg
 	require.NoError(t, mspManager.Setup([]msp.MSP{orgMSP}))
 	bundle.MSPManagerReturns(mspManager)
 
-	consenters := make([]*common.Consenter, 0, len(parties))
-	for _, partyID := range parties {
-		consenters = append(consenters, &common.Consenter{Id: uint32(partyID), MspId: mspID})
-	}
-	ordererConfig := &mocks.FakeOrdererConfig{}
-	ordererConfig.ConsentersReturns(consenters)
-	bundle.OrdererConfigReturns(ordererConfig, true)
+	testutil.SetConsenterMSPs(bundle, mspID, parties)
 }
 
 // IssueNodeSignCert issues with ca the PEM-encoded signing certificate of an orderer node whose public key is

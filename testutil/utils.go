@@ -712,6 +712,17 @@ func CreateAssemblerBundleForTest(sequence uint64) channelconfig.Resources {
 	return bundle
 }
 
+// SetConsenterMSPs gives the bundle an orderer config whose consenter of each of the parties, in order, names mspID.
+func SetConsenterMSPs(bundle *configMocks.FakeConfigResources, mspID string, parties []types.PartyID) {
+	consenters := make([]*common.Consenter, 0, len(parties))
+	for _, partyID := range parties {
+		consenters = append(consenters, &common.Consenter{Id: uint32(partyID), MspId: mspID})
+	}
+	ordererConfig := &configMocks.FakeOrdererConfig{}
+	ordererConfig.ConsentersReturns(consenters)
+	bundle.OrdererConfigReturns(ordererConfig, true)
+}
+
 func GetNodesIPsFromNetInfo(netInfo map[NodeName]*ArmaNodeInfo) []string {
 	var ips []string
 	for _, val := range netInfo {
