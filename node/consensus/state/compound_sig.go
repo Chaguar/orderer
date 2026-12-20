@@ -11,7 +11,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Chaguar/common/protoutil"
+	stateprotos "github.com/Chaguar/orderer/node/protos/state"
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
+	"google.golang.org/protobuf/proto"
 )
 
 // CompoundSig is a signature that includes 1+numBlocks signatures, by the same party.
@@ -55,6 +58,20 @@ func (cSig CompoundSig) UnPack() ([]smartbft_types.Signature, error) {
 	return sigs, nil
 }
 
+// CommitView returns the view in which the compound sig was made. The signature over the proposal carries it, in the
+// orderer block metadata of its message.
+func (cSig CompoundSig) CommitView() (uint64, error) {
+	sigs, err := cSig.UnPack()
+	if err != nil {
+		return 0, err
+	}
+	proposalMsg := &protoutil.MessageToSign{}
+	if err := proposalMsg.ASN1Unmarshal(sigs[0].Msg); err != nil {
+		return 0, fmt.Errorf("failed to unmarshal the message over the proposal: %w", err)
+	}
+	return CommitViewOfProposalMetadata(proposalMsg.OrdererBlockMetadata)
+}
+
 // UnpackBlockHeaderSigs returns the unpacked block header signature matrix.
 // The incoming array includes compound signatures, one for each party.
 // Each compound signature includes 1+numBlocks signatures.
@@ -93,4 +110,28 @@ func UnpackBlockHeaderSigs(compoundSigs []smartbft_types.Signature, numBlocks in
 	}
 
 	return sigsBnP, nil
+}
+
+// ProposalOrdererBlockMetadata returns the orderer block metadata that a consenter signs, in its message over a
+// proposal, when it commits the proposal in commitView. Signing the view binds the signature to it: a proposal carried
+// into a later view keeps its bytes, and the signatures of one decision must all be of one view.
+func ProposalOrdererBlockMetadata(lastConfigIndex uint64, consenterMetadata []byte, commitView uint64) []byte {
+	return protoutil.MarshalOrPanic(&stateprotos.OrdererBlockMetadata{
+		LastConfig:        &stateprotos.LastConfig{Index: lastConfigIndex},
+		ConsenterMetadata: consenterMetadata,
+		CommitView:        proto.Uint64(commitView),
+	})
+}
+
+// CommitViewOfProposalMetadata returns the commit view in the orderer block metadata of a message over a proposal. It
+// returns an error if the metadata has no commit view.
+func CommitViewOfProposalMetadata(ordererBlockMetadata []byte) (uint64, error) {
+	md := &stateprotos.OrdererBlockMetadata{}
+	if err := proto.Unmarshal(ordererBlockMetadata, md); err != nil {
+		return 0, fmt.Errorf("failed to unmarshal the orderer block metadata: %w", err)
+	}
+	if md.CommitView == nil {
+		return 0, errors.New("the orderer block metadata has no commit view")
+	}
+	return md.GetCommitView(), nil
 }

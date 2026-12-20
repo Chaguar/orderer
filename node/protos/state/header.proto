@@ -18,3 +18,19 @@ message Header {
   repeated bytes available_common_blocks = 4; // Available common blocks (serialized)
   bytes state = 5; // Serialized state
 }
+
+// OrdererBlockMetadata is a copy of Fabric's common.OrdererBlockMetadata with the commit_view field that Fabric adds
+// for SmartBFT. A consenter signs it in the message over the proposal. It has the same field numbers and types as
+// Fabric's, so it marshals to the same bytes, and can be replaced by Fabric's once the orderer uses a fabric-protos
+// version that has the field.
+message OrdererBlockMetadata {
+  LastConfig last_config = 1;
+  bytes consenter_metadata = 2;
+  // commit_view is the view in which the consenter signed the proposal. It is set in every signature over a proposal.
+  optional uint64 commit_view = 3;
+}
+
+// LastConfig is a copy of Fabric's common.LastConfig, for OrdererBlockMetadata.
+message LastConfig {
+  uint64 index = 1;
+}
