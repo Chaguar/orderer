@@ -22,8 +22,8 @@ import (
 // holds: the prune decision of every added decision is at most st.PruneDecision, so none of them would be
 // dropped. It panics if a decision cannot be read or added.
 //
-// It normally adds the last few decisions. A seq that is never committed (a hole) stops the prune decision, so
-// the decisions after it stay in the tracker, and every rebuild then replays from it.
+// It normally adds the last few decisions. A seq that is never committed (a hole) stops the prune decision until
+// it ages, so until then the decisions after it stay in the tracker, and every rebuild replays from it.
 func Rebuild(logger *flogging.FabricLogger, t *Tracker, l *ledger.ConsensusLedger, st *state.State) {
 	height := l.Height()
 	from := uint64(st.PruneDecision) + 1
