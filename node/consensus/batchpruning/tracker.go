@@ -32,6 +32,9 @@ type BatchKey struct {
 type Tracker struct {
 	lock      sync.RWMutex
 	decisions []decision
+	// held holds, for each batch key committed by the decisions the tracker holds, the last of them. More than
+	// one decision commits a key only when the primary equivocated, so that two digests of one seq committed.
+	held map[BatchKey]types.DecisionNum
 	// next is the decision AddDecision expects next. While it is 0, before Rebuild or the first AddDecision sets
 	// it, any decision may be added.
 	next types.DecisionNum
@@ -63,8 +66,15 @@ func (t *Tracker) add(num types.DecisionNum, batches []BatchKey) error {
 		return fmt.Errorf("decision %d added when decision %d was expected", num, t.next)
 	}
 	t.next = num + 1
-	if len(batches) > 0 {
-		t.decisions = append(t.decisions, decision{num: num, batches: batches})
+	if len(batches) == 0 {
+		return nil
+	}
+	t.decisions = append(t.decisions, decision{num: num, batches: batches})
+	if t.held == nil {
+		t.held = make(map[BatchKey]types.DecisionNum)
+	}
+	for _, b := range batches {
+		t.held[b] = num
 	}
 	return nil
 }
@@ -75,11 +85,25 @@ func (t *Tracker) DropThrough(num types.DecisionNum) {
 	defer t.lock.Unlock()
 
 	i := 0
-	for i < len(t.decisions) && t.decisions[i].num <= num {
-		i++
+	for ; i < len(t.decisions) && t.decisions[i].num <= num; i++ {
+		// Decisions are added in order, so a batch key is still held exactly when its last decision is kept.
+		for _, b := range t.decisions[i].batches {
+			if t.held[b] <= num {
+				delete(t.held, b)
+			}
+		}
 	}
 	clear(t.decisions[:i])
 	t.decisions = t.decisions[i:]
+}
+
+// Holds reports whether a decision the tracker holds commits a batch with key b.
+func (t *Tracker) Holds(b BatchKey) bool {
+	t.lock.RLock()
+	defer t.lock.RUnlock()
+
+	_, held := t.held[b]
+	return held
 }
 
 // NextPrune returns how far pruning can go in the decision being decided, whose state is st and which commits
@@ -98,9 +122,9 @@ func (t *Tracker) DropThrough(num types.DecisionNum) {
 // changes it.
 //
 // The tracker must hold only decisions after st.PruneDecision: dropping the decisions at or below the prune
-// decision of each decision as it commits keeps it so. NextPrune walks every decision it holds. A seq that is
-// never committed (a hole) stops the prune decision, so from then on the tracker, and each walk, grow with every
-// decision. This is accepted while holes are rare.
+// decision of each decision as it commits keeps it so. NextPrune walks the decisions it holds up to the durable
+// watermark. A seq that is never committed (a hole) stops the prune decision, so from then on the tracker, and
+// each walk, grow with every decision. This is accepted while holes are rare.
 func (t *Tracker) NextPrune(st *state.State, deciding []BatchKey) (types.DecisionNum, []state.PrunePoint) {
 	t.lock.RLock()
 	defer t.lock.RUnlock()
@@ -110,15 +134,13 @@ func (t *Tracker) NextPrune(st *state.State, deciding []BatchKey) (types.Decisio
 		return pruned, nil
 	}
 
-	// The last decision that commits each batch, with deciding after all the held decisions.
-	lastCommit := make(map[BatchKey]types.DecisionNum)
-	for _, d := range t.decisions {
-		for _, b := range d.batches {
-			lastCommit[b] = d.num
+	// The batches of the decision being decided count as committed after all the held decisions.
+	var decidingSet map[BatchKey]struct{}
+	if len(deciding) > 0 {
+		decidingSet = make(map[BatchKey]struct{}, len(deciding))
+		for _, b := range deciding {
+			decidingSet[b] = struct{}{}
 		}
-	}
-	for _, b := range deciding {
-		lastCommit[b] = math.MaxUint64
 	}
 
 	seqs := newCommittedSeqs(st)
@@ -129,12 +151,16 @@ func (t *Tracker) NextPrune(st *state.State, deciding []BatchKey) (types.Decisio
 	var points []state.PrunePoint
 	for i, d := range t.decisions {
 		// The decisions above the durable watermark are committed but not durable yet, so they cannot be
-		// pruned. Their batches still count in lastCommit.
+		// pruned. Their commits still count, through the last decision of each held batch key.
 		if d.num > durable {
 			break
 		}
 		for _, b := range d.batches {
-			lastCommitSoFar = max(lastCommitSoFar, lastCommit[b])
+			lastCommit := t.held[b]
+			if _, isDeciding := decidingSet[b]; isDeciding {
+				lastCommit = math.MaxUint64
+			}
+			lastCommitSoFar = max(lastCommitSoFar, lastCommit)
 			seqs.add(b)
 		}
 		if seqs.gaps == 0 && lastCommitSoFar <= d.num {

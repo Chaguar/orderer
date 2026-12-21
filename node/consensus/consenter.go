@@ -44,6 +44,7 @@ func (c *Consenter) SimulateStateTransition(
 	}
 
 	filteredControlEvents := make([]state.ControlEvent, 0, len(controlEvents))
+	var committedConflicts []types.BatchAttestationFragment
 
 	// Iterate over all control events and prune those that already exist in our DB, or that attest a
 	// batch below the prune point, which batchers may already have dropped.
@@ -57,11 +58,19 @@ func (c *Consenter) SimulateStateTransition(
 				c.Logger.Debugf("Batch attestation for digest %x already exists", ce.BAF.Digest())
 				continue
 			}
+			// The check above dropped the BAFs of every committed digest, so a BAF for a seq the tracker holds as
+			// committed attests another digest for it: the primary equivocated. The BAF is kept, as it may still
+			// commit.
+			if ce.BAF.ConfigSequence() == configSeq && c.BatchPruning.Holds(batchKeyOf(ce.BAF)) {
+				committedConflicts = append(committedConflicts, ce.BAF)
+			}
 		}
 		filteredControlEvents = append(filteredControlEvents, ce)
 	}
 
-	newState, fragments, configRequests := prevState.Process(c.Logger, configSeq, ts, parties, filteredControlEvents...)
+	newState, fragments, configRequests := prevState.Process(
+		c.Logger, configSeq, ts, parties, committedConflicts, filteredControlEvents...,
+	)
 	batchAttestations := aggregateFragments(fragments)
 	c.updatePrunePoints(prevState, newState, batchAttestations)
 
@@ -80,11 +89,16 @@ func (c *Consenter) updatePrunePoints(prev, next *state.State, attestations [][]
 
 	deciding := make([]batchpruning.BatchKey, len(attestations))
 	for i, ba := range attestations {
-		deciding[i] = batchpruning.BatchKey{Shard: ba[0].Shard(), Primary: ba[0].Primary(), Seq: ba[0].Seq()}
+		deciding[i] = batchKeyOf(ba[0])
 	}
 	decision, points := c.BatchPruning.NextPrune(next, deciding)
 	next.RaisePruneDecision(decision)
 	next.RaisePrunePoints(c.Logger, points)
+}
+
+// batchKeyOf returns the key of the batch that baf attests.
+func batchKeyOf(baf types.BatchAttestationFragment) batchpruning.BatchKey {
+	return batchpruning.BatchKey{Shard: baf.Shard(), Primary: baf.Primary(), Seq: baf.Seq()}
 }
 
 // Index indexes BAs (digests).

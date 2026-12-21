@@ -7,11 +7,13 @@ SPDX-License-Identifier: Apache-2.0
 package consensus_test
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
 	arma_types "github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/consensus"
+	"github.com/Chaguar/orderer/node/consensus/mocks"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	"github.com/Chaguar/orderer/testutil"
 	"github.com/stretchr/testify/require"
@@ -243,4 +245,49 @@ func headerWithBatches(t *testing.T, num arma_types.DecisionNum, batches ...arma
 		hdr.AvailableCommonBlocks = append(hdr.AvailableCommonBlocks, block)
 	}
 	return hdr
+}
+
+// TestConsenterRotatesOnCommittedEquivocation verifies that a BAF with another digest for a seq already committed
+// is passed on as evidence of equivocation, and stays pending. The rules of the rotation itself are tested with
+// DetectCommittedEquivocation.
+func TestConsenterRotatesOnCommittedEquivocation(t *testing.T) {
+	// In term 3, primary 1 is the primary of shard 1 among four parties.
+	const term = 3
+	baf := func(seq arma_types.BatchSequence, digest byte) []byte {
+		baf := arma_types.NewSimpleBatchAttestationFragment(1, 1, seq, []byte{digest}, 2, 0, 0, []byte{1})
+		baf.SetSignature([]byte{1})
+		return (&state.ControlEvent{BAF: baf}).Bytes()
+	}
+
+	for _, tst := range []struct {
+		name        string
+		configSeq   arma_types.ConfigSequence
+		event       []byte
+		wantTerm    uint64
+		wantPending int
+	}{
+		{
+			name:        "another digest of a committed seq rotates, and stays pending",
+			event:       baf(1, 0xee),
+			wantTerm:    term + 1,
+			wantPending: 1,
+		},
+		{name: "the committed digest is dropped, and does not rotate", event: baf(1, 1), wantTerm: term},
+		{name: "a seq not committed does not rotate", event: baf(2, 0xee), wantTerm: term, wantPending: 1},
+		{name: "a BAF with a stale config does not rotate", configSeq: 1, event: baf(1, 0xee), wantTerm: term},
+	} {
+		t.Run(tst.name, func(t *testing.T) {
+			c := createConsenter(testutil.CreateLogger(t, 0))
+			// commitSeqs commits seqs 0 and 1 of primary 1 with digests 0 and 1.
+			c.DB.(*mocks.FakeBatchAttestationDB).ExistsStub = func(digest []byte) bool {
+				return bytes.Equal(digest, []byte{0}) || bytes.Equal(digest, []byte{1})
+			}
+			commitSeqs(t, c, []arma_types.BatchSequence{0, 1}, []arma_types.DecisionNum{1, 2})
+			prev := &state.State{Shards: []state.ShardTerm{{Shard: 1, Term: term}}}
+
+			next, _, _ := c.SimulateStateTransition(prev, tst.configSeq, time.Time{}, testutil.PartyIDs(4), [][]byte{tst.event})
+			require.Equal(t, tst.wantTerm, next.Shards[0].Term)
+			require.Len(t, next.Pending, tst.wantPending)
+		})
+	}
 }

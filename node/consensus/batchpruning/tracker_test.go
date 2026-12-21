@@ -444,3 +444,20 @@ func dataBlock(t *testing.T, num types.DecisionNum, i, count int, batch types.Ba
 	block.Metadata.Metadata[common.BlockMetadataIndex_ORDERER] = metadata
 	return block
 }
+
+// TestHolds verifies that the tracker holds each batch key while a decision it holds commits it, also when two
+// decisions commit it.
+func TestHolds(t *testing.T) {
+	x := trackerOf(commit{1, 1, 0, 1}, commit{1, 1, 1, 2}, commit{1, 1, 1, 4})
+	require.True(t, x.Holds(BatchKey{1, 1, 0}))
+	require.True(t, x.Holds(BatchKey{1, 1, 1}))
+	require.False(t, x.Holds(BatchKey{1, 1, 2}))
+
+	x.DropThrough(2)
+	require.False(t, x.Holds(BatchKey{1, 1, 0}))
+	require.True(t, x.Holds(BatchKey{1, 1, 1}), "decision 4 still commits it")
+
+	x.DropThrough(4)
+	require.False(t, x.Holds(BatchKey{1, 1, 1}))
+	require.Empty(t, x.held)
+}

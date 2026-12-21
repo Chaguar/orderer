@@ -295,10 +295,12 @@ retained, and complaints about a term the shard has already left are discarded a
 
 The second is **equivocation**. Since the primary signs every batch it creates, two BAFs that attest
 different digests for the same ⟨shard, primary, sequence⟩ are proof that the primary signed
-conflicting batches, and that alone rotates the primary. Fragments a batcher signed for its own batch
-are excluded from this check, so a non-primary cannot manufacture equivocation evidence against a
-primary. At most one rotation per shard happens in a single step, and shards are processed in a fixed
-order, keeping the outcome identical across consenters.
+conflicting batches, and that alone rotates the primary. The two need not be pending together: a BAF
+whose digest differs from one already committed for its ⟨shard, primary, sequence⟩ is the same proof,
+and rotates the primary too, while the BAF itself may still commit. Fragments a batcher signed for its
+own batch are excluded from this check, so a non-primary cannot manufacture equivocation evidence
+against a primary. At most one rotation per shard happens in a single step, and shards are
+processed in a fixed order, keeping the outcome identical across consenters.
 
 ### 3.5 Building a Decision
 
