@@ -281,6 +281,11 @@ decision, splits each party's composite signature into a per-block signature set
 materializes carries a quorum of consenter signatures over *its own* header. That per-block check is
 what lets a consumer verify the order without trusting the single consenter it pulled from.
 
+The part of each composite signature that covers the proposal also covers the **commit view**, the
+SmartBFT view in which the consenter commits. This lets consenters check that a decision's signatures
+are all of one view, even when a view change carried the proposal over unchanged. The per-block
+signatures do not carry the view.
+
 ### 3.4 The Consenter as System Controller
 
 The consenter replaces a shard's primary by incrementing that shard's **term**, and it does so inside
@@ -323,6 +328,11 @@ whose clock errs by more than `MaxClockSkew` may reject honest leaders' proposal
 rejected. And once a byzantine leader has pushed the time to the edge of the bound, a validator whose
 clock lags the others even slightly rejects the next honest leader's proposal, one nanosecond after the
 pushed time, until its clock catches up.
+
+A proposal that a view change carries into the next view keeps the time its leader gave it, and is not
+verified again. Its decision time can therefore lag its commit by the whole view change: a minute with
+the sample timeouts, or much longer after a partition. Decision times still increase, but anything that
+uses them must not take them for commit times.
 
 On delivery the consenter records the decided batch digests in the BADB, writes the composite
 signatures into the decision block, and appends that block to the consensus ledger. One decision thus
@@ -452,6 +462,9 @@ Consensus:
 | `IncomingMessageBufferSize` | How many incoming consensus messages a node buffers before processing them; the buffer is shared by all senders. |
 | `RequestPoolSize` | The capacity of the request (control-event) pool. |
 
+The `SmartBFT` block also accepts a `SpeedUpViewChange` field, which SmartBFT ignores; it will be
+removed from the shared configuration.
+
 Note that these govern SmartBFT's ordering of *control events*, not transaction batching — batch
 sizing and timeouts belong to the batchers and live in the shared `Batching` block. The consenter also
 takes its maximum request size from that shared batching configuration.
@@ -514,9 +527,9 @@ accepting the block that `f+1` endpoints agree on, which is what makes a fresh n
 to accept from parties it does not trust. From
 there, blocks are pulled and committed up to the target height, and each one is verified before it is
 written — that it chains to the previous block, that its data hash matches its data, and that it
-carries a quorum of consenter signatures under the channel's block-validation policy — so a party that
-serves a wrong block cannot advance a synchronizing node's ledger. Once the target is reached the node
-resumes normal ordering, and 6.1 applies from that point on.
+carries a quorum of consenter signatures, all of one commit view, under the channel's block-validation
+policy — so a party that serves a wrong block cannot advance a synchronizing node's ledger. Once the
+target is reached the node resumes normal ordering, and 6.1 applies from that point on.
 
 ### 6.3 When Other Nodes Fail
 
