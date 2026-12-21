@@ -167,6 +167,8 @@ type BatcherNodeConfig struct {
 	TLSPrivateKeyFile                   RawBytes
 	TLSCertificateFile                  RawBytes
 	ClientRootCAs                       [][]byte
+	MaxRecvMsgSize                      int
+	MaxSendMsgSize                      int
 	MemPoolMaxSize                      uint64
 	BatchMaxSize                        uint32
 	BatchMaxBytes                       uint32
@@ -197,6 +199,8 @@ type ConsenterNodeConfig struct {
 	TLSPrivateKeyFile                   RawBytes
 	TLSCertificateFile                  RawBytes
 	ClientRootCAs                       [][]byte
+	MaxRecvMsgSize                      int
+	MaxSendMsgSize                      int
 	WALDir                              string
 	BFTConfig                           smartbft_types.Configuration
 	MonitoringInterval                  int32

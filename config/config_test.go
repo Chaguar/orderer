@@ -1126,6 +1126,16 @@ func TestExtractNodeConfigMaxMsgSizes(t *testing.T) {
 	assemblerConfig := fullConfig.ExtractAssemblerConfig(genesisBlock)
 	require.Equal(t, 1234567, assemblerConfig.MaxRecvMsgSize)
 	require.Equal(t, 100*1024*1024, assemblerConfig.MaxSendMsgSize)
+
+	fullConfig, genesisBlock = readConfig("batcher1")
+	batcherConfig := fullConfig.ExtractBatcherConfig(genesisBlock)
+	require.Equal(t, 1234567, batcherConfig.MaxRecvMsgSize)
+	require.Equal(t, 100*1024*1024, batcherConfig.MaxSendMsgSize)
+
+	fullConfig, genesisBlock = readConfig("consenter")
+	consenterConfig := fullConfig.ExtractConsenterConfig(genesisBlock)
+	require.Equal(t, 1234567, consenterConfig.MaxRecvMsgSize)
+	require.Equal(t, 100*1024*1024, consenterConfig.MaxSendMsgSize)
 }
 
 // requireExpiresWithItsCertificate checks that the access control expires the identity of the signer

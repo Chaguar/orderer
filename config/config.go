@@ -370,6 +370,8 @@ func (config *Configuration) ExtractBatcherConfig(configBlock *common.Block) *no
 		TLSPrivateKeyFile:  config.LocalConfig.TLSConfig.PrivateKey,
 		TLSCertificateFile: config.LocalConfig.TLSConfig.Certificate,
 		ClientRootCAs:      trustedRoots,
+		MaxRecvMsgSize:     int(config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize),
+		MaxSendMsgSize:     int(config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize),
 		MemPoolMaxSize:     config.LocalConfig.NodeLocalConfig.BatcherParams.MemPoolMaxSize,
 		BatchMaxSize:       config.SharedConfig.BatchingConfig.BatchSize.MaxMessageCount,
 		BatchMaxBytes:      config.SharedConfig.BatchingConfig.BatchSize.AbsoluteMaxBytes,
@@ -450,6 +452,8 @@ func (config *Configuration) ExtractConsenterConfig(configBlock *common.Block) *
 		TLSPrivateKeyFile:  config.LocalConfig.TLSConfig.PrivateKey,
 		TLSCertificateFile: config.LocalConfig.TLSConfig.Certificate,
 		ClientRootCAs:      trustedRoots,
+		MaxRecvMsgSize:     int(config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize),
+		MaxSendMsgSize:     int(config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize),
 		WALDir:             config.LocalConfig.NodeLocalConfig.ConsensusParams.WALDir,
 		BFTConfig:          BFTConfig,
 		Operations: &operations.Operations{

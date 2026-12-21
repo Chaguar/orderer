@@ -100,9 +100,9 @@ type GeneralConfig struct {
 	KeepaliveSettings comm.KeepaliveOptions `yaml:"Keepalive,omitempty"`
 	// BackoffSettings is the configuration options for backoff GRPC client.
 	BackoffSettings comm.BackoffOptions `yaml:"Backoff,omitempty"`
-	// Max message size in bytes the router and assembler GRPC servers can receive
+	// Max message size in bytes the GRPC server of the node can receive, up to 100MB
 	MaxRecvMsgSize int32 `yaml:"MaxRecvMsgSize,omitempty"`
-	// Max message size in bytes the router and assembler GRPC servers can send
+	// Max message size in bytes the GRPC server of the node can send, up to 100MB
 	MaxSendMsgSize int32 `yaml:"MaxSendMsgSize,omitempty"`
 	// Bootstrap indicates the method by which to obtain the bootstrap configuration and the file containing the bootstrap configuration
 	Bootstrap Bootstrap `yaml:"Bootstrap,omitempty"`
@@ -723,6 +723,14 @@ func validateLocalConfigValues(nodeLocalConfig *NodeLocalConfig, role string) er
 	}
 	if nodeLocalConfig.GeneralConfig.MaxSendMsgSize < 0 {
 		return errors.New("node local config is not valid, General.MaxSendMsgSize must not be negative")
+	}
+	if nodeLocalConfig.GeneralConfig.MaxRecvMsgSize > comm.DefaultMaxRecvMsgSize {
+		return fmt.Errorf("node local config is not valid, General.MaxRecvMsgSize must not exceed %d",
+			comm.DefaultMaxRecvMsgSize)
+	}
+	if nodeLocalConfig.GeneralConfig.MaxSendMsgSize > comm.DefaultMaxSendMsgSize {
+		return fmt.Errorf("node local config is not valid, General.MaxSendMsgSize must not exceed %d",
+			comm.DefaultMaxSendMsgSize)
 	}
 
 	cluster := nodeLocalConfig.GeneralConfig.Cluster

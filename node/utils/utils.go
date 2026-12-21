@@ -90,6 +90,8 @@ func CreateGRPCConsensus(conf *config.ConsenterNodeConfig) *comm.GRPCServer {
 			Certificate:       conf.TLSCertificateFile,
 			Key:               conf.TLSPrivateKeyFile,
 		},
+		MaxRecvMsgSize: conf.MaxRecvMsgSize,
+		MaxSendMsgSize: conf.MaxSendMsgSize,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed running gRPC service for Consensus%d: %v", conf.PartyId, err)
@@ -159,6 +161,8 @@ func CreateGRPCBatcher(conf *config.BatcherNodeConfig) *comm.GRPCServer {
 			Certificate:       conf.TLSCertificateFile,
 			Key:               conf.TLSPrivateKeyFile,
 		},
+		MaxRecvMsgSize: conf.MaxRecvMsgSize,
+		MaxSendMsgSize: conf.MaxSendMsgSize,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed running gRPC service for Batcher%d: %v", conf.PartyId, err)
