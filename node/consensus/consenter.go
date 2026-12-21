@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/node/consensus/batchpruning"
 	"github.com/Chaguar/orderer/node/consensus/state"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 )
@@ -28,6 +29,10 @@ type BatchAttestationDB interface {
 type Consenter struct {
 	Logger *flogging.FabricLogger
 	DB     BatchAttestationDB
+	// BatchPruning records the batches committed by the decisions after the prune decision, from which the
+	// prune decision and the prune points are advanced. It is fed at commit, by TrackBatches, and only
+	// read while simulating a decision.
+	BatchPruning batchpruning.Tracker
 }
 
 func (c *Consenter) SimulateStateTransition(
@@ -39,6 +44,7 @@ func (c *Consenter) SimulateStateTransition(
 	}
 
 	filteredControlEvents := make([]state.ControlEvent, 0, len(controlEvents))
+	var committedConflicts []types.BatchAttestationFragment
 
 	// Iterate over all control events and prune those that already exist in our DB, or that attest a
 	// batch below the prune point, which batchers may already have dropped.
@@ -52,14 +58,47 @@ func (c *Consenter) SimulateStateTransition(
 				c.Logger.Debugf("Batch attestation for digest %x already exists", ce.BAF.Digest())
 				continue
 			}
+			// The check above dropped the BAFs of every committed digest, so a BAF for a seq the tracker holds as
+			// committed attests another digest for it: the primary equivocated. The BAF is kept, as it may still
+			// commit.
+			if ce.BAF.ConfigSequence() == configSeq && c.BatchPruning.Holds(batchKeyOf(ce.BAF)) {
+				committedConflicts = append(committedConflicts, ce.BAF)
+			}
 		}
 		filteredControlEvents = append(filteredControlEvents, ce)
 	}
 
-	newState, fragments, configRequests := prevState.Process(c.Logger, configSeq, ts, parties, filteredControlEvents...)
+	newState, fragments, configRequests := prevState.Process(
+		c.Logger, configSeq, ts, parties, committedConflicts, filteredControlEvents...,
+	)
 	batchAttestations := aggregateFragments(fragments)
+	c.updatePrunePoints(prevState, newState, batchAttestations)
 
 	return newState, batchAttestations, configRequests
+}
+
+// updatePrunePoints advances the prune decision of next, and with it the prune points, when the durable
+// watermark advanced, over the batches the tracker holds as committed in the decisions after the prune
+// decision. The batches this decision commits keep a seq they commit again from being pruned: the tracker holds
+// only committed decisions, so it does not see them. It reads the tracker and never changes it, so every node
+// computes the same next state.
+func (c *Consenter) updatePrunePoints(prev, next *state.State, attestations [][]types.BatchAttestationFragment) {
+	if next.DurableWatermark <= prev.DurableWatermark {
+		return
+	}
+
+	deciding := make([]batchpruning.BatchKey, len(attestations))
+	for i, ba := range attestations {
+		deciding[i] = batchKeyOf(ba[0])
+	}
+	decision, points := c.BatchPruning.NextPrune(next, deciding)
+	next.RaisePruneDecision(decision)
+	next.RaisePrunePoints(c.Logger, points)
+}
+
+// batchKeyOf returns the key of the batch that baf attests.
+func batchKeyOf(baf types.BatchAttestationFragment) batchpruning.BatchKey {
+	return batchpruning.BatchKey{Shard: baf.Shard(), Primary: baf.Primary(), Seq: baf.Seq()}
 }
 
 // Index indexes BAs (digests).
@@ -69,6 +108,18 @@ func (c *Consenter) Index(digests [][]byte) {
 	if len(digests) > 0 {
 		epochs := make([]uint64, len(digests)) // TODO remove
 		c.DB.Put(digests, epochs)
+	}
+}
+
+// TrackBatches records, in the batch pruning tracker, the batches that the decision with the given
+// header committed, and drops the decisions at or below the decision's prune decision. It panics if a batch
+// key cannot be read, or if the decision is not the one after the last decision tracked.
+func (c *Consenter) TrackBatches(hdr *state.Header) {
+	if err := c.BatchPruning.AddDecision(hdr); err != nil {
+		c.Logger.Panicf("Failed tracking the batches of decision %d: %v", hdr.Num, err)
+	}
+	if hdr.State != nil {
+		c.BatchPruning.DropThrough(hdr.State.PruneDecision)
 	}
 }
 
