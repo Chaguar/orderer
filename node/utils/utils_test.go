@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Chaguar/common/common/crypto/tlsgen"
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/comm"
 	testgrpc "github.com/Chaguar/orderer/node/comm/testdata/grpc"
@@ -162,7 +163,7 @@ func TestCreateGRPCRouterMaxMsgSizes(t *testing.T) {
 		MaxRecvMsgSize: 1000,
 		MaxSendMsgSize: 500,
 	})
-	requireMaxMsgSizes(t, srv)
+	requireMaxMsgSizes(t, srv, comm.SecureOptions{})
 }
 
 func TestCreateGRPCAssemblerMaxMsgSizes(t *testing.T) {
@@ -171,16 +172,50 @@ func TestCreateGRPCAssemblerMaxMsgSizes(t *testing.T) {
 		MaxRecvMsgSize: 1000,
 		MaxSendMsgSize: 500,
 	})
-	requireMaxMsgSizes(t, srv)
+	requireMaxMsgSizes(t, srv, comm.SecureOptions{})
 }
 
-func requireMaxMsgSizes(t *testing.T, srv *comm.GRPCServer) {
+func TestCreateGRPCBatcherAndConsensusMaxMsgSizes(t *testing.T) {
+	ca, err := tlsgen.NewCA()
+	require.NoError(t, err)
+	serverKeyPair, err := ca.NewServerCertKeyPair("127.0.0.1")
+	require.NoError(t, err)
+	clientKeyPair, err := ca.NewClientCertKeyPair()
+	require.NoError(t, err)
+	clientSecOpts := comm.SecureOptions{
+		UseTLS:            true,
+		RequireClientCert: true,
+		ServerRootCAs:     [][]byte{ca.CertBytes()},
+		Certificate:       clientKeyPair.Cert,
+		Key:               clientKeyPair.Key,
+	}
+
+	requireMaxMsgSizes(t, utils.CreateGRPCBatcher(&config.BatcherNodeConfig{
+		ListenAddress:      "127.0.0.1:0",
+		TLSCertificateFile: serverKeyPair.Cert,
+		TLSPrivateKeyFile:  serverKeyPair.Key,
+		ClientRootCAs:      [][]byte{ca.CertBytes()},
+		MaxRecvMsgSize:     1000,
+		MaxSendMsgSize:     500,
+	}), clientSecOpts)
+
+	requireMaxMsgSizes(t, utils.CreateGRPCConsensus(&config.ConsenterNodeConfig{
+		ListenAddress:      "127.0.0.1:0",
+		TLSCertificateFile: serverKeyPair.Cert,
+		TLSPrivateKeyFile:  serverKeyPair.Key,
+		ClientRootCAs:      [][]byte{ca.CertBytes()},
+		MaxRecvMsgSize:     1000,
+		MaxSendMsgSize:     500,
+	}), clientSecOpts)
+}
+
+func requireMaxMsgSizes(t *testing.T, srv *comm.GRPCServer, clientSecOpts comm.SecureOptions) {
 	t.Helper()
 	testgrpc.RegisterEchoServiceServer(srv.Server(), &echoServer{})
 	go func() { _ = srv.Start() }()
 	defer srv.Stop()
 
-	conn, err := comm.ClientConfig{DialTimeout: 5 * time.Second}.Dial(srv.Address())
+	conn, err := comm.ClientConfig{SecOpts: clientSecOpts, DialTimeout: 5 * time.Second}.Dial(srv.Address())
 	require.NoError(t, err)
 	defer conn.Close()
 	client := testgrpc.NewEchoServiceClient(conn)
