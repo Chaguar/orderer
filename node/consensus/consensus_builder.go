@@ -13,6 +13,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Chaguar/common/api/ordererpb"
 	"github.com/Chaguar/common/common/policies"
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/orderer/common/configack"
@@ -114,9 +115,14 @@ func (c *Consensus) configureConsensus(nodeConfig *node_config.ConsenterNodeConf
 	}
 	c.DeliverService = deliverService
 	c.Config = nodeConfig
+	age, err := holeAge(config.SharedConfig.GetBatchingConfig().GetBatchTimeouts(), len(nodeConfig.Consenters))
+	if err != nil {
+		c.Logger.Panicf("Failed computing the hole age of batch pruning: %v", err)
+	}
 	consenter := &Consenter{
-		DB:     badb,
-		Logger: c.Logger,
+		DB:      badb,
+		Logger:  c.Logger,
+		HoleAge: age,
 	}
 	// A dynamic reconfiguration also rebuilds the tracker, from the same ledger. Keeping the tracker of the
 	// previous configuration would avoid that replay.
@@ -193,6 +199,22 @@ func (c *Consensus) configureConsensus(nodeConfig *node_config.ConsenterNodeConf
 		// Note that the synchronizerHolder is initialized only when `createNewBFT == true` at startup.
 		c.synchronizerHolder.Swap(bftSynch)
 	}
+}
+
+// holeAge returns the hole age of batch pruning: how old a decision must be for a hole below it to no longer
+// stop the prune decision. It is the worst-case time for a request to be resubmitted through every primary in
+// turn, the number of parties times the sum of the two strike thresholds. Config validation rejects thresholds
+// that do not parse, so an error means the config skipped it.
+func holeAge(timeouts *ordererpb.BatchTimeouts, parties int) (time.Duration, error) {
+	first, err := time.ParseDuration(timeouts.GetFirstStrikeThreshold())
+	if err != nil {
+		return 0, fmt.Errorf("bad FirstStrikeThreshold: %w", err)
+	}
+	second, err := time.ParseDuration(timeouts.GetSecondStrikeThreshold())
+	if err != nil {
+		return 0, fmt.Errorf("bad SecondStrikeThreshold: %w", err)
+	}
+	return time.Duration(parties) * (first + second), nil
 }
 
 func (c *Consensus) InitOperationSystem() {
