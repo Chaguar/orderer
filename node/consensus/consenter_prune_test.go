@@ -84,6 +84,55 @@ func TestConsenterPrunePointStopsAtGap(t *testing.T) {
 	require.Equal(t, arma_types.BatchSequence(2), next.PrunePoint(1, 1))
 }
 
+// TestConsenterPrunePointPassesAgedHole verifies that the prune decision passes a hole once the decision that
+// skipped it is the hole age older than the decision being simulated, and that the prune point rises above it.
+func TestConsenterPrunePointPassesAgedHole(t *testing.T) {
+	c := createConsenter(testutil.CreateLogger(t, 0))
+	c.HoleAge = 10 * time.Second
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, seq := range []arma_types.BatchSequence{0, 1, 3} {
+		num := arma_types.DecisionNum(i + 1)
+		hdr := headerWithBatches(t, num, state.NewAvailableBatch(1, 1, seq, []byte{byte(seq)}))
+		hdr.State = &state.State{Timestamp: base.Add(time.Duration(num) * time.Second)}
+		c.TrackBatches(hdr)
+	}
+
+	next, _, _ := c.SimulateStateTransition(pruneState(4, 0), 0, base.Add(12*time.Second), testutil.PartyIDs(4), nil)
+	require.Equal(t, arma_types.DecisionNum(2), next.PruneDecision)
+	require.Equal(t, arma_types.BatchSequence(2), next.PrunePoint(1, 1))
+
+	// Decision 4 commits nothing, so the prune decision extends over it, up to the durable watermark.
+	next, _, _ = c.SimulateStateTransition(pruneState(4, 0), 0, base.Add(13*time.Second), testutil.PartyIDs(4), nil)
+	require.Equal(t, arma_types.DecisionNum(4), next.PruneDecision)
+	require.Equal(t, arma_types.BatchSequence(4), next.PrunePoint(1, 1))
+}
+
+// TestConsenterPruneDecisionStopsAtAgedHoleCommittedNow verifies that the prune decision does not pass an aged
+// hole whose batch reaches threshold in the decision being simulated: it commits now, and is not durable yet.
+func TestConsenterPruneDecisionStopsAtAgedHoleCommittedNow(t *testing.T) {
+	c := createConsenter(testutil.CreateLogger(t, 0))
+	c.HoleAge = 10 * time.Second
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, seq := range []arma_types.BatchSequence{0, 1, 3} {
+		num := arma_types.DecisionNum(i + 1)
+		hdr := headerWithBatches(t, num, state.NewAvailableBatch(1, 1, seq, []byte{byte(seq)}))
+		hdr.State = &state.State{Timestamp: base.Add(time.Duration(num) * time.Second)}
+		c.TrackBatches(hdr)
+	}
+
+	var events [][]byte
+	for _, signer := range []arma_types.PartyID{2, 3} {
+		baf := arma_types.NewSimpleBatchAttestationFragment(1, 1, 2, []byte{2}, signer, 0, 0, []byte{1})
+		baf.SetSignature([]byte{1})
+		events = append(events, (&state.ControlEvent{BAF: baf}).Bytes())
+	}
+
+	next, bas, _ := c.SimulateStateTransition(pruneState(4, 0), 0, base.Add(100*time.Second), testutil.PartyIDs(4), events)
+	require.Len(t, bas, 1)
+	require.Equal(t, arma_types.DecisionNum(2), next.PruneDecision)
+	require.Equal(t, arma_types.BatchSequence(2), next.PrunePoint(1, 1))
+}
+
 // TestConsenterPruneDecisionStopsBeforeASeqThisDecisionCommitsAgain verifies that the prune decision does not
 // pass a seq that the decision being simulated commits again: a second digest of seq 1 reaches threshold in
 // it, so the prune decision stops before the decision that first committed seq 1, which is kept.

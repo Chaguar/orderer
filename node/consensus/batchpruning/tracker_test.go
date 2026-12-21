@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/orderer/common/types"
@@ -31,9 +32,17 @@ type commit struct {
 	decision types.DecisionNum
 }
 
+// noAging is a hole age under which nothing ages in the tests that use it, which have no decision times.
+const noAging = time.Hour
+
 // trackerOf adds the commits to a new tracker, one decision at a time and in decision order, as the
-// consenter does.
+// consenter does. The decisions have no time.
 func trackerOf(commits ...commit) *Tracker {
+	return trackerAt(nil, commits...)
+}
+
+// trackerAt is trackerOf with each decision d at times[d].
+func trackerAt(times map[types.DecisionNum]time.Time, commits ...commit) *Tracker {
 	x := &Tracker{}
 	byDecision := make(map[types.DecisionNum][]BatchKey)
 	var last types.DecisionNum
@@ -42,7 +51,7 @@ func trackerOf(commits ...commit) *Tracker {
 		last = max(last, c.decision)
 	}
 	for d := types.DecisionNum(0); d <= last; d++ {
-		if err := x.add(d, byDecision[d]); err != nil {
+		if err := x.add(d, times[d], byDecision[d]); err != nil {
 			panic(err)
 		}
 	}
@@ -206,22 +215,123 @@ func TestNextPrune(t *testing.T) {
 	} {
 		t.Run(tst.name, func(t *testing.T) {
 			x := trackerOf(tst.commits...)
-			got, points := x.NextPrune(stateOf(tst.pruned, tst.durable, tst.prunePoints), tst.deciding)
+			got, points := x.NextPrune(stateOf(tst.pruned, tst.durable, tst.prunePoints), tst.deciding, noAging)
 			require.Equal(t, tst.want, got)
 			require.ElementsMatch(t, tst.wantPoints, points)
 		})
 	}
 }
 
+// TestNextPruneAgedHoles verifies that a decision with a gap qualifies once it is at least the hole age older
+// than the decision being decided, and only if no seq it commits is committed again later.
+func TestNextPruneAgedHoles(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	at := func(seconds float64) time.Time { return base.Add(time.Duration(seconds * float64(time.Second))) }
+	timed := map[types.DecisionNum]time.Time{1: at(1), 2: at(2), 3: at(3), 4: at(4)}
+	// Seq 2 is a hole.
+	holed := []commit{{1, 1, 0, 1}, {1, 1, 1, 2}, {1, 1, 3, 3}, {1, 1, 4, 4}}
+
+	for _, tst := range []struct {
+		name       string
+		commits    []commit
+		times      map[types.DecisionNum]time.Time
+		durable    types.DecisionNum
+		deciding   []BatchKey
+		now        time.Time
+		holeAge    time.Duration
+		want       types.DecisionNum
+		wantPoints []state.PrunePoint
+	}{
+		{
+			name: "an aged hole lets the prune decision pass", commits: holed, times: timed, durable: 4,
+			now: at(13.5), holeAge: 10 * time.Second,
+			want: 3, wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 4}},
+		},
+		{
+			name: "aged exactly at the cutoff", commits: holed, times: timed, durable: 4,
+			now: at(13), holeAge: 10 * time.Second,
+			want: 3, wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 4}},
+		},
+		{
+			name: "every decision aged", commits: holed, times: timed, durable: 4,
+			now: at(20), holeAge: 10 * time.Second,
+			want: 4, wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 5}},
+		},
+		{
+			name: "a hole not yet aged stops the prune decision", commits: holed, times: timed, durable: 4,
+			now: at(12), holeAge: 10 * time.Second,
+			want: 2, wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 2}},
+		},
+		{
+			name:    "an aged decision still waits for later commits",
+			commits: []commit{{1, 1, 0, 1}, {1, 1, 2, 2}, {1, 1, 3, 3}, {1, 1, 2, 4}}, times: timed, durable: 3,
+			now: at(100), holeAge: 10 * time.Second,
+			want: 1, wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 1}},
+		},
+		{
+			name:    "an aged hole committed after the durable watermark stops the prune decision",
+			commits: []commit{{1, 1, 0, 1}, {1, 1, 1, 2}, {1, 1, 3, 3}, {1, 1, 2, 5}}, times: timed, durable: 4,
+			now: at(100), holeAge: 10 * time.Second,
+			want: 2, wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 2}},
+		},
+		{
+			name:    "an aged hole committed in the decision being decided stops the prune decision",
+			commits: []commit{{1, 1, 0, 1}, {1, 1, 1, 2}, {1, 1, 3, 3}}, times: timed, durable: 3,
+			deciding: []BatchKey{{1, 1, 2}}, now: at(100), holeAge: 10 * time.Second,
+			want: 2, wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 2}},
+		},
+		{
+			name:    "a hole committed late is a filled gap once durable",
+			commits: []commit{{1, 1, 0, 1}, {1, 1, 1, 2}, {1, 1, 3, 3}, {1, 1, 2, 5}}, times: timed, durable: 5,
+			now: at(5), holeAge: 10 * time.Second,
+			want: 5, wantPoints: []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 4}},
+		},
+	} {
+		t.Run(tst.name, func(t *testing.T) {
+			st := stateOf(0, tst.durable, nil)
+			st.Timestamp = tst.now
+			got, points := trackerAt(tst.times, tst.commits...).NextPrune(st, tst.deciding, tst.holeAge)
+			require.Equal(t, tst.want, got)
+			require.ElementsMatch(t, tst.wantPoints, points)
+		})
+	}
+}
+
+// TestNextPruneAfterAgedHole verifies that once the prune decision passed an aged hole, the next advance, from the
+// prune point above the hole, goes up to the durable watermark without aging.
+func TestNextPruneAfterAgedHole(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	times := map[types.DecisionNum]time.Time{}
+	for d := types.DecisionNum(1); d <= 5; d++ {
+		times[d] = base.Add(time.Duration(d) * time.Second)
+	}
+	// Seq 2 is a hole.
+	x := trackerAt(times,
+		commit{1, 1, 0, 1}, commit{1, 1, 1, 2}, commit{1, 1, 3, 3}, commit{1, 1, 4, 4}, commit{1, 1, 5, 5})
+
+	st := stateOf(0, 3, nil)
+	st.Timestamp = base.Add(13 * time.Second)
+	first, firstPoints := x.NextPrune(st, nil, 10*time.Second)
+	require.Equal(t, types.DecisionNum(3), first)
+	require.Equal(t, []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 4}}, firstPoints)
+	x.DropThrough(first)
+
+	st = stateOf(first, 5, map[ledgerKey]types.BatchSequence{{1, 1}: 4})
+	st.Timestamp = base.Add(6 * time.Second)
+	second, secondPoints := x.NextPrune(st, nil, 10*time.Second)
+	require.Equal(t, types.DecisionNum(5), second)
+	require.Equal(t, []state.PrunePoint{{Shard: 1, Primary: 1, Seq: 6}}, secondPoints)
+}
+
 // TestNextPruneAfterDropThrough verifies that advancing twice, dropping the decisions at or below the first prune
 // decision in between as a commit does, gives the same prune decision and prune points as advancing once.
 func TestNextPruneAfterDropThrough(t *testing.T) {
 	commits := []commit{{1, 1, 0, 1}, {1, 2, 0, 2}, {1, 1, 2, 3}, {1, 1, 1, 4}, {1, 2, 1, 5}}
-	once, oncePoints := trackerOf(commits...).NextPrune(stateOf(0, 5, nil), nil)
+	once, oncePoints := trackerOf(commits...).NextPrune(stateOf(0, 5, nil), nil, noAging)
 	require.Equal(t, types.DecisionNum(5), once)
 
 	x := trackerOf(commits...)
-	first, firstPoints := x.NextPrune(stateOf(0, 3, nil), nil)
+	first, firstPoints := x.NextPrune(stateOf(0, 3, nil), nil, noAging)
 	require.Equal(t, types.DecisionNum(2), first)
 	x.DropThrough(first)
 	require.Equal(t, 3, x.Size())
@@ -230,7 +340,7 @@ func TestNextPruneAfterDropThrough(t *testing.T) {
 	for _, p := range firstPoints {
 		prunePoints[ledgerKey{shard: p.Shard, primary: p.Primary}] = p.Seq
 	}
-	second, secondPoints := x.NextPrune(stateOf(first, 5, prunePoints), nil)
+	second, secondPoints := x.NextPrune(stateOf(first, 5, prunePoints), nil, noAging)
 	require.Equal(t, once, second)
 	require.ElementsMatch(t, oncePoints, secondPoints)
 }
@@ -260,21 +370,23 @@ func TestDropThrough(t *testing.T) {
 // and changes nothing.
 func TestAddOutOfOrderDecision(t *testing.T) {
 	x := &Tracker{}
-	require.NoError(t, x.add(7, nil))
-	require.NoError(t, x.add(8, []BatchKey{{1, 1, 0}}))
+	require.NoError(t, x.add(7, time.Time{}, nil))
+	require.NoError(t, x.add(8, time.Time{}, []BatchKey{{1, 1, 0}}))
 
-	require.ErrorContains(t, x.add(10, []BatchKey{{1, 1, 1}}), "decision 10 added when decision 9 was expected")
-	require.ErrorContains(t, x.add(8, []BatchKey{{1, 1, 5}}), "decision 8 added when decision 9 was expected")
-	require.ErrorContains(t, x.add(7, nil), "decision 7 added when decision 9 was expected")
+	require.ErrorContains(t, x.add(10, time.Time{}, []BatchKey{{1, 1, 1}}),
+		"decision 10 added when decision 9 was expected")
+	require.ErrorContains(t, x.add(8, time.Time{}, []BatchKey{{1, 1, 5}}), "decision 8 added when decision 9 was expected")
+	require.ErrorContains(t, x.add(7, time.Time{}, nil), "decision 7 added when decision 9 was expected")
 	require.Equal(t, 1, x.Size())
 
-	require.NoError(t, x.add(9, nil))
+	require.NoError(t, x.add(9, time.Time{}, nil))
 }
 
-// TestNextPruneMatchesDefinition compares NextPrune, on random commits, with a direct check of the two conditions
-// on every decision from the durable watermark down.
+// TestNextPruneMatchesDefinition compares NextPrune, on random commits and times, with a direct check of the
+// conditions on every decision from the durable watermark down.
 func TestNextPruneMatchesDefinition(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(1, 2))
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for iteration := range 3000 {
 		// The tracker holds only the decisions after the prune decision.
 		pruned := types.DecisionNum(rnd.IntN(4))
@@ -293,9 +405,17 @@ func TestNextPruneMatchesDefinition(t *testing.T) {
 			prunePoints[ledgerKey{1, p}] = types.BatchSequence(rnd.IntN(3))
 		}
 		durable := pruned + types.DecisionNum(rnd.IntN(int(13-pruned)))
+		times := map[types.DecisionNum]time.Time{}
+		for d := types.DecisionNum(1); d <= 12; d++ {
+			times[d] = base.Add(time.Duration(d) * time.Second)
+		}
+		now := base.Add(time.Duration(rnd.IntN(20)) * time.Second)
+		holeAge := time.Duration(rnd.IntN(9)) * time.Second
 
-		want, wantPoints := advanceByDefinition(commits, pruned, durable, prunePoints, deciding)
-		got, points := trackerOf(commits...).NextPrune(stateOf(pruned, durable, prunePoints), deciding)
+		want, wantPoints := advanceByDefinition(commits, times, now, holeAge, pruned, durable, prunePoints, deciding)
+		st := stateOf(pruned, durable, prunePoints)
+		st.Timestamp = now
+		got, points := trackerAt(times, commits...).NextPrune(st, deciding, holeAge)
 		require.Equal(t, want, got, "iteration %d", iteration)
 		require.ElementsMatch(t, wantPoints, points, "iteration %d", iteration)
 	}
@@ -303,16 +423,28 @@ func TestNextPruneMatchesDefinition(t *testing.T) {
 
 // advanceByDefinition returns the highest decision d, from pruned up to durable, at which every primary's
 // seqs at or above its prune point, committed after pruned and up to d, form an unbroken run from the prune
-// point, and no batch committed in those decisions commits again after d or in deciding.
+// point, or d is at least holeAge older than now, and no batch committed in those decisions commits again after
+// d or in deciding.
 func advanceByDefinition(
 	commits []commit,
+	times map[types.DecisionNum]time.Time,
+	now time.Time,
+	holeAge time.Duration,
 	pruned, durable types.DecisionNum,
 	prunePoints map[ledgerKey]types.BatchSequence,
 	deciding []BatchKey,
 ) (types.DecisionNum, []state.PrunePoint) {
 	for d := durable; d > pruned; d-- {
 		points, unbroken := runsAt(commits, pruned, d, prunePoints)
-		if unbroken && !committedAgain(commits, pruned, d, deciding) {
+		// A decision that commits nothing has no time in times, so it is old enough only through the decision
+		// before it that commits batches: pruning through it prunes nothing more.
+		last := d
+		for last > pruned && !commitsIn(commits, last) {
+			last--
+		}
+		old := !times[last].After(now.Add(-holeAge))
+		if (unbroken || old) && !committedAgain(commits, pruned, d, deciding) &&
+			!holeCommittedLater(commits, pruned, d, points, prunePoints, deciding) {
 			return d, points
 		}
 	}
@@ -320,7 +452,7 @@ func advanceByDefinition(
 }
 
 // runsAt returns, for each primary with a seq at or above its prune point committed after pruned and up to d,
-// the end of the run from its prune point, and whether every such run is unbroken.
+// 1 + its highest such seq, and whether every such primary's seqs form an unbroken run from its prune point.
 func runsAt(
 	commits []commit, pruned, d types.DecisionNum, prunePoints map[ledgerKey]types.BatchSequence,
 ) ([]state.PrunePoint, bool) {
@@ -339,13 +471,56 @@ func runsAt(
 	unbroken := true
 	var points []state.PrunePoint
 	for ledger, s := range seqs {
-		end := prunePoints[ledger] + types.BatchSequence(len(s))
+		end := prunePoints[ledger]
 		for seq := range s {
-			unbroken = unbroken && seq < end
+			end = max(end, seq+1)
 		}
+		unbroken = unbroken && len(s) == int(end-prunePoints[ledger])
 		points = append(points, state.PrunePoint{Shard: ledger.shard, Primary: ledger.primary, Seq: end})
 	}
 	return points, unbroken
+}
+
+// commitsIn reports whether decision d commits a batch.
+func commitsIn(commits []commit, d types.DecisionNum) bool {
+	for _, c := range commits {
+		if c.decision == d {
+			return true
+		}
+	}
+	return false
+}
+
+// holeCommittedLater reports whether a seq of a primary at or above its prune point and below its point in points,
+// not committed after pruned and up to d, commits after d or in deciding.
+func holeCommittedLater(
+	commits []commit,
+	pruned, d types.DecisionNum,
+	points []state.PrunePoint,
+	prunePoints map[ledgerKey]types.BatchSequence,
+	deciding []BatchKey,
+) bool {
+	ends := map[ledgerKey]types.BatchSequence{}
+	for _, p := range points {
+		ends[ledgerKey{p.Shard, p.Primary}] = p.Seq
+	}
+	committed := map[BatchKey]bool{}
+	later := slices.Clone(deciding)
+	for _, c := range commits {
+		key := BatchKey{c.shard, c.primary, c.seq}
+		if c.decision > pruned && c.decision <= d {
+			committed[key] = true
+		} else if c.decision > d {
+			later = append(later, key)
+		}
+	}
+	for _, key := range later {
+		ledger := ledgerKey{key.Shard, key.Primary}
+		if !committed[key] && key.Seq >= prunePoints[ledger] && key.Seq < ends[ledger] {
+			return true
+		}
+	}
+	return false
 }
 
 // committedAgain reports whether a batch committed after pruned and up to d commits again after d or in
@@ -396,7 +571,7 @@ func TestAddDecision(t *testing.T) {
 		genesis := tx.CreateConfigBlock(0, []byte{3})
 		genesis.Metadata.Metadata[common.BlockMetadataIndex_ORDERER] = utils.GenesisBlockMetadataBytes()
 
-		require.NoError(t, x.AddDecision(&state.Header{Num: 0, AvailableCommonBlocks: []*common.Block{genesis}}))
+		require.NoError(t, x.AddDecision(&state.Header{Num: 0, AvailableCommonBlocks: []*common.Block{genesis}, State: &state.State{}}))
 		require.Zero(t, x.Size())
 	})
 
@@ -423,7 +598,7 @@ func TestAddDecision(t *testing.T) {
 // headerWithBatches returns the header of decision num, which is not a config decision and commits the given
 // batches, one data block each.
 func headerWithBatches(t *testing.T, num types.DecisionNum, batches ...types.BatchID) *state.Header {
-	hdr := &state.Header{Num: num, DecisionNumOfLastConfigBlock: 0}
+	hdr := &state.Header{Num: num, DecisionNumOfLastConfigBlock: 0, State: &state.State{}}
 	if num == 0 {
 		hdr.DecisionNumOfLastConfigBlock = 1 // not a config decision
 	}

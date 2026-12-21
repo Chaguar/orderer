@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"time"
 
 	"github.com/Chaguar/orderer/common/types"
 	"github.com/Chaguar/orderer/node/consensus/state"
@@ -41,24 +42,26 @@ type Tracker struct {
 }
 
 type decision struct {
-	num     types.DecisionNum
-	batches []BatchKey
+	num types.DecisionNum
+	// timestamp is the agreed time of the decision.
+	timestamp time.Time
+	batches   []BatchKey
 }
 
 // AddDecision adds the batches committed by the decision with the given header, which must be the next
-// decision. It returns an error, and changes nothing, if the decision is another one or a batch key cannot be
-// read.
+// decision, with the agreed time in its state. It returns an error, and changes nothing, if the decision is
+// another one or a batch key cannot be read.
 func (t *Tracker) AddDecision(hdr *state.Header) error {
 	batches, err := committedBatches(hdr)
 	if err != nil {
 		return err
 	}
-	return t.add(hdr.Num, batches)
+	return t.add(hdr.Num, hdr.State.Timestamp, batches)
 }
 
-// add records the batches committed by decision num, as AddDecision does, and keeps batches, which the caller
-// must not change.
-func (t *Tracker) add(num types.DecisionNum, batches []BatchKey) error {
+// add records the batches committed by decision num at the given time, as AddDecision does, and keeps batches,
+// which the caller must not change.
+func (t *Tracker) add(num types.DecisionNum, timestamp time.Time, batches []BatchKey) error {
 	t.lock.Lock()
 	defer t.lock.Unlock()
 
@@ -69,7 +72,7 @@ func (t *Tracker) add(num types.DecisionNum, batches []BatchKey) error {
 	if len(batches) == 0 {
 		return nil
 	}
-	t.decisions = append(t.decisions, decision{num: num, batches: batches})
+	t.decisions = append(t.decisions, decision{num: num, timestamp: timestamp, batches: batches})
 	if t.held == nil {
 		t.held = make(map[BatchKey]types.DecisionNum)
 	}
@@ -107,25 +110,32 @@ func (t *Tracker) Holds(b BatchKey) bool {
 }
 
 // NextPrune returns how far pruning can go in the decision being decided, whose state is st and which commits
-// the batches deciding: the new prune decision, and the prune points that rise with it. st holds the new durable
-// watermark, and the prune decision and prune points before this decision.
+// the batches deciding: the new prune decision, and the prune points that rise with it. st holds the time of
+// this decision, the new durable watermark, and the prune decision and prune points before this decision.
 //
 // The new prune decision is the highest decision d, from st.PruneDecision up to the durable watermark, such that
 // pruning every batch committed up to d prunes nothing that is still needed:
-//   - no gaps: for each <shard, primary>, every seq from its prune point up to its highest seq committed up to d
-//     is committed up to d;
+//   - no gaps, or aged: for each <shard, primary>, every seq from its prune point up to its highest seq committed
+//     up to d is committed up to d; or d is at least holeAge older than st.Timestamp. A seq that is still
+//     missing then (a hole) is below a seq of the same primary committed by d, which the primary made before d,
+//     as it makes its seqs in order. holeAge is long enough for the requests of the hole to have been
+//     resubmitted and committed by an honest primary since, so the hole is no longer needed;
 //   - no later commits: no seq committed up to d is committed again, with another digest, after d, in a held
-//     decision or in deciding. Pruning it would drop that other batch, which is not durable yet.
+//     decision or in deciding, and no hole up to d is committed after d either. Pruning the first would drop
+//     the other batch, and passing the second would raise the prune point above it, while that batch is not
+//     durable yet. A hole that commits late is a gap that fills once its commit is durable.
 //
-// The prune point of each <shard, primary> rises to 1 + its highest seq committed up to the new prune decision.
-// The returned prune points are those that rise, in no particular order. NextPrune reads the tracker and never
-// changes it.
+// The prune point of each <shard, primary> rises to 1 + its highest seq committed up to the new prune decision,
+// above the holes the prune decision passed. The returned prune points are those that rise, in no particular
+// order. NextPrune reads the tracker and never changes it.
 //
 // The tracker must hold only decisions after st.PruneDecision: dropping the decisions at or below the prune
 // decision of each decision as it commits keeps it so. NextPrune walks the decisions it holds up to the durable
-// watermark. A seq that is never committed (a hole) stops the prune decision, so from then on the tracker, and
-// each walk, grow with every decision. This is accepted while holes are rare.
-func (t *Tracker) NextPrune(st *state.State, deciding []BatchKey) (types.DecisionNum, []state.PrunePoint) {
+// watermark. A hole stops the prune decision until it ages or, if it commits later, until that commit is
+// durable, so for that long the tracker, and each walk, grow with every decision.
+func (t *Tracker) NextPrune(
+	st *state.State, deciding []BatchKey, holeAge time.Duration,
+) (types.DecisionNum, []state.PrunePoint) {
 	t.lock.RLock()
 	defer t.lock.RUnlock()
 
@@ -143,7 +153,7 @@ func (t *Tracker) NextPrune(st *state.State, deciding []BatchKey) (types.Decisio
 		}
 	}
 
-	seqs := newCommittedSeqs(st)
+	seqs := newCommittedSeqs(st, t.held, decidingSet)
 	lastCommitSoFar := pruned
 	// next is the index of the first decision after the highest one found so far with no gaps and no later
 	// commits, and points are the prune points that rise there.
@@ -163,7 +173,7 @@ func (t *Tracker) NextPrune(st *state.State, deciding []BatchKey) (types.Decisio
 			lastCommitSoFar = max(lastCommitSoFar, lastCommit)
 			seqs.add(b)
 		}
-		if seqs.gaps == 0 && lastCommitSoFar <= d.num {
+		if lastCommitSoFar <= d.num && seqs.lateGaps == 0 && (seqs.gaps == 0 || aged(d.timestamp, st.Timestamp, holeAge)) {
 			next = i + 1
 			points = seqs.risen()
 		}
@@ -177,6 +187,11 @@ func (t *Tracker) NextPrune(st *state.State, deciding []BatchKey) (types.Decisio
 		return min(t.decisions[next].num-1, durable), points
 	}
 	return durable, points
+}
+
+// aged reports whether a decision at time at is at least holeAge older than now.
+func aged(at, now time.Time, holeAge time.Duration) bool {
+	return !at.After(now.Add(-holeAge))
 }
 
 // Size returns the number of batches the tracker holds.
@@ -218,12 +233,16 @@ type ledgerKey struct {
 }
 
 // committedSeqs holds, for each <shard, primary>, the range of seqs from its prune point up to its highest seq
-// committed so far, and counts the gaps: the seqs in those ranges that are not committed.
+// committed so far, and counts the gaps: the seqs in those ranges that are not committed. It also counts the
+// late gaps: the gaps committed later, by a held decision not added yet or by the decision being decided.
 type committedSeqs struct {
 	st       *state.State
+	held     map[BatchKey]types.DecisionNum
+	deciding map[BatchKey]struct{}
 	added    map[BatchKey]struct{}
 	byLedger map[ledgerKey]*seqRange
 	gaps     int
+	lateGaps int
 }
 
 // seqRange holds the seqs of a <shard, primary> from its prune point up to, but not including, end.
@@ -231,16 +250,21 @@ type seqRange struct {
 	prunePoint, end types.BatchSequence
 }
 
-func newCommittedSeqs(st *state.State) *committedSeqs {
+func newCommittedSeqs(
+	st *state.State, held map[BatchKey]types.DecisionNum, deciding map[BatchKey]struct{},
+) *committedSeqs {
 	return &committedSeqs{
 		st:       st,
+		held:     held,
+		deciding: deciding,
 		added:    make(map[BatchKey]struct{}),
 		byLedger: make(map[ledgerKey]*seqRange),
 	}
 }
 
-// add adds the seq of batch b. A seq past the end of its range adds the seqs it skips as gaps, and a seq inside
-// the range fills one. A seq below the prune point, or added before, changes nothing.
+// add adds the seq of batch b, a batch of a held decision. A seq past the end of its range adds the seqs it skips
+// as gaps, and a seq inside the range fills one, a late gap as b is held. A seq below the prune point, or added
+// before, changes nothing.
 func (c *committedSeqs) add(b BatchKey) {
 	if _, added := c.added[b]; added {
 		return
@@ -257,11 +281,28 @@ func (c *committedSeqs) add(b BatchKey) {
 	switch {
 	case b.Seq < r.prunePoint:
 	case b.Seq >= r.end:
+		// A batch commits with the attestations of f+1 batchers, one of them honest, which stores the seqs of a
+		// primary in order. So the seqs skipped are batches it stored, and this loop is bounded by them.
+		for seq := r.end; seq < b.Seq; seq++ {
+			if c.committedLater(BatchKey{Shard: b.Shard, Primary: b.Primary, Seq: seq}) {
+				c.lateGaps++
+			}
+		}
 		c.gaps += int(b.Seq - r.end)
 		r.end = b.Seq + 1
 	default:
+		// b is held, so the gap it fills was counted as late.
 		c.gaps--
+		c.lateGaps--
 	}
+}
+
+// committedLater reports whether a gap with key b commits later: as it is not committed so far, in a held
+// decision not added yet, or in the decision being decided.
+func (c *committedSeqs) committedLater(b BatchKey) bool {
+	_, held := c.held[b]
+	_, deciding := c.deciding[b]
+	return held || deciding
 }
 
 // risen returns the prune points that rise to the end of their range.

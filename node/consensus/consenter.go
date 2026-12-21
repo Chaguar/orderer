@@ -33,6 +33,10 @@ type Consenter struct {
 	// prune decision and the prune points are advanced. It is fed at commit, by TrackBatches, and only
 	// read while simulating a decision.
 	BatchPruning batchpruning.Tracker
+	// HoleAge is how long a hole stops the prune decision. A hole is a missing seq of a primary, below a seq of
+	// the same primary that committed. Once the decision that committed past the hole is HoleAge old, the prune
+	// decision can pass the hole.
+	HoleAge time.Duration
 }
 
 func (c *Consenter) SimulateStateTransition(
@@ -91,7 +95,7 @@ func (c *Consenter) updatePrunePoints(prev, next *state.State, attestations [][]
 	for i, ba := range attestations {
 		deciding[i] = batchKeyOf(ba[0])
 	}
-	decision, points := c.BatchPruning.NextPrune(next, deciding)
+	decision, points := c.BatchPruning.NextPrune(next, deciding, c.HoleAge)
 	next.RaisePruneDecision(decision)
 	next.RaisePrunePoints(c.Logger, points)
 }
@@ -118,9 +122,7 @@ func (c *Consenter) TrackBatches(hdr *state.Header) {
 	if err := c.BatchPruning.AddDecision(hdr); err != nil {
 		c.Logger.Panicf("Failed tracking the batches of decision %d: %v", hdr.Num, err)
 	}
-	if hdr.State != nil {
-		c.BatchPruning.DropThrough(hdr.State.PruneDecision)
-	}
+	c.BatchPruning.DropThrough(hdr.State.PruneDecision)
 }
 
 // batchIDKey is the comparable form of types.BatchID (<shard, primary, seq, digest>): the
