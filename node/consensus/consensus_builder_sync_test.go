@@ -8,7 +8,9 @@ package consensus
 
 import (
 	"testing"
+	"time"
 
+	"github.com/Chaguar/common/api/ordererpb"
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/orderer/common/types"
 	node_config "github.com/Chaguar/orderer/node/config"
@@ -188,4 +190,25 @@ func TestGetInitialStateAndMetadataDecisionNumOfLastConfigBlock(t *testing.T) {
 			require.Equal(t, tc.expected, decisionNumOfLastConfigBlock)
 		})
 	}
+}
+
+// TestHoleAge verifies that the hole age is the number of parties times the sum of the two strike thresholds,
+// and that a threshold that does not parse is an error.
+func TestHoleAge(t *testing.T) {
+	timeouts := func(first, second string) *ordererpb.BatchTimeouts {
+		return &ordererpb.BatchTimeouts{FirstStrikeThreshold: first, SecondStrikeThreshold: second}
+	}
+
+	age, err := holeAge(timeouts("10s", "10s"), 4)
+	require.NoError(t, err)
+	require.Equal(t, 80*time.Second, age)
+
+	age, err = holeAge(timeouts("1s", "500ms"), 3)
+	require.NoError(t, err)
+	require.Equal(t, 4500*time.Millisecond, age)
+
+	_, err = holeAge(timeouts("ten seconds", "10s"), 4)
+	require.ErrorContains(t, err, "FirstStrikeThreshold")
+	_, err = holeAge(timeouts("10s", ""), 4)
+	require.ErrorContains(t, err, "SecondStrikeThreshold")
 }

@@ -6,7 +6,10 @@ SPDX-License-Identifier: Apache-2.0
 
 package testutil
 
-import "github.com/Chaguar/orderer/config"
+import (
+	"github.com/Chaguar/common/api/ordererpb"
+	"github.com/Chaguar/orderer/config"
+)
 
 func CreateTestRouterLocalConfig() *config.NodeLocalConfig {
 	routerLocalConfig := &config.NodeLocalConfig{
@@ -149,9 +152,11 @@ func CreateTestAssemblerLocalConfig() *config.NodeLocalConfig {
 	return assemblerLocalConfig
 }
 
-// ConfigurationWithDefaultCluster returns a configuration with the default cluster settings.
+// ConfigurationWithDefaultCluster returns a configuration with the default cluster settings and the default strike
+// thresholds.
 func ConfigurationWithDefaultCluster() *config.Configuration {
 	clusterDefaults := config.DefaultNodeLocalConfig.GeneralConfig.Cluster
+	timeoutDefaults := config.DefaultBatchingConfig.BatchTimeouts
 
 	return &config.Configuration{
 		LocalConfig: &config.LocalConfig{
@@ -165,6 +170,14 @@ func ConfigurationWithDefaultCluster() *config.Configuration {
 				ReplicationMaxRetryDuration:    clusterDefaults.ReplicationMaxRetryDuration,
 				CertExpirationWarningThreshold: clusterDefaults.CertExpirationWarningThreshold,
 				TLSHandshakeTimeShift:          clusterDefaults.TLSHandshakeTimeShift,
+			},
+		},
+		SharedConfig: &ordererpb.SharedConfig{
+			BatchingConfig: &ordererpb.BatchingConfig{
+				BatchTimeouts: &ordererpb.BatchTimeouts{
+					FirstStrikeThreshold:  timeoutDefaults.FirstStrikeThreshold.String(),
+					SecondStrikeThreshold: timeoutDefaults.SecondStrikeThreshold.String(),
+				},
 			},
 		},
 	}
