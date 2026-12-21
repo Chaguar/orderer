@@ -486,7 +486,13 @@ func (c *Consensus) SubmitRequest(req []byte) error {
 }
 
 // VerifyProposal verifies the given proposal and returns the included requests' info
-// (from SmartBFT API)
+// (from SmartBFT API).
+//
+// SmartBFT does not call VerifyProposal for a proposal that a view change carries into the next view: a node
+// takes its requests from RequestsFromProposal and may sign it unverified. Only the nodes that verified it in an
+// earlier view, at least one of them correct, checked it. So a check whose result may differ between correct
+// nodes, like the clock check below, must not be needed for safety. Don't add others, such as one on the node's
+// ledger height.
 func (c *Consensus) VerifyProposal(proposal smartbft_types.Proposal) ([]smartbft_types.RequestInfo, error) {
 	if proposal.Header == nil || proposal.Metadata == nil || proposal.Payload == nil {
 		return nil, errors.New("proposal has a nil header or metadata or payload")
