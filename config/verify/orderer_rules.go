@@ -427,6 +427,7 @@ func validateSmartBFTConfig(id uint64, cfg *ordererpb.SmartBFTConfig) error {
 	c.LeaderHeartbeatCount = cfg.LeaderHeartbeatCount
 	c.NumOfTicksBehindBeforeSyncing = cfg.NumOfTicksBehindBeforeSyncing
 	c.SyncOnStart = cfg.SyncOnStart
+	// SmartBFT ignores SpeedUpViewChange; it is copied until it is removed from the shared config.
 	c.SpeedUpViewChange = cfg.SpeedUpViewChange
 
 	var err error
