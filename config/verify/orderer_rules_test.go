@@ -167,6 +167,33 @@ func TestValidateNewConfig_InvalidRequestMaxBytes(t *testing.T) {
 	require.Contains(t, err.Error(), "smartbft RequestMaxBytes must be equal or greater than BatchingConfig RequestMaxBytes")
 }
 
+func TestValidateNewConfig_BatchingBytesAboveInternalLimit(t *testing.T) {
+	dir, _, currBundle, builder, proposer, signer, verifier := setupOrdererRulesTest(t, 1)
+	or := verify.DefaultOrdererRules{}
+	bccsp := factory.GetDefault()
+
+	validateUpdate := func(updatePb []byte) error {
+		updateEnv := configutil.CreateConfigTX(t, dir, []types.PartyID{1}, 1, updatePb)
+		req := &comm.Request{Payload: updateEnv.Payload, Signature: updateEnv.Signature}
+		nextCfgEnv, err := proposer.ProposeConfigUpdate(req, currBundle, signer, verifier, bccsp)
+		require.NoError(t, err)
+		env := &common.Envelope{Payload: nextCfgEnv.Payload, Signature: nextCfgEnv.Signature}
+		return or.ValidateNewConfig(env, bccsp, types.PartyID(1))
+	}
+
+	// set smartbft RequestBatchMaxBytes to 100MB, above the internal connections limit minus the margin, expect error
+	err := validateUpdate(builder.UpdateSmartBFTConfig(t, configutil.NewSmartBFTConfig(configutil.SmartBFTConfigName.RequestBatchMaxBytes, "104857600")))
+	require.ErrorContains(t, err, "smartbft RequestBatchMaxBytes must not exceed")
+
+	// set RequestMaxBytes to 100MB, above the internal connections limit minus the margin, expect error
+	err = validateUpdate(builder.UpdateBatchRequestMaxBytes(t, 100*1024*1024))
+	require.ErrorContains(t, err, "BatchingConfig RequestMaxBytes must not exceed")
+
+	// set AbsoluteMaxBytes to 100MB, above the internal connections limit minus the margin, expect error
+	err = validateUpdate(builder.UpdateBatchSizeConfig(t, configutil.NewBatchSizeConfig(configutil.BatchSizeConfigName.AbsoluteMaxBytes, 100*1024*1024)))
+	require.ErrorContains(t, err, "BatchSize AbsoluteMaxBytes must not exceed")
+}
+
 func TestValidateNewConfig_InvalidOrdererEndpoint(t *testing.T) {
 	_, env, _, _, _, _, _ := setupOrdererRulesTest(t, 1)
 

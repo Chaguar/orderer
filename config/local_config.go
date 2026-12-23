@@ -26,6 +26,8 @@ const (
 
 	ReplicationPolicyConsensus = "consensus"
 	ReplicationPolicyAssembler = "assembler"
+
+	minMsgSize = 1024 * 1024
 )
 
 // NodeLocalConfig controls the local configuration of an Arma node.
@@ -778,6 +780,9 @@ func validateLocalConfigValues(nodeLocalConfig *NodeLocalConfig, role string) er
 
 	switch role {
 	case RouterStr:
+		if nodeLocalConfig.GeneralConfig.MaxSendMsgSize < minMsgSize {
+			return fmt.Errorf("node local config is not valid, General.MaxSendMsgSize of the router must be at least %d", minMsgSize)
+		}
 		if nodeLocalConfig.RouterParams.NumberOfConnectionsPerBatcher < 0 {
 			return errors.New("node local config is not valid, Router.NumberOfConnectionsPerBatcher must not be negative")
 		}
@@ -789,6 +794,9 @@ func validateLocalConfigValues(nodeLocalConfig *NodeLocalConfig, role string) er
 			return errors.New("node local config is not valid, Batcher.SubmitTimeout must not be negative")
 		}
 	case AssemblerStr:
+		if nodeLocalConfig.GeneralConfig.MaxRecvMsgSize < minMsgSize {
+			return fmt.Errorf("node local config is not valid, General.MaxRecvMsgSize of the assembler must be at least %d", minMsgSize)
+		}
 		if nodeLocalConfig.AssemblerParams.PrefetchBufferMemoryBytes < 0 {
 			return errors.New("node local config is not valid, Assembler.PrefetchBufferMemoryBytes must not be negative")
 		}

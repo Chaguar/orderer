@@ -782,9 +782,8 @@ func (config *Configuration) CheckIfRouterNodeExistsInSharedConfig(localSignCert
 
 	maxRecvMsgSize := config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize
 	requestMaxBytes := config.SharedConfig.GetBatchingConfig().GetRequestMaxBytes()
-	if uint64(maxRecvMsgSize) < requestMaxBytes {
-		return fmt.Errorf("General.MaxRecvMsgSize %d of the router of party %d is smaller than RequestMaxBytes %d",
-			maxRecvMsgSize, localPartyID, requestMaxBytes)
+	if uint64(maxRecvMsgSize) < requestMaxBytes+verify.MsgSizeMargin {
+		return fmt.Errorf("General.MaxRecvMsgSize %d of the router of party %d is smaller than RequestMaxBytes %d plus %d", maxRecvMsgSize, localPartyID, requestMaxBytes, verify.MsgSizeMargin)
 	}
 
 	for _, sharedPartyConfig := range config.SharedConfig.PartiesConfig {
@@ -836,6 +835,17 @@ func (config *Configuration) CheckIfBatcherNodeExistsInSharedConfig(localSignCer
 	localPartyID := uint32(config.LocalConfig.NodeLocalConfig.PartyID)
 	localShardID := uint32(localConfig.BatcherParams.ShardID)
 	localTLSCert := config.LocalConfig.TLSConfig.Certificate
+
+	maxRecvMsgSize := localConfig.GeneralConfig.MaxRecvMsgSize
+	requestMaxBytes := config.SharedConfig.GetBatchingConfig().GetRequestMaxBytes()
+	if uint64(maxRecvMsgSize) < requestMaxBytes+verify.MsgSizeMargin {
+		return fmt.Errorf("General.MaxRecvMsgSize %d of the batcher of party %d is smaller than RequestMaxBytes %d plus %d", maxRecvMsgSize, localPartyID, requestMaxBytes, verify.MsgSizeMargin)
+	}
+	maxSendMsgSize := localConfig.GeneralConfig.MaxSendMsgSize
+	absoluteMaxBytes := config.SharedConfig.GetBatchingConfig().GetBatchSize().GetAbsoluteMaxBytes()
+	if uint64(maxSendMsgSize) < uint64(absoluteMaxBytes)+verify.MsgSizeMargin {
+		return fmt.Errorf("General.MaxSendMsgSize %d of the batcher of party %d is smaller than AbsoluteMaxBytes %d plus %d", maxSendMsgSize, localPartyID, absoluteMaxBytes, verify.MsgSizeMargin)
+	}
 
 	var sharedPartyConfig *ordererpb.PartyConfig
 	for _, party := range config.SharedConfig.PartiesConfig {
@@ -903,6 +913,16 @@ func (config *Configuration) CheckIfConsenterNodeExistsInSharedConfig(localSignC
 	localPartyID := uint32(config.LocalConfig.NodeLocalConfig.PartyID)
 	localTLSCert := config.LocalConfig.TLSConfig.Certificate
 
+	requestBatchMaxBytes := config.SharedConfig.GetConsensusConfig().GetSmartBFTConfig().GetRequestBatchMaxBytes()
+	maxRecvMsgSize := config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize
+	if uint64(maxRecvMsgSize) < requestBatchMaxBytes+verify.MsgSizeMargin {
+		return fmt.Errorf("General.MaxRecvMsgSize %d of the consenter of party %d is smaller than RequestBatchMaxBytes %d plus %d", maxRecvMsgSize, localPartyID, requestBatchMaxBytes, verify.MsgSizeMargin)
+	}
+	maxSendMsgSize := config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize
+	if uint64(maxSendMsgSize) < requestBatchMaxBytes+verify.MsgSizeMargin {
+		return fmt.Errorf("General.MaxSendMsgSize %d of the consenter of party %d is smaller than RequestBatchMaxBytes %d plus %d", maxSendMsgSize, localPartyID, requestBatchMaxBytes, verify.MsgSizeMargin)
+	}
+
 	for _, sharedPartyConfig := range config.SharedConfig.PartiesConfig {
 		if localPartyID != sharedPartyConfig.PartyID {
 			continue
@@ -956,9 +976,8 @@ func (config *Configuration) CheckIfAssemblerNodeExistsInSharedConfig(localSignC
 
 	maxSendMsgSize := config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize
 	absoluteMaxBytes := config.SharedConfig.GetBatchingConfig().GetBatchSize().GetAbsoluteMaxBytes()
-	if uint64(maxSendMsgSize) < uint64(absoluteMaxBytes) {
-		return fmt.Errorf("General.MaxSendMsgSize %d of the assembler of party %d is smaller than AbsoluteMaxBytes %d",
-			maxSendMsgSize, localPartyID, absoluteMaxBytes)
+	if uint64(maxSendMsgSize) < uint64(absoluteMaxBytes)+verify.MsgSizeMargin {
+		return fmt.Errorf("General.MaxSendMsgSize %d of the assembler of party %d is smaller than AbsoluteMaxBytes %d plus %d", maxSendMsgSize, localPartyID, absoluteMaxBytes, verify.MsgSizeMargin)
 	}
 
 	for _, sharedPartyConfig := range config.SharedConfig.PartiesConfig {
