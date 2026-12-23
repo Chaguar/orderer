@@ -25,6 +25,7 @@ import (
 	fabmsp "github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
 	arma_types "github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/node/comm"
 	"github.com/Chaguar/orderer/node/crypto"
 	smartbft_types "github.com/hyperledger/SmartBFT/pkg/types"
 	"github.com/hyperledger/fabric-lib-go/bccsp"
@@ -35,6 +36,11 @@ import (
 )
 
 var logger = flogging.MustGetLogger("config.verify")
+
+// MsgSizeMargin is the room kept for the message wrapping below a size limit.
+const MsgSizeMargin = 1024 * 1024
+
+const maxBatchingBytes = comm.DefaultMaxRecvMsgSize - MsgSizeMargin
 
 // partyChanges keeps information about membership changes introduced during configuration update.
 type partyChanges struct {
@@ -57,8 +63,11 @@ type DefaultOrdererRules struct{}
 //
 //  1. All batching timeouts must be valid durations and positive.
 //  2. BatchSize.AbsoluteMaxBytes must match between OrdererConfig and SharedConfig.
+//     It must be at most comm.DefaultMaxRecvMsgSize - MsgSizeMargin.
 //  3. SmartBFTConfig.RequestMaxBytes must be positive and >= SharedConfig.BatchingConfig.RequestMaxBytes.
 //     This ensures config requests accepted by the router are not rejected by SmartBFT.
+//     BatchingConfig.RequestMaxBytes and SmartBFTConfig.RequestBatchMaxBytes must be at most
+//     comm.DefaultMaxRecvMsgSize - MsgSizeMargin.
 //  4. SmartBFTConfig must pass SmartBFT validation.
 //  5. OrdererEndpoints for each organization must be defined, non-empty,
 //     and include both "broadcast" and "deliver" roles.
@@ -115,6 +124,9 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 	}
 
 	// 2.
+	if sharedConfig.BatchingConfig.BatchSize.AbsoluteMaxBytes > maxBatchingBytes {
+		return fmt.Errorf("BatchSize AbsoluteMaxBytes must not exceed %d", maxBatchingBytes)
+	}
 	if sharedConfig.BatchingConfig.GetBatchSize().GetAbsoluteMaxBytes() != ordererConfig.BatchSize().AbsoluteMaxBytes {
 		return errors.New("batch size differs between shared and orderer config")
 	}
@@ -123,6 +135,9 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 	if sharedConfig.BatchingConfig.RequestMaxBytes <= 0 {
 		return errors.New("BatchingConfig RequestMaxBytes must be greater than zero")
 	}
+	if sharedConfig.BatchingConfig.RequestMaxBytes > maxBatchingBytes {
+		return fmt.Errorf("BatchingConfig RequestMaxBytes must not exceed %d", maxBatchingBytes)
+	}
 
 	bftConfig := sharedConfig.ConsensusConfig.SmartBFTConfig
 	if bftConfig == nil {
@@ -130,6 +145,9 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 	}
 	if bftConfig.RequestMaxBytes < sharedConfig.BatchingConfig.RequestMaxBytes {
 		return errors.New("smartbft RequestMaxBytes must be equal or greater than BatchingConfig RequestMaxBytes")
+	}
+	if bftConfig.RequestBatchMaxBytes > maxBatchingBytes {
+		return fmt.Errorf("smartbft RequestBatchMaxBytes must not exceed %d", maxBatchingBytes)
 	}
 
 	// 4.

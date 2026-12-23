@@ -483,7 +483,7 @@ func TestLoadLocalConfigRejectsInvertedRetryIntervals(t *testing.T) {
 	require.Nil(t, loadedConfig)
 }
 
-func TestLoadLocalConfigRejectsMsgSizesAboveDefault(t *testing.T) {
+func TestLoadLocalConfigRejectsInvalidMsgSizes(t *testing.T) {
 	localConfig := testutil.CreateTestConsensusLocalConfig()
 	localConfig.GeneralConfig.LocalMSPDir = "path/to/msp"
 	localConfig.GeneralConfig.LocalMSPID = "org1"
@@ -502,4 +502,22 @@ func TestLoadLocalConfigRejectsMsgSizesAboveDefault(t *testing.T) {
 	require.NoError(t, utils.WriteToYAML(localConfig, configPath))
 	_, _, err = config.LoadLocalConfig(configPath, logger)
 	require.ErrorContains(t, err, "node local config is not valid, General.MaxSendMsgSize must not exceed 104857600")
+
+	// router MaxSendMsgSize below 1MB, expect for error
+	localConfig = testutil.CreateTestRouterLocalConfig()
+	localConfig.GeneralConfig.LocalMSPDir = "path/to/msp"
+	localConfig.GeneralConfig.LocalMSPID = "org1"
+	localConfig.GeneralConfig.MaxSendMsgSize = 1000
+	require.NoError(t, utils.WriteToYAML(localConfig, configPath))
+	_, _, err = config.LoadLocalConfig(configPath, logger)
+	require.ErrorContains(t, err, "node local config is not valid, General.MaxSendMsgSize of the router must be at least")
+
+	// assembler MaxRecvMsgSize below 1MB, expect for error
+	localConfig = testutil.CreateTestAssemblerLocalConfig()
+	localConfig.GeneralConfig.LocalMSPDir = "path/to/msp"
+	localConfig.GeneralConfig.LocalMSPID = "org1"
+	localConfig.GeneralConfig.MaxRecvMsgSize = 1000
+	require.NoError(t, utils.WriteToYAML(localConfig, configPath))
+	_, _, err = config.LoadLocalConfig(configPath, logger)
+	require.ErrorContains(t, err, "node local config is not valid, General.MaxRecvMsgSize of the assembler must be at least")
 }

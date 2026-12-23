@@ -23,7 +23,7 @@ func CreateTestRouterLocalConfig() *config.NodeLocalConfig {
 				ClientRootCAs:      []string{"path/to/client_root_cas.crt"},
 			},
 			MaxRecvMsgSize: 12345678,
-			MaxSendMsgSize: 6789,
+			MaxSendMsgSize: 6789000,
 			Bootstrap: config.Bootstrap{
 				Method: "block",
 				File:   "path/to/genesis-block",
