@@ -10,6 +10,7 @@ set -e
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 source test/failure-tests/failure-test-lib/test-settings.sh
 source test/failure-tests/failure-test-lib/arma-network.sh
+source test/failure-tests/failure-test-lib/node-metrics.sh
 source test/failure-tests/failure-test-lib/kill-and-restart.sh
 source test/failure-tests/failure-test-lib/progress-monitor.sh
 source test/failure-tests/failure-test-lib/test-report.sh
@@ -100,5 +101,6 @@ run_failure_runner() {
 }
 
 parse_kill_order
+ROUND_KILLS=${#KILLS[@]}
 echo "Kill order: ${KILL_ORDER} (${#KILLS[@]} kills per round)"
 run_failure_test custom-order-failure-test

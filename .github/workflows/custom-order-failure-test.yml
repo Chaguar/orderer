@@ -64,6 +64,16 @@ on:
         required: true
         default: '120'
         type: string
+      failure_modes:
+        description: 'How nodes are taken down, any of: term (graceful stop), kill (kill -9), freeze (SIGSTOP then SIGCONT)'
+        required: true
+        default: 'term kill freeze'
+        type: string
+      failure_runner_short_stop_duration:
+        description: 'Shorter downtime used with each mode, below a primary term change (seconds, 0 for none)'
+        required: true
+        default: '10'
+        type: string
 
 env:
   GOPATH: /opt/go
@@ -105,6 +115,8 @@ jobs:
           FAILURE_RUNNER_STOP_DURATION: ${{ inputs.failure_runner_stop_duration || '30' }}
           FAILURE_RUNNER_RESTART_WAIT: ${{ inputs.failure_runner_restart_wait || '30' }}
           SUBMIT_DRAIN_SECONDS: ${{ inputs.submit_drain_seconds || '120' }}
+          FAILURE_MODES: ${{ inputs.failure_modes || 'term kill freeze' }}
+          FAILURE_RUNNER_SHORT_STOP_DURATION: ${{ inputs.failure_runner_short_stop_duration || '10' }}
         run: |
           chmod +x test/failure-tests/custom-order-failure-test/*.sh
           test/failure-tests/custom-order-failure-test/custom-order-failure-test.sh
@@ -138,6 +150,20 @@ jobs:
         with:
           name: custom-order-failure-test-kill-report-${{ github.run_number }}
           path: test/failure-tests/test-results/summary-kills.txt
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Upload node data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: custom-order-failure-test-node-data-${{ github.run_number }}
+          path: |
+            test/failure-tests/test-results/resources.csv
+            test/failure-tests/test-results/resource-growth.txt
+            test/failure-tests/test-results/delivery.csv
+            test/failure-tests/test-results/delivery-paths.txt
+            test/failure-tests/test-results/goroutine-dumps/
           retention-days: 30
           if-no-files-found: ignore
 
