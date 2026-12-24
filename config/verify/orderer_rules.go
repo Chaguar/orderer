@@ -65,6 +65,7 @@ type DefaultOrdererRules struct{}
 //  6. Every party must have a router, a consenter, an assembler, and one batcher
 //     per shard, with the same non-empty shard set across all parties.
 //     Each node must have a node_config with a valid host and port.
+//     There must be at least one party, and no two nodes may have the same host and port.
 //  7. ConsenterMapping must be consistent with the consenters defined in the shared config.
 //  8. Consenter IDs in the ConsenterMapping must be unique and within the uint16 range, and each consenter
 //     must have a matching organization.
@@ -114,7 +115,7 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 	}
 
 	// 2.
-	if sharedConfig.BatchingConfig.BatchSize.AbsoluteMaxBytes != ordererConfig.BatchSize().AbsoluteMaxBytes {
+	if sharedConfig.BatchingConfig.GetBatchSize().GetAbsoluteMaxBytes() != ordererConfig.BatchSize().AbsoluteMaxBytes {
 		return errors.New("batch size differs between shared and orderer config")
 	}
 
@@ -509,19 +510,27 @@ func validateOrdererOrgEndpoints(endpoints []string) error {
 }
 
 func validatePartyNodes(parties []*ordererpb.PartyConfig) error {
+	if len(parties) == 0 {
+		return errors.New("PartiesConfig is empty")
+	}
+
+	endpoints := make(map[string]string)
 	var shardIDs []uint32
 	for i, party := range parties {
 		if party == nil {
 			return errors.New("party config is nil")
 		}
-		if err := validateNodeConfig(party.GetRouterConfig().GetNodeConfig()); err != nil {
-			return fmt.Errorf("router of party %d: %w", party.PartyID, err)
+		name := fmt.Sprintf("router of party %d", party.PartyID)
+		if err := validateNodeConfig(party.GetRouterConfig().GetNodeConfig(), name, endpoints); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
 		}
-		if err := validateNodeConfig(party.GetConsenterConfig().GetNodeConfig()); err != nil {
-			return fmt.Errorf("consenter of party %d: %w", party.PartyID, err)
+		name = fmt.Sprintf("consenter of party %d", party.PartyID)
+		if err := validateNodeConfig(party.GetConsenterConfig().GetNodeConfig(), name, endpoints); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
 		}
-		if err := validateNodeConfig(party.GetAssemblerConfig().GetNodeConfig()); err != nil {
-			return fmt.Errorf("assembler of party %d: %w", party.PartyID, err)
+		name = fmt.Sprintf("assembler of party %d", party.PartyID)
+		if err := validateNodeConfig(party.GetAssemblerConfig().GetNodeConfig(), name, endpoints); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
 		}
 
 		var partyShardIDs []uint32
@@ -532,8 +541,9 @@ func validatePartyNodes(parties []*ordererpb.PartyConfig) error {
 			if slices.Contains(partyShardIDs, batcher.GetShardId()) {
 				return fmt.Errorf("party %d has more than one batcher in shard %d", party.PartyID, batcher.GetShardId())
 			}
-			if err := validateNodeConfig(batcher.GetNodeConfig()); err != nil {
-				return fmt.Errorf("batcher of party %d in shard %d: %w", party.PartyID, batcher.GetShardId(), err)
+			name := fmt.Sprintf("batcher of party %d in shard %d", party.PartyID, batcher.GetShardId())
+			if err := validateNodeConfig(batcher.GetNodeConfig(), name, endpoints); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
 			}
 			partyShardIDs = append(partyShardIDs, batcher.GetShardId())
 		}
@@ -552,7 +562,7 @@ func validatePartyNodes(parties []*ordererpb.PartyConfig) error {
 	return nil
 }
 
-func validateNodeConfig(node *ordererpb.NodeConfig) error {
+func validateNodeConfig(node *ordererpb.NodeConfig, name string, endpoints map[string]string) error {
 	if node == nil {
 		return errors.New("missing node config")
 	}
@@ -565,6 +575,11 @@ func validateNodeConfig(node *ordererpb.NodeConfig) error {
 	if node.GetPort() == 0 || node.GetPort() > math.MaxUint16 {
 		return fmt.Errorf("invalid port %d", node.GetPort())
 	}
+	endpoint := net.JoinHostPort(node.GetHost(), fmt.Sprint(node.GetPort()))
+	if other, exists := endpoints[endpoint]; exists {
+		return fmt.Errorf("endpoint %s is also used by %s", endpoint, other)
+	}
+	endpoints[endpoint] = name
 
 	return nil
 }
@@ -579,7 +594,10 @@ var (
 )
 
 func validateHost(host string) error {
-	if net.ParseIP(host) != nil {
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsUnspecified() || ip.IsMulticast() {
+			return fmt.Errorf("invalid host %q: not a unicast address", host)
+		}
 		return nil
 	}
 	if ipv4LikeRegex.MatchString(host) {

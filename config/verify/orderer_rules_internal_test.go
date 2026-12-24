@@ -309,8 +309,10 @@ func TestValidatePartyAndShardIDs(t *testing.T) {
 }
 
 func TestValidatePartyNodes(t *testing.T) {
+	nextPort := uint32(7050)
 	node := func() *ordererpb.NodeConfig {
-		return &ordererpb.NodeConfig{Host: "127.0.0.1", Port: 7050}
+		nextPort++
+		return &ordererpb.NodeConfig{Host: "127.0.0.1", Port: nextPort}
 	}
 	party := func(partyID uint32, shardIDs ...uint32) *ordererpb.PartyConfig {
 		p := &ordererpb.PartyConfig{
@@ -327,6 +329,10 @@ func TestValidatePartyNodes(t *testing.T) {
 
 	t.Run("valid", func(t *testing.T) {
 		require.NoError(t, validatePartyNodes([]*ordererpb.PartyConfig{party(1, 1, 2), party(2, 2, 1)}))
+	})
+
+	t.Run("no parties", func(t *testing.T) {
+		require.EqualError(t, validatePartyNodes(nil), "PartiesConfig is empty")
 	})
 
 	t.Run("party config is nil", func(t *testing.T) {
@@ -372,7 +378,7 @@ func TestValidatePartyNodes(t *testing.T) {
 
 	t.Run("invalid host", func(t *testing.T) {
 		for _, host := range []string{
-			"host:7050", "[::1]", "300.1.1.1", "a_b", "-router",
+			"host:7050", "[::1]", "300.1.1.1", "0.0.0.0", "::", "224.0.0.1", "a_b", "-router",
 			strings.Repeat("a", 64) + ".example.com", strings.Repeat("a.", 127) + "a",
 		} {
 			p := party(1, 1)
@@ -403,6 +409,14 @@ func TestValidatePartyNodes(t *testing.T) {
 	t.Run("different shards", func(t *testing.T) {
 		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{party(1, 1, 2), party(2, 1)}),
 			"party 2 has batchers in shards [1], but party 1 has batchers in shards [1 2]")
+	})
+
+	t.Run("same endpoint", func(t *testing.T) {
+		p1, p2 := party(1, 1), party(2, 1)
+		p2.RouterConfig.NodeConfig.Port = p1.RouterConfig.NodeConfig.Port
+		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{p1, p2}),
+			fmt.Sprintf("router of party 2: endpoint 127.0.0.1:%d is also used by router of party 1",
+				p1.RouterConfig.NodeConfig.Port))
 	})
 }
 
