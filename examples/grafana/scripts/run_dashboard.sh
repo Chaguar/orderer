@@ -36,9 +36,19 @@ for config in "${SAMPLE_DIR}"/config/party*/local_config_*.yaml; do
       print "    ListenPort: " port
       next
     }
-    # With PROFILING=true, enable the pprof profiling endpoints on the operations server.
+    # With PROFILING=true, enable the pprof profiling endpoints on the operations server,
+    # and the block and mutex profiles that show where the node waits. A block rate of
+    # 1000000 ns records every wait of 1 ms or longer, and a mutex fraction of 100 records
+    # 1% of the lock contention events.
     profiling == "true" && /^    Profile:/ { profile = 1 }
-    profile && /Enabled: false/ { sub(/false/, "true"); profile = 0 }
+    profile && /Enabled: false/ {
+      sub(/false/, "true"); print
+      print "        BlockProfileRate: 1000000"
+      print "        MutexProfileFraction: 100"
+      profile = 0; next
+    }
+    # Drop the rates if the generated config already has them, so they are not set twice.
+    profiling == "true" && /^        (BlockProfileRate|MutexProfileFraction):/ { next }
     { print }
   ' "${config}" > "${config}.new"
   mv "${config}.new" "${config}"
@@ -81,7 +91,10 @@ if [ "${PROFILING}" = true ]; then
     echo "pyroscope.scrape \"arma\" {"
     echo "  targets = ["
     for host in ${hosts}; do
-      echo "    {\"__address__\" = \"${host}:${OPERATIONS_PORT}\", \"service_name\" = \"${host}\"},"
+      name=${host%.*}         # router, batcher1, ...
+      role=${name%%[0-9]*}    # router, batcher, ...
+      shard=${name#"${role}"} # 1, 2, or empty for the nodes that have no shard
+      echo "    {\"__address__\" = \"${host}:${OPERATIONS_PORT}\", \"service_name\" = \"${host}\", \"role\" = \"${role}\", \"party_id\" = \"${host##*.p}\", \"shard_id\" = \"${shard}\"},"
     done
     echo "  ]"
     echo "  forward_to = [pyroscope.write.arma.receiver]"
