@@ -64,8 +64,8 @@ type DefaultOrdererRules struct{}
 //     It must be at most comm.DefaultMaxRecvMsgSize - MsgSizeMargin.
 //  3. SmartBFTConfig.RequestMaxBytes must be positive and >= SharedConfig.BatchingConfig.RequestMaxBytes.
 //     This ensures config requests accepted by the router are not rejected by SmartBFT.
-//     BatchingConfig.RequestMaxBytes and SmartBFTConfig.RequestBatchMaxBytes must be at most
-//     comm.DefaultMaxRecvMsgSize - MsgSizeMargin.
+//     BatchingConfig.RequestMaxBytes, and SmartBFTConfig.RequestBatchMaxBytes + SmartBFTConfig.RequestMaxBytes,
+//     must be at most comm.DefaultMaxRecvMsgSize - MsgSizeMargin.
 //  4. SmartBFTConfig must pass SmartBFT validation.
 //  5. OrdererEndpoints for each organization must be defined, non-empty,
 //     and include both "broadcast" and "deliver" roles.
@@ -140,8 +140,8 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 	if bftConfig.RequestMaxBytes < sharedConfig.BatchingConfig.RequestMaxBytes {
 		return errors.New("smartbft RequestMaxBytes must be equal or greater than BatchingConfig RequestMaxBytes")
 	}
-	if bftConfig.RequestBatchMaxBytes > maxBatchingBytes {
-		return fmt.Errorf("smartbft RequestBatchMaxBytes must not exceed %d", maxBatchingBytes)
+	if bftConfig.RequestBatchMaxBytes > maxBatchingBytes || bftConfig.RequestBatchMaxBytes+bftConfig.RequestMaxBytes > maxBatchingBytes {
+		return fmt.Errorf("smartbft RequestBatchMaxBytes + RequestMaxBytes must not exceed %d", maxBatchingBytes)
 	}
 
 	// 4.

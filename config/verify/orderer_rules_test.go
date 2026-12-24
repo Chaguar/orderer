@@ -183,7 +183,7 @@ func TestValidateNewConfig_BatchingBytesAboveInternalLimit(t *testing.T) {
 
 	// set smartbft RequestBatchMaxBytes to 100MB, above the internal connections limit minus the margin, expect error
 	err := validateUpdate(builder.UpdateSmartBFTConfig(t, configutil.NewSmartBFTConfig(configutil.SmartBFTConfigName.RequestBatchMaxBytes, "104857600")))
-	require.ErrorContains(t, err, "smartbft RequestBatchMaxBytes must not exceed")
+	require.ErrorContains(t, err, "smartbft RequestBatchMaxBytes + RequestMaxBytes must not exceed")
 
 	// set RequestMaxBytes to 100MB, above the internal connections limit minus the margin, expect error
 	err = validateUpdate(builder.UpdateBatchRequestMaxBytes(t, 100*1024*1024))

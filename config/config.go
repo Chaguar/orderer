@@ -913,14 +913,15 @@ func (config *Configuration) CheckIfConsenterNodeExistsInSharedConfig(localSignC
 	localPartyID := uint32(config.LocalConfig.NodeLocalConfig.PartyID)
 	localTLSCert := config.LocalConfig.TLSConfig.Certificate
 
-	requestBatchMaxBytes := config.SharedConfig.GetConsensusConfig().GetSmartBFTConfig().GetRequestBatchMaxBytes()
+	smartBFTConfig := config.SharedConfig.GetConsensusConfig().GetSmartBFTConfig()
+	proposalMaxBytes := smartBFTConfig.GetRequestBatchMaxBytes() + smartBFTConfig.GetRequestMaxBytes()
 	maxRecvMsgSize := config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize
-	if uint64(maxRecvMsgSize) < requestBatchMaxBytes+verify.MsgSizeMargin {
-		return fmt.Errorf("General.MaxRecvMsgSize %d of the consenter of party %d is smaller than RequestBatchMaxBytes %d plus %d", maxRecvMsgSize, localPartyID, requestBatchMaxBytes, verify.MsgSizeMargin)
+	if uint64(maxRecvMsgSize) < proposalMaxBytes+verify.MsgSizeMargin {
+		return fmt.Errorf("General.MaxRecvMsgSize %d of the consenter of party %d is smaller than RequestBatchMaxBytes + RequestMaxBytes %d plus %d", maxRecvMsgSize, localPartyID, proposalMaxBytes, verify.MsgSizeMargin)
 	}
 	maxSendMsgSize := config.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize
-	if uint64(maxSendMsgSize) < requestBatchMaxBytes+verify.MsgSizeMargin {
-		return fmt.Errorf("General.MaxSendMsgSize %d of the consenter of party %d is smaller than RequestBatchMaxBytes %d plus %d", maxSendMsgSize, localPartyID, requestBatchMaxBytes, verify.MsgSizeMargin)
+	if uint64(maxSendMsgSize) < proposalMaxBytes+verify.MsgSizeMargin {
+		return fmt.Errorf("General.MaxSendMsgSize %d of the consenter of party %d is smaller than RequestBatchMaxBytes + RequestMaxBytes %d plus %d", maxSendMsgSize, localPartyID, proposalMaxBytes, verify.MsgSizeMargin)
 	}
 
 	for _, sharedPartyConfig := range config.SharedConfig.PartiesConfig {
