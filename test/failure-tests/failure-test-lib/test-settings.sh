@@ -17,6 +17,16 @@ FAILURE_RUNNER_ENABLED=${FAILURE_RUNNER_ENABLED:-true}
 STOP_DURATION=${FAILURE_RUNNER_STOP_DURATION:-60}
 RESTART_WAIT=${FAILURE_RUNNER_RESTART_WAIT:-60}
 
+# How a node is taken down: term is a graceful stop (SIGTERM), kill is a crash (SIGKILL), and freeze
+# is SIGSTOP then SIGCONT, a process that stays up with its sockets open but does nothing. The
+# kills use them in turn; set FAILURE_MODES=term to take nodes down as before
+FAILURE_MODES=${FAILURE_MODES:-term kill freeze}
+# Every mode is also used with this shorter downtime (seconds), shorter than the ~22s a primary
+# needs for its term change, so a node comes back before it is replaced. 0 for no short downtime
+SHORT_STOP_DURATION=${FAILURE_RUNNER_SHORT_STOP_DURATION:-10}
+# Kills in one round over every node; the tests with another round length set it
+ROUND_KILLS=$((NUM_PARTIES * (3 + NUM_SHARDS)))
+
 # Let submit connect to every router and assembler 1 first; it exits if one is down at startup
 FAILURE_RUNNER_START_DELAY=${FAILURE_RUNNER_START_DELAY:-10}
 

@@ -80,6 +80,8 @@ the fully randomized test, which hit the same panic with seeds `19163133` and `2
 | `FAILURE_RUNNER_RESTART_WAIT`  | `failure_runner_restart_wait`  | Seconds to wait after restarting a node                 | `60`   | `30`              |
 | `FAILURE_RUNNER_START_DELAY`   | –                              | Seconds before the first kill, so submit can connect    | `10`   | `10`              |
 | `SUBMIT_DRAIN_SECONDS`         | `submit_drain_seconds`         | Max seconds to wait for the last txs after sending ends | `120`  | `120`             |
+| `FAILURE_MODES`                | `failure_modes`                | How nodes go down: `term` (graceful), `kill` (`kill -9`), `freeze` (`SIGSTOP`, then `SIGCONT`) | `term kill freeze` | same |
+| `FAILURE_RUNNER_SHORT_STOP_DURATION` | `failure_runner_short_stop_duration` | Shorter downtime used with each mode, below a primary's ~22s term change; `0` for none | `10` | `10` |
 
 The failure runner is always enabled in this test.
 

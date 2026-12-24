@@ -66,6 +66,33 @@ write_test_report() {
     blocks_note="${num_blocks}, avg tx delay $(printf '%.1f' "${avg_delay:-0}")s"
   fi
 
+  # A stop that did not finish within 10s and needed kill -9, which a graceful stop should not
+  local force_kills_note="none" force_kills_count
+  if [ -s "${TEST_DIR}/force_kills" ]; then
+    force_kills_count=$(wc -l < "${TEST_DIR}/force_kills" | tr -d ' ')
+    force_kills_note="${force_kills_count} (a stop hung for over 10s: $(paste -sd, "${TEST_DIR}/force_kills"))"
+  fi
+
+  # Every node is checked at the end; one the runner left down is restarted first
+  local nodes_note="all $((NUM_PARTIES * (3 + NUM_SHARDS))) alive at the end"
+  if [ "${RESTORED_AT_END:-0}" -gt 0 ]; then
+    nodes_note="${nodes_note}, ${RESTORED_AT_END} of them resumed or restarted after the run ended"
+  fi
+  if [ -f "${TEST_DIR}/node_failure" ]; then
+    nodes_note="not all alive, see the result below"
+  fi
+
+  # How the kills were done: the modes, and how many had the short downtime
+  local modes_note="" mode mode_count short_count
+  for mode in $FAILURE_MODES; do
+    mode_count=$(grep -c "Stopping .* \[${mode}\] - was PID" failure_runner.log 2>/dev/null) || mode_count=0
+    modes_note="${modes_note}${modes_note:+, }${mode} ${mode_count}"
+  done
+  if [ "$SHORT_STOP_DURATION" -gt 0 ]; then
+    short_count=$(grep -c "DOWN \[[a-z]*\], waiting ${SHORT_STOP_DURATION} seconds" failure_runner.log 2>/dev/null) || short_count=0
+    modes_note="${modes_note} (${short_count} of them down for only ${SHORT_STOP_DURATION}s)"
+  fi
+
   local total_kills=0 party component shard count
   {
     echo "${TEST_NAME} - Kill Report"
@@ -99,7 +126,10 @@ write_test_report() {
     echo "Load      : ${TOTAL_TXS} txs at ${TX_RATE} tx/s, ${TX_SIZE} bytes each, ${sent_note}"
     echo "Network   : ${NUM_PARTIES} parties, ${NUM_SHARDS} shards, ${runner_note}"
     echo "Kills     : ${total_kills} total, see summary-kills.txt for the full report"
+    echo "Modes     : ${modes_note}"
     echo "Reconnects: ${router_reconnects} router, ${assembler_reconnects} assembler"
+    echo "Force kills: ${force_kills_note}"
+    echo "Nodes     : ${nodes_note}"
     echo "Blocks    : ${blocks_note}"
     if [ -n "$EXTRA_SUMMARY" ]; then
       echo "$EXTRA_SUMMARY"

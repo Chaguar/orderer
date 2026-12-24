@@ -15,6 +15,7 @@ print_test_configuration() {
   echo "Parties: ${NUM_PARTIES}"
   echo "Shards: ${NUM_SHARDS}"
   echo "Failure Runner Enabled: ${FAILURE_RUNNER_ENABLED}"
+  echo "Failure modes: ${FAILURE_MODES}, downtime ${STOP_DURATION}s and ${SHORT_STOP_DURATION}s"
   echo "Test directory: ${TEST_DIR}"
   echo "=========================================="
 }
@@ -91,6 +92,8 @@ launch_node() {
   ./bin/arma "$1" --config="$NODE_CONFIG" >> "$NODE_LOG" 2>&1 &
   NODE_PID=$!
   echo "$NODE_PID" > "$NODE_PID_FILE"
+  # Leave the shell's job list, or bash prints a "Killed" line on the screen when the node is killed
+  disown "$NODE_PID" 2>/dev/null || true
 }
 
 # Waits until the node's /healthz answers OK. Reads its log from byte $3 on, so after a
@@ -123,6 +126,8 @@ wait_for_healthz() {
 
 # Some nodes ignore the first stop request while busy, so force-stop whatever is left after 5s
 stop_all_nodes() {
+  # A frozen node does not handle the stop request until it is resumed
+  pkill -CONT -f "/bin/arma " || true
   pkill -f "/bin/arma " || true
   sleep 5
   pkill -9 -f "/bin/arma " || true

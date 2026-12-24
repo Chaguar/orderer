@@ -100,5 +100,6 @@ run_failure_runner() {
 }
 
 parse_kill_order
+ROUND_KILLS=${#KILLS[@]}
 echo "Kill order: ${KILL_ORDER} (${#KILLS[@]} kills per round)"
 run_failure_test custom-order-failure-test

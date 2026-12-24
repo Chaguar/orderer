@@ -67,6 +67,21 @@ on:
         required: true
         default: '120'
         type: string
+      failure_modes:
+        description: 'How nodes are taken down, any of: term (graceful stop), kill (kill -9), freeze (SIGSTOP then SIGCONT)'
+        required: true
+        default: 'term kill freeze'
+        type: string
+      failure_runner_short_stop_duration:
+        description: 'Shorter downtime used with each mode, below a primary term change (seconds, 0 for none)'
+        required: true
+        default: '10'
+        type: string
+      random_seed:
+        description: 'Seed of the random kill order, to replay a run (digits only, empty for a new random one)'
+        required: false
+        default: ''
+        type: string
 
 env:
   GOPATH: /opt/go
@@ -128,6 +143,9 @@ jobs:
           FAILURE_RUNNER_STOP_DURATION: ${{ inputs.failure_runner_stop_duration || '60' }}
           FAILURE_RUNNER_RESTART_WAIT: ${{ inputs.failure_runner_restart_wait || '60' }}
           SUBMIT_DRAIN_SECONDS: ${{ inputs.submit_drain_seconds || '120' }}
+          FAILURE_MODES: ${{ inputs.failure_modes || 'term kill freeze' }}
+          FAILURE_RUNNER_SHORT_STOP_DURATION: ${{ inputs.failure_runner_short_stop_duration || '10' }}
+          RANDOM_SEED: ${{ inputs.random_seed }}
         run: |
           chmod +x test/failure-tests/fully-randomized-failure-test/*.sh
           test/failure-tests/fully-randomized-failure-test/fully-randomized-failure-test.sh
