@@ -273,6 +273,9 @@ router rejects the TX and returns an error to the submitter. The network is not 
    between 1 and 65534.
 7. **A party cannot move to another organization.** Its `msp_id` in `consenter_mapping` cannot
    change. Remove the party and add it under a new `PartyID` instead.
+8. **Every party must be complete.** There must be at least one party, and each party must have a
+   router, a consenter, an assembler, and exactly one batcher in each shard. Every node must have a
+   `node_config` with a valid host and port, and no two nodes may have the same host and port.
 
 **Consistency rules** (several values appear in more than one place in the config, and every copy
 must match). The **Validated** column says whether the orderer rejects a TX that breaks the rule.
@@ -874,6 +877,7 @@ The router returns these errors to the submitter. The network is unchanged; fix 
 | `MaxPartyID cannot change if no new party is added`                                               | Restore `MaxPartyID`                                                                               |
 | `party ID ... out of range`, `shard ID ... out of range`, `MaxPartyID ... exceeds uint16 maximum` | Use IDs in the valid range                                                                        |
 | `batcher shards cannot change for party N`                                                        | A party's set of shards is fixed                                                                   |
+| `invalid party nodes in shared config`                                                            | A party is missing a node or a batcher in some shard, or a node has an invalid or duplicate host and port. The error names the node |
 | `MSP ID cannot change for party N`                                                                | A party cannot move to another organization. Remove it and add it under a new `PartyID`           |
 | `consenter mapping is inconsistent with shared config parties: host/port/... mismatch for party N` | Update `consenter_mapping` together with `ConsenterConfig`                                        |
 | `invalid block validation policy: quorum mismatch` / `unexpected identity in policy`              | Rebuild `BlockValidation` after changing the consenters or a consenter's `sign_cert`              |
