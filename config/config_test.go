@@ -294,14 +294,20 @@ func TestConfigurationCheckIfConsenterNodeExistsInSharedConfig(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorContains(t, err, "sign certificate mismatch")
 
-	// MaxRecvMsgSize smaller than RequestBatchMaxBytes cuts the largest proposals, expect for error
+	// MaxRecvMsgSize smaller than RequestBatchMaxBytes + RequestMaxBytes cuts the largest proposals, expect for error
 	maxRecvMsgSize := fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize
 	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = 1000
 	err = fullConfig.CheckIfConsenterNodeExistsInSharedConfig(localSignCert)
 	require.ErrorContains(t, err, "General.MaxRecvMsgSize 1000 of the consenter of party 1 is smaller than RequestBatchMaxBytes")
+
+	// MaxRecvMsgSize without room for the config TX copy in the proposal, expect for error
+	requestBatchMaxBytes := fullConfig.SharedConfig.ConsensusConfig.SmartBFTConfig.RequestBatchMaxBytes
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = int32(requestBatchMaxBytes + 1024*1024)
+	err = fullConfig.CheckIfConsenterNodeExistsInSharedConfig(localSignCert)
+	require.ErrorContains(t, err, "of the consenter of party 1 is smaller than RequestBatchMaxBytes + RequestMaxBytes")
 	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = maxRecvMsgSize
 
-	// MaxSendMsgSize smaller than RequestBatchMaxBytes cannot send the largest proposals, expect for error
+	// MaxSendMsgSize smaller than RequestBatchMaxBytes + RequestMaxBytes cannot send the largest proposals, expect for error
 	maxSendMsgSize := fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize
 	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize = 1000
 	err = fullConfig.CheckIfConsenterNodeExistsInSharedConfig(localSignCert)
