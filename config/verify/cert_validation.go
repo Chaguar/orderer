@@ -115,7 +115,7 @@ func verifyNodeCerts(role string, nodeConfig *ordererpb.NodeConfig,
 	serverTLSOpts, clientTLSOpts, signOpts x509.VerifyOptions, ignoreExpiration bool,
 ) error {
 	if err := verifyCert(nodeConfig.GetServerTlsCert(), serverTLSOpts, ignoreExpiration); err != nil {
-		return fmt.Errorf("%s TLS certificate validation failed: %w", role, err)
+		return fmt.Errorf("%s server TLS certificate validation failed: %w", role, err)
 	}
 	if err := verifyCert(nodeConfig.GetClientTlsCert(), clientTLSOpts, ignoreExpiration); err != nil {
 		return fmt.Errorf("%s client TLS certificate validation failed: %w", role, err)

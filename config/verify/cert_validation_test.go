@@ -116,7 +116,7 @@ func TestValidatePartyCertificates_TLS(t *testing.T) {
 
 		err := validatePartyCertificates(partyConfig, false)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "router TLS certificate validation failed")
+		require.Contains(t, err.Error(), "router server TLS certificate validation failed")
 	})
 
 	t.Run("TLS certificate not signed by provided CA", func(t *testing.T) {
@@ -136,7 +136,7 @@ func TestValidatePartyCertificates_TLS(t *testing.T) {
 
 		err := validatePartyCertificates(partyConfig, false)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "router TLS certificate validation failed")
+		require.Contains(t, err.Error(), "router server TLS certificate validation failed")
 	})
 
 	t.Run("Expired consenter TLS certificate", func(t *testing.T) {
@@ -181,7 +181,7 @@ func TestValidatePartyCertificates_TLS(t *testing.T) {
 		// Should fail when expiration is enforced
 		err := validatePartyCertificates(partyConfig, false)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "consenter TLS certificate validation failed")
+		require.Contains(t, err.Error(), "consenter server TLS certificate validation failed")
 
 		// Should succeed when expiration is ignored
 		err = validatePartyCertificates(partyConfig, true)
@@ -205,10 +205,13 @@ func TestValidatePartyCertificates_TLSKeyUsages(t *testing.T) {
 	bothUsagesCert := tlsCert(x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth)
 	serverCert := tlsCert(x509.ExtKeyUsageServerAuth)
 	clientCert := tlsCert(x509.ExtKeyUsageClientAuth)
-	expiredClientCert := generateTestTLSCert(t, tlsCACert, tlsCAKey, now.Add(-48*time.Hour), now.Add(-24*time.Hour),
+	// Expired now, but valid at its NotBefore, when its CA is valid too.
+	expiredClientCert := generateTestTLSCert(t, tlsCACert, tlsCAKey, now.Add(-12*time.Hour), now.Add(-1*time.Hour),
 		x509.ExtKeyUsageClientAuth)
 	otherCAClientCert := generateTestTLSCert(t, otherCACert, otherCAKey, now.Add(-24*time.Hour),
 		now.Add(365*24*time.Hour), x509.ExtKeyUsageClientAuth)
+	notYetValidClientCert := generateTestTLSCert(t, tlsCACert, tlsCAKey, now.Add(24*time.Hour), now.Add(365*24*time.Hour),
+		x509.ExtKeyUsageClientAuth)
 
 	// partyConfig gives the nodes of the given role the given TLS certificates, or every node when role is empty, and
 	// the other nodes one TLS certificate with both usages.
@@ -229,19 +232,22 @@ func TestValidatePartyCertificates_TLSKeyUsages(t *testing.T) {
 		}
 	}
 
+	// A config update after the genesis config is validated with ignoreExpiration: each certificate is verified at its
+	// NotBefore, and only a certificate that is not yet valid is rejected for its time.
 	for _, tc := range []struct {
-		name          string
-		role          string
-		serverTLSCert []byte
-		clientTLSCert []byte
-		expectedErr   string
+		name             string
+		role             string
+		serverTLSCert    []byte
+		clientTLSCert    []byte
+		ignoreExpiration bool
+		expectedErr      string
 	}{
 		{name: "one certificate with both usages", serverTLSCert: bothUsagesCert, clientTLSCert: bothUsagesCert},
 		{name: "separate server and client certificates", serverTLSCert: serverCert, clientTLSCert: clientCert},
 		{
 			name: "server certificate without server authentication", role: "router",
 			serverTLSCert: clientCert, clientTLSCert: clientCert,
-			expectedErr: "router TLS certificate validation failed",
+			expectedErr: "router server TLS certificate validation failed",
 		},
 		{
 			name: "client certificate without client authentication", role: "router",
@@ -251,6 +257,15 @@ func TestValidatePartyCertificates_TLSKeyUsages(t *testing.T) {
 		{
 			name: "expired client certificate", role: "batcher",
 			serverTLSCert: serverCert, clientTLSCert: expiredClientCert,
+			expectedErr: "batcher client TLS certificate validation failed",
+		},
+		{
+			name: "expired client certificate in a config update", role: "batcher",
+			serverTLSCert: serverCert, clientTLSCert: expiredClientCert, ignoreExpiration: true,
+		},
+		{
+			name: "not yet valid client certificate in a config update", role: "batcher",
+			serverTLSCert: serverCert, clientTLSCert: notYetValidClientCert, ignoreExpiration: true,
 			expectedErr: "batcher client TLS certificate validation failed",
 		},
 		{
@@ -270,7 +285,7 @@ func TestValidatePartyCertificates_TLSKeyUsages(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validatePartyCertificates(partyConfig(tc.role, tc.serverTLSCert, tc.clientTLSCert), false)
+			err := validatePartyCertificates(partyConfig(tc.role, tc.serverTLSCert, tc.clientTLSCert), tc.ignoreExpiration)
 			if tc.expectedErr == "" {
 				require.NoError(t, err)
 				return
