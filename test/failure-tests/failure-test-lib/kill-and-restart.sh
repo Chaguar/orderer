@@ -65,6 +65,18 @@ kill_and_restart() {
   set_node_files "$component" "$party" "$shard"
   local pid attempt
   pid=$(cat "$NODE_PID_FILE")
+  local key role
+  key=$(basename "$NODE_PID_FILE" .pid)
+  if [ "$component" = batcher ]; then
+    role=$(batcher_role "$party" "$shard")
+    if [ -n "$role" ]; then
+      runner_log "${name} is the ${role} of its shard"
+    fi
+  fi
+  # Its goroutines, and then its last reading, which is the last thing before the stop so that
+  # almost no txs pass between the reading and the stop
+  save_goroutine_dump "$key" "before-${mode}"
+  sample_node "$key"
   # While this file exists the runner took the node down on purpose (its content is how), so the
   # end of the run can tell a node the runner left down from one that died on its own
   mkdir -p "${TEST_DIR}/down"
@@ -81,6 +93,7 @@ kill_and_restart() {
       done
       if kill -0 "$pid" 2>/dev/null; then
         runner_log "Force killing ${name}"
+        save_goroutine_dump "$key" stop-hung
         echo "${name}" >> "${TEST_DIR}/force_kills"
         kill -9 "$pid" 2>/dev/null || true
       fi
@@ -113,9 +126,20 @@ kill_and_restart() {
     report_node_failure "${name} was restarted by the test but did not start again (${HEALTH_ERROR})"
     return
   fi
+  local healthy_at remaining
+  healthy_at=$(date +%s)
   runner_log "${name} UP and healthy (PID ${NODE_PID}), waiting ${RESTART_WAIT} seconds"
   console_event "${component} party ${party}${shard:+ shard ${shard}} back up (healthy)"
-  sleep "$RESTART_WAIT"
+  # Healthy only means the node started; an assembler must also have the height of the others
+  if [ "$component" = assembler ]; then
+    if ! wait_assembler_caught_up "$name" "$key"; then
+      return
+    fi
+  fi
+  remaining=$((RESTART_WAIT - ($(date +%s) - healthy_at)))
+  if [ "$remaining" -gt 0 ]; then
+    sleep "$remaining"
+  fi
 }
 
 # At the end of the run the failure runner is stopped, maybe in the middle of a kill, which leaves

@@ -37,6 +37,7 @@ run_failure_test() {
     stop_failure_runner
   fi
   restore_nodes_left_down
+  collect_final_node_data
   write_test_report
   exit "$TEST_RC"
 }

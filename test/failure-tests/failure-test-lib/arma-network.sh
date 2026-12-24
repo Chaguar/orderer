@@ -60,6 +60,10 @@ EOF
     sed "s|Location: /var/dec-trust.*|Location: ${data_dir}|; s|WALDir: /var/dec-trust.*|WALDir: ${data_dir}/wal|" \
       "$config_file" > "${config_file}.tmp"
     mv "${config_file}.tmp" "$config_file"
+    # Turn on the pprof endpoints of the operations server, for the goroutine dumps
+    awk '/^    Profile:/ { profile = 1 } profile && /Enabled: false/ { sub(/false/, "true"); profile = 0 } { print }' \
+      "$config_file" > "${config_file}.tmp"
+    mv "${config_file}.tmp" "$config_file"
     count=$((count + 1))
   done
   echo "Data paths set for ${count} node configs under ${TEST_DIR}/data"

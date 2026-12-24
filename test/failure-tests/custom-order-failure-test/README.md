@@ -82,6 +82,9 @@ the fully randomized test, which hit the same panic with seeds `19163133` and `2
 | `SUBMIT_DRAIN_SECONDS`         | `submit_drain_seconds`         | Max seconds to wait for the last txs after sending ends | `120`  | `120`             |
 | `FAILURE_MODES`                | `failure_modes`                | How nodes go down: `term` (graceful), `kill` (`kill -9`), `freeze` (`SIGSTOP`, then `SIGCONT`) | `term kill freeze` | same |
 | `FAILURE_RUNNER_SHORT_STOP_DURATION` | `failure_runner_short_stop_duration` | Shorter downtime used with each mode, below a primary's ~22s term change; `0` for none | `10` | `10` |
+| `RESOURCE_SAMPLE_INTERVAL`     | –                              | Seconds between readings of every node's memory, fds, goroutines and threads | `30` | `30` |
+| `CATCH_UP_TIMEOUT`             | –                              | Seconds a restarted assembler has to reach the height of the others, or the run fails | `120` | `120` |
+| `CATCH_UP_TOLERANCE`           | –                              | Blocks an assembler may be behind the others and still count as caught up | `10` | `10` |
 
 The failure runner is always enabled in this test.
 
@@ -91,6 +94,10 @@ The steps are the same as in the [deterministic failure test](../deterministic-f
 except step 4: the failure runner goes through the kills of `KILL_ORDER` one by one, keeping each node down
 for `FAILURE_RUNNER_STOP_DURATION`, and prints a status snapshot after each round of the order. The summary
 shows the order that ran.
+
+## What is read from the nodes
+
+The same as in the [deterministic failure test](../deterministic-failure-test/README.md#how-it-works): resources, goroutine dumps, delivery and the catch-up of assemblers.
 
 ## Results
 

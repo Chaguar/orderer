@@ -82,6 +82,20 @@ write_test_report() {
     nodes_note="not all alive, see the result below"
   fi
 
+  # Batchers killed as the primary or as a secondary of their shard, from the runner's log
+  local primary_kills secondary_kills
+  primary_kills=$(grep -c "is the primary of its shard" failure_runner.log 2>/dev/null) || primary_kills=0
+  secondary_kills=$(grep -c "is the secondary of its shard" failure_runner.log 2>/dev/null) || secondary_kills=0
+
+  # What was read from the nodes during the run
+  resource_growth_report
+  delivery_report
+  catch_up_report
+  local dump_count=0
+  if [ -d "${TEST_DIR}/goroutines" ]; then
+    dump_count=$(ls "${TEST_DIR}/goroutines" | wc -l | tr -d ' ')
+  fi
+
   # How the kills were done: the modes, and how many had the short downtime
   local modes_note="" mode mode_count short_count
   for mode in $FAILURE_MODES; do
@@ -128,7 +142,12 @@ write_test_report() {
     echo "Kills     : ${total_kills} total, see summary-kills.txt for the full report"
     echo "Modes     : ${modes_note}"
     echo "Reconnects: ${router_reconnects} router, ${assembler_reconnects} assembler"
+    echo "Batchers  : killed as the primary of their shard ${primary_kills}, as a secondary ${secondary_kills}"
     echo "Force kills: ${force_kills_note}"
+    echo "Catch-up  : ${CATCH_UP_NOTE}"
+    echo "Resources : ${RESOURCES_NOTE}"
+    echo "Delivery  : ${DELIVERY_NOTE}"
+    echo "Dumps     : ${dump_count} goroutine dumps in goroutine-dumps/"
     echo "Nodes     : ${nodes_note}"
     echo "Blocks    : ${blocks_note}"
     if [ -n "$EXTRA_SUMMARY" ]; then
@@ -138,6 +157,10 @@ write_test_report() {
     echo "$verdict_line"
   } > "${RESULTS_DIR}/summary.txt"
 
+  cp "${TEST_DIR}/resources.csv" "${TEST_DIR}/delivery.csv" "${TEST_DIR}/resource-growth.txt" "${TEST_DIR}/delivery-paths.txt" "$RESULTS_DIR/" 2>/dev/null || true
+  if [ -d "${TEST_DIR}/goroutines" ]; then
+    cp -r "${TEST_DIR}/goroutines" "${RESULTS_DIR}/goroutine-dumps" 2>/dev/null || true
+  fi
   cp submit.log failure_runner.log consenter*.log batcher*.log assembler*.log router*.log "${RESULTS_DIR}/logs/" 2>/dev/null || true
   gzip "${RESULTS_DIR}"/logs/*.log 2>/dev/null || true
   rm -f submit.log failure_runner.log consenter*.log batcher*.log assembler*.log router*.log

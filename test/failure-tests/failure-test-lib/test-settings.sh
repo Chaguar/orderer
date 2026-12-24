@@ -24,6 +24,14 @@ FAILURE_MODES=${FAILURE_MODES:-term kill freeze}
 # Every mode is also used with this shorter downtime (seconds), shorter than the ~22s a primary
 # needs for its term change, so a node comes back before it is replaced. 0 for no short downtime
 SHORT_STOP_DURATION=${FAILURE_RUNNER_SHORT_STOP_DURATION:-10}
+# Every this many seconds the monitor reads memory, fds, goroutines and threads of every node
+RESOURCE_SAMPLE_INTERVAL=${RESOURCE_SAMPLE_INTERVAL:-30}
+# A restarted assembler must reach the height of the other assemblers (within this many blocks, as
+# they keep growing) before the next kill, in this many seconds at most, or the run fails
+CATCH_UP_TOLERANCE=${CATCH_UP_TOLERANCE:-10}
+CATCH_UP_TIMEOUT=${CATCH_UP_TIMEOUT:-120}
+# The deterministic test alternates between killing the primary and a secondary of a shard, when true
+ROLE_AWARE_BATCHER_KILLS=${ROLE_AWARE_BATCHER_KILLS:-true}
 # Kills in one round over every node; the tests with another round length set it
 ROUND_KILLS=$((NUM_PARTIES * (3 + NUM_SHARDS)))
 

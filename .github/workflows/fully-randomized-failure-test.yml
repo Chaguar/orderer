@@ -182,6 +182,20 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+      - name: Upload node data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fully-randomized-failure-test-node-data-${{ github.run_number }}
+          path: |
+            test/failure-tests/test-results/resources.csv
+            test/failure-tests/test-results/resource-growth.txt
+            test/failure-tests/test-results/delivery.csv
+            test/failure-tests/test-results/delivery-paths.txt
+            test/failure-tests/test-results/goroutine-dumps/
+          retention-days: 30
+          if-no-files-found: ignore
+
       - name: Detect startup failure reason
         if: failure()
         id: failure_reason
