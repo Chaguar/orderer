@@ -354,14 +354,32 @@ func TestValidateSigningCAConsistency(t *testing.T) {
 			pinnedCA:      newCAPEM,
 			adminPinnedCA: oldCAPEM,
 			nodeCert:      newNode,
+			wantErrors:    []string{`the certificate of node OU "admin" is not one of the party's signing CA certificates`},
 		},
 		{
-			name:       "orderer OU pin missing from party CAs",
-			trustedCAs: bothCAs,
-			partyCAs:   [][]byte{newCAPEM},
-			pinnedCA:   oldCAPEM,
-			nodeCert:   oldNode,
-			wantErrors: []string{`the certificate of node OU "orderer" is not one of the party's signing CA certificates`},
+			name:          "admin and orderer OUs pin different party CAs",
+			trustedCAs:    bothCAs,
+			pinnedCA:      newCAPEM,
+			adminPinnedCA: oldCAPEM,
+			nodeCert:      newNode,
+		},
+		{
+			name:           "node OUs disabled: admin OU pin not checked",
+			trustedCAs:     bothCAs,
+			partyCAs:       [][]byte{newCAPEM},
+			pinnedCA:       newCAPEM,
+			adminPinnedCA:  oldCAPEM,
+			nodeCert:       newNode,
+			disableNodeOUs: true,
+		},
+		{
+			name:          "orderer OU pin missing from party CAs",
+			trustedCAs:    bothCAs,
+			partyCAs:      [][]byte{newCAPEM},
+			pinnedCA:      oldCAPEM,
+			adminPinnedCA: newCAPEM,
+			nodeCert:      oldNode,
+			wantErrors:    []string{`the certificate of node OU "orderer" is not one of the party's signing CA certificates`},
 		},
 		{
 			name:       "same CA with different PEM line endings",
@@ -419,24 +437,23 @@ func TestValidateSigningCAConsistency(t *testing.T) {
 			}
 			if tc.disableNodeOUs {
 				mspConfig.Admins = [][]byte{tc.nodeCert}
-			} else {
-				nodeOU := func(role string) *msp.FabricOUIdentifier {
-					pin := tc.pinnedCA
-					if role == "admin" && tc.adminPinnedCA != nil {
-						pin = tc.adminPinnedCA
-					}
-					return &msp.FabricOUIdentifier{
-						OrganizationalUnitIdentifier: role,
-						Certificate:                  pin,
-					}
+			}
+			nodeOU := func(role string) *msp.FabricOUIdentifier {
+				pin := tc.pinnedCA
+				if role == "admin" && tc.adminPinnedCA != nil {
+					pin = tc.adminPinnedCA
 				}
-				mspConfig.FabricNodeOus = &msp.FabricNodeOUs{
-					Enable:              true,
-					ClientOuIdentifier:  nodeOU("client"),
-					PeerOuIdentifier:    nodeOU("peer"),
-					AdminOuIdentifier:   nodeOU("admin"),
-					OrdererOuIdentifier: nodeOU("orderer"),
+				return &msp.FabricOUIdentifier{
+					OrganizationalUnitIdentifier: role,
+					Certificate:                  pin,
 				}
+			}
+			mspConfig.FabricNodeOus = &msp.FabricNodeOUs{
+				Enable:              !tc.disableNodeOUs,
+				ClientOuIdentifier:  nodeOU("client"),
+				PeerOuIdentifier:    nodeOU("peer"),
+				AdminOuIdentifier:   nodeOU("admin"),
+				OrdererOuIdentifier: nodeOU("orderer"),
 			}
 
 			rawMSP := &msp.MSPConfig{
