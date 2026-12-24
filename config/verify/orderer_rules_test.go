@@ -138,6 +138,17 @@ func TestValidateNewConfig_BFTParams(t *testing.T) {
 	require.Contains(t, err.Error(), "smartbft config validation failed")
 }
 
+func TestValidateNewConfig_NilBatchSize(t *testing.T) {
+	_, env, _, _, _, _, _ := setupOrdererRulesTest(t, 1)
+
+	env = updateSharedConfig(t, env, func(shared *ordererpb.SharedConfig) {
+		shared.BatchingConfig.BatchSize = nil
+	})
+
+	err := (&verify.DefaultOrdererRules{}).ValidateNewConfig(env, factory.GetDefault(), types.PartyID(1))
+	require.EqualError(t, err, "batch size differs between shared and orderer config")
+}
+
 func TestValidateNewConfig_InvalidRequestMaxBytes(t *testing.T) {
 	dir, _, currBundle, builder, proposer, signer, verifier := setupOrdererRulesTest(t, 1)
 
