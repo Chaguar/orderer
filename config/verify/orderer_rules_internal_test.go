@@ -356,7 +356,8 @@ func TestValidatePartyNodes(t *testing.T) {
 
 		p = party(1, 1)
 		p.BatchersConfig[0].NodeConfig = nil
-		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{p}), "batcher of party 1 in shard 1: missing node config")
+		require.EqualError(t, validatePartyNodes([]*ordererpb.PartyConfig{p}),
+			"batcher of party 1 in shard 1: missing node config")
 	})
 
 	t.Run("empty host", func(t *testing.T) {

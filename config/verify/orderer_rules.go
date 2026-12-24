@@ -555,7 +555,8 @@ func validatePartyNodes(parties []*ordererpb.PartyConfig) error {
 		if i == 0 {
 			shardIDs = partyShardIDs
 		} else if !slices.Equal(partyShardIDs, shardIDs) {
-			return fmt.Errorf("party %d has batchers in shards %v, but party %d has batchers in shards %v", party.PartyID, partyShardIDs, parties[0].PartyID, shardIDs)
+			return fmt.Errorf("party %d has batchers in shards %v, but party %d has batchers in shards %v",
+				party.PartyID, partyShardIDs, parties[0].PartyID, shardIDs)
 		}
 	}
 

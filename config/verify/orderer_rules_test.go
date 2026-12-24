@@ -586,8 +586,8 @@ func TestValidateNewConfig_InvalidPartyNode(t *testing.T) {
 	})
 
 	err := (&verify.DefaultOrdererRules{}).ValidateNewConfig(env, factory.GetDefault(), types.PartyID(1))
-	require.EqualError(t, err,
-		`invalid party nodes in shared config: batcher of party 2 in shard 1: invalid host "300.1.1.1": not a valid IPv4 address`)
+	require.EqualError(t, err, "invalid party nodes in shared config: "+
+		`batcher of party 2 in shard 1: invalid host "300.1.1.1": not a valid IPv4 address`)
 }
 
 func TestValidateTransition_RemoveAndAddSameParty(t *testing.T) {
