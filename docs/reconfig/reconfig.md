@@ -454,6 +454,9 @@ The mempool's size and submit timeout (`MemPoolMaxSize`, `SubmitTimeout`) are no
 block. They are in each batcher's local config (`Batcher` section of `local_config_batcher<S>.yaml`),
 and change only with a batcher restart.
 
+`RequestMaxBytes` and `AbsoluteMaxBytes` cannot exceed 99 MiB. A node does not start if its local
+`General.MaxRecvMsgSize` or `General.MaxSendMsgSize` is below the size it carries plus 1 MiB.
+
 **Sign:** majority of the orderer org admins.
 
 **Node behavior:**
@@ -829,7 +832,8 @@ default gRPC receive limit of gRPC-Go is 4 MiB.
 
 1. **Raise `RequestMaxBytes`** to the bound, both `BatchingConfig.RequestMaxBytes` and
    `SmartBFTConfig.RequestMaxBytes`, as in [5.2](#52-update-batching-parameters). Every batcher goes
-   to pending-admin and must be restarted.
+   to pending-admin and must be restarted. First check that the local message size limits of the
+   nodes allow the new bound.
 2. **Move each orderer org,** one party at a time, with the three config TXs of
    [5.5](#55-rotate-a-partys-ca-certificates). The new signing CA and TLS CA are ML-DSA CAs, and so
    are the keys of every certificate they issue: the party's nodes, admin and clients. Start the

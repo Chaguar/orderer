@@ -22,8 +22,8 @@ func CreateTestRouterLocalConfig() *config.NodeLocalConfig {
 				ClientAuthRequired: true,
 				ClientRootCAs:      []string{"path/to/client_root_cas.crt"},
 			},
-			MaxRecvMsgSize: 123456789,
-			MaxSendMsgSize: 6789,
+			MaxRecvMsgSize: 12345678,
+			MaxSendMsgSize: 6789000,
 			Bootstrap: config.Bootstrap{
 				Method: "block",
 				File:   "path/to/genesis-block",
@@ -63,7 +63,7 @@ func CreateTestBatcherLocalConfig() *config.NodeLocalConfig {
 				ClientAuthRequired: true,
 				ClientRootCAs:      []string{"path/to/client_root_cas.crt"},
 			},
-			MaxRecvMsgSize: 123456789,
+			MaxRecvMsgSize: 12345678,
 			MaxSendMsgSize: 6789,
 			Bootstrap: config.Bootstrap{
 				Method: "block",
@@ -96,7 +96,7 @@ func CreateTestConsensusLocalConfig() *config.NodeLocalConfig {
 				ClientAuthRequired: true,
 				ClientRootCAs:      []string{"path/to/client_root_cas.crt"},
 			},
-			MaxRecvMsgSize: 123456789,
+			MaxRecvMsgSize: 12345678,
 			MaxSendMsgSize: 6789,
 			Bootstrap: config.Bootstrap{
 				Method: "block",
@@ -129,7 +129,7 @@ func CreateTestAssemblerLocalConfig() *config.NodeLocalConfig {
 				ClientAuthRequired: true,
 				ClientRootCAs:      []string{"path/to/client_root_cas.crt"},
 			},
-			MaxRecvMsgSize: 123456789,
+			MaxRecvMsgSize: 12345678,
 			MaxSendMsgSize: 6789,
 			Bootstrap: config.Bootstrap{
 				Method: "block",

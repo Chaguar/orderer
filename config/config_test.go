@@ -144,6 +144,12 @@ func TestConfigurationCheckIfRouterNodeExistsInSharedConfig(t *testing.T) {
 	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = 1000
 	err = fullConfig.CheckIfRouterNodeExistsInSharedConfig(localSignCert)
 	require.ErrorContains(t, err, "General.MaxRecvMsgSize 1000 of the router of party 1 is smaller than RequestMaxBytes")
+
+	// MaxRecvMsgSize equal to RequestMaxBytes leaves no margin, expect for error
+	requestMaxBytes := fullConfig.SharedConfig.BatchingConfig.RequestMaxBytes
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = int32(requestMaxBytes)
+	err = fullConfig.CheckIfRouterNodeExistsInSharedConfig(localSignCert)
+	require.ErrorContains(t, err, "of the router of party 1 is smaller than RequestMaxBytes")
 	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = maxRecvMsgSize
 
 	// remove router config from party1
@@ -206,6 +212,20 @@ func TestConfigurationCheckIfBatcherNodeExistsInSharedConfig(t *testing.T) {
 	err = fullConfig.CheckIfBatcherNodeExistsInSharedConfig(localSignCert)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "certificate mismatch")
+
+	// MaxRecvMsgSize smaller than RequestMaxBytes cuts requests the shared config allows, expect for error
+	maxRecvMsgSize := fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = 1000
+	err = fullConfig.CheckIfBatcherNodeExistsInSharedConfig(localSignCert)
+	require.ErrorContains(t, err, "General.MaxRecvMsgSize 1000 of the batcher of party 1 is smaller than RequestMaxBytes")
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = maxRecvMsgSize
+
+	// MaxSendMsgSize smaller than AbsoluteMaxBytes cannot send the largest batches, expect for error
+	maxSendMsgSize := fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize = 1000
+	err = fullConfig.CheckIfBatcherNodeExistsInSharedConfig(localSignCert)
+	require.ErrorContains(t, err, "General.MaxSendMsgSize 1000 of the batcher of party 1 is smaller than AbsoluteMaxBytes")
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize = maxSendMsgSize
 
 	// remove shard1 from shared config, expect for error
 	fullConfig.SharedConfig.PartiesConfig[0].BatchersConfig = fullConfig.SharedConfig.PartiesConfig[0].BatchersConfig[1:]
@@ -273,6 +293,26 @@ func TestConfigurationCheckIfConsenterNodeExistsInSharedConfig(t *testing.T) {
 	err = fullConfig.CheckIfConsenterNodeExistsInSharedConfig(localSignCert)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "sign certificate mismatch")
+
+	// MaxRecvMsgSize smaller than RequestBatchMaxBytes + RequestMaxBytes cuts the largest proposals, expect for error
+	maxRecvMsgSize := fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = 1000
+	err = fullConfig.CheckIfConsenterNodeExistsInSharedConfig(localSignCert)
+	require.ErrorContains(t, err, "General.MaxRecvMsgSize 1000 of the consenter of party 1 is smaller than RequestBatchMaxBytes")
+
+	// MaxRecvMsgSize without room for the config TX copy in the proposal, expect for error
+	requestBatchMaxBytes := fullConfig.SharedConfig.ConsensusConfig.SmartBFTConfig.RequestBatchMaxBytes
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = int32(requestBatchMaxBytes + 1024*1024)
+	err = fullConfig.CheckIfConsenterNodeExistsInSharedConfig(localSignCert)
+	require.ErrorContains(t, err, "of the consenter of party 1 is smaller than RequestBatchMaxBytes + RequestMaxBytes")
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxRecvMsgSize = maxRecvMsgSize
+
+	// MaxSendMsgSize smaller than RequestBatchMaxBytes + RequestMaxBytes cannot send the largest proposals, expect for error
+	maxSendMsgSize := fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize = 1000
+	err = fullConfig.CheckIfConsenterNodeExistsInSharedConfig(localSignCert)
+	require.ErrorContains(t, err, "General.MaxSendMsgSize 1000 of the consenter of party 1 is smaller than RequestBatchMaxBytes")
+	fullConfig.LocalConfig.NodeLocalConfig.GeneralConfig.MaxSendMsgSize = maxSendMsgSize
 
 	// remove consenter config from party1
 	fullConfig.SharedConfig.PartiesConfig[0].ConsenterConfig = nil
@@ -1126,6 +1166,16 @@ func TestExtractNodeConfigMaxMsgSizes(t *testing.T) {
 	assemblerConfig := fullConfig.ExtractAssemblerConfig(genesisBlock)
 	require.Equal(t, 1234567, assemblerConfig.MaxRecvMsgSize)
 	require.Equal(t, 100*1024*1024, assemblerConfig.MaxSendMsgSize)
+
+	fullConfig, genesisBlock = readConfig("batcher1")
+	batcherConfig := fullConfig.ExtractBatcherConfig(genesisBlock)
+	require.Equal(t, 1234567, batcherConfig.MaxRecvMsgSize)
+	require.Equal(t, 100*1024*1024, batcherConfig.MaxSendMsgSize)
+
+	fullConfig, genesisBlock = readConfig("consenter")
+	consenterConfig := fullConfig.ExtractConsenterConfig(genesisBlock)
+	require.Equal(t, 1234567, consenterConfig.MaxRecvMsgSize)
+	require.Equal(t, 100*1024*1024, consenterConfig.MaxSendMsgSize)
 }
 
 // requireExpiresWithItsCertificate checks that the access control expires the identity of the signer
