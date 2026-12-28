@@ -294,6 +294,8 @@ func createConsenter(logger *flogging.FabricLogger) *consensus.Consenter {
 	consenter := &consensus.Consenter{
 		Logger: logger,
 		DB:     &mocks.FakeBatchAttestationDB{},
+		// The tests that do not set decision times then never age a hole.
+		HoleAge: time.Hour,
 	}
 
 	return consenter

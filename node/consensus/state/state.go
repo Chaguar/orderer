@@ -99,9 +99,9 @@ type State struct {
 	// unset, and is not encoded.
 	Timestamp time.Time
 	// PruneDecision is the decision at or below which every committed batch is pruned: the prune point of
-	// each <shard, primary> is above every seq it committed in those decisions. It never decreases. The
-	// committed batches that are not pruned yet are all in the decisions after it, so a restarting consenter
-	// only needs to replay those.
+	// each <shard, primary> is above every seq it committed in those decisions, and every batch committed after
+	// it is at or above the prune point of its <shard, primary>. It never decreases. The committed batches that
+	// are not pruned yet are all in the decisions after it, so a restarting consenter only needs to replay those.
 	PruneDecision types.DecisionNum
 }
 
@@ -350,9 +350,16 @@ func PrimaryIndex(shard types.ShardID, term uint64, n int) int {
 // Process applies the control events of a decision to the state and returns the next state, the batch
 // attestation fragments that reached the threshold, and the config requests. ts is the agreed time of the
 // decision, recorded in the next state. parties are the party IDs of the config in force, sorted by party
-// ID; the thresholds are derived from their number.
+// ID; the thresholds are derived from their number. committedConflicts are the BAFs of the decision whose
+// <shard, primary, seq> already committed with another digest, which DetectCommittedEquivocation takes as
+// evidence.
 func (s *State) Process(
-	l *flogging.FabricLogger, configSeq types.ConfigSequence, ts time.Time, parties []types.PartyID, ces ...ControlEvent,
+	l *flogging.FabricLogger,
+	configSeq types.ConfigSequence,
+	ts time.Time,
+	parties []types.PartyID,
+	committedConflicts []types.BatchAttestationFragment,
+	ces ...ControlEvent,
 ) (*State, []types.BatchAttestationFragment, []*ConfigRequest) {
 	f, threshold, _ := utils.ComputeFTQ(uint16(len(parties)))
 
@@ -366,6 +373,7 @@ func (s *State) Process(
 	nextState.CollectAndDeduplicateEvents(l, filteredCEs...)
 	nextState.CollectAssemblerReports(l, filteredCEs...)
 	nextState.DetectEquivocation(l, parties)
+	nextState.DetectCommittedEquivocation(l, parties, committedConflicts)
 	nextState.PrimaryRotateDueToComplaints(l, threshold)
 	nextState.CleanupOldComplaints(l)
 
@@ -798,7 +806,7 @@ func (s *State) FilterPendingEventsWithDiffConfigSeq(configSeq types.ConfigSeque
 // It runs over s.Pending, which CollectAndDeduplicateEvents (the preceding step) has already
 // populated with this round's incoming BAFs. It therefore only sees BAFs still pending — not ones
 // from prior rounds that already reached the f+1 threshold and were committed to the
-// BatchAttestationDB.
+// BatchAttestationDB; DetectCommittedEquivocation, the rule after it, covers those.
 //
 // Inputs it reads:
 //   - s.Pending: the BAFs to inspect, grouped by batchKey and digest. Only BAFs with Signer != Primary
@@ -879,6 +887,39 @@ func (s *State) DetectEquivocation(l *flogging.FabricLogger, parties []types.Par
 				}
 			}
 		}
+	}
+}
+
+// DetectCommittedEquivocation rotates the shard of each BAF in committedConflicts, the BAFs of this decision
+// whose <shard, primary, seq> already committed with another digest. A BAF signed by a secondary carries the
+// primary's verified signature, so it proves the primary signed two batches for one seq; a BAF the primary
+// signed itself is ignored. It rotates the shard only while the equivocator is its primary, and each rotation
+// gives the shard another primary, so a shard rotates at most once per decision, also when DetectEquivocation
+// already rotated it. parties are the party IDs of the config in force, sorted by party ID.
+func (s *State) DetectCommittedEquivocation(
+	l *flogging.FabricLogger, parties []types.PartyID, committedConflicts []types.BatchAttestationFragment,
+) {
+	for _, baf := range committedConflicts {
+		if baf.Signer() == baf.Primary() {
+			l.Debugf("Ignoring a committed-seq equivocation BAF that its primary signed itself; %s", baf.String())
+			continue
+		}
+		i, exists := shardExists(baf.Shard(), s.Shards)
+		if !exists {
+			l.Debugf("Ignoring a committed-seq equivocation BAF of an unknown shard; %s", baf.String())
+			continue
+		}
+		term := s.Shards[i].Term
+		if primary := parties[PrimaryIndex(baf.Shard(), term, len(parties))]; baf.Primary() != primary {
+			l.Debugf("Ignoring a committed-seq equivocation BAF: party %d is not the primary (%d) of shard %d in term %d; %s",
+				baf.Primary(), primary, baf.Shard(), term, baf.String())
+			continue
+		}
+
+		l.Warnf("Detected equivocation: primary %d of shard %d signed digest %x for sequence %d, which already "+
+			"committed with another digest. Rotating the primary (term %d -> %d)",
+			baf.Primary(), baf.Shard(), baf.Digest(), baf.Seq(), term, term+1)
+		s.Shards[i].Term++
 	}
 }
 

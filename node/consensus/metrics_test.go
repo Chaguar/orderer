@@ -8,6 +8,7 @@ package consensus
 
 import (
 	"testing"
+	"time"
 
 	"github.com/Chaguar/common/protoutil"
 	"github.com/Chaguar/orderer/common/monitoring"
@@ -64,7 +65,8 @@ func TestDeliverCountsDecisionSize(t *testing.T) {
 
 	proposal := smartbft_types.Proposal{
 		Header: (&state.Header{
-			State:                        &state.State{},
+			// A decision always has a time, so its state is not empty and survives serialization.
+			State:                        &state.State{Timestamp: time.Unix(1, 0)},
 			Num:                          1,
 			DecisionNumOfLastConfigBlock: 0,
 		}).Serialize(),
