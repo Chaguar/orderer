@@ -356,6 +356,9 @@ func (w *WriteAheadLogFile) Close() error {
 		}
 
 		w.logFile = nil
+	} else if w.dirFile != nil && !w.readMode {
+		// A failed file switch closed the writer, but the directory still needs closing.
+		errF = os.ErrClosed
 	}
 
 	w.headerBuff = nil
@@ -430,6 +433,10 @@ func (w *WriteAheadLogFile) append(record *protos.LogRecord) error {
 
 	if w.readMode {
 		return ErrReadOnly
+	}
+
+	if w.logFile == nil {
+		return os.ErrClosed
 	}
 
 	buf := make([]byte, 0, w.bufferSizeBytes)
@@ -544,6 +551,10 @@ FileLoop:
 			return nil, err
 		}
 		if (i != 0) && (r.CRC() != w.crc) {
+			if closeErr := r.Close(); closeErr != nil {
+				return nil, errors.Join(ErrCRC, closeErr)
+			}
+
 			return nil, ErrCRC
 		}
 
@@ -634,6 +645,10 @@ func (w *WriteAheadLogFile) truncateAndCloseLogFile() error {
 
 	offset, err := w.logFile.Seek(0, io.SeekCurrent)
 	if err != nil {
+		if closeErr := w.logFile.Close(); closeErr != nil {
+			return errors.Join(err, closeErr)
+		}
+
 		return err
 	}
 
@@ -656,7 +671,9 @@ func (w *WriteAheadLogFile) switchFiles() error {
 		return ErrReadOnly
 	}
 
-	if err = w.truncateAndCloseLogFile(); err != nil {
+	err = w.truncateAndCloseLogFile()
+	w.logFile = nil
+	if err != nil {
 		w.logger.Errorf("Failed to truncateAndCloseLogFile: %s", err)
 
 		return err
@@ -833,21 +850,24 @@ func InitializeAndReadAll(
 		initialState, err = writeAheadLog.ReadAll()
 		if err != nil {
 			if !errors.Is(err, io.ErrUnexpectedEOF) {
-				return nil, nil, fmt.Errorf("Cannot read initial state from Write-Ahead-Log: %w", err)
+				return nil, nil, closeOnFailure(writeAheadLog, fmt.Errorf("Cannot read initial state from Write-Ahead-Log: %w", err))
 			}
 
 			logger.Infof("Received io.ErrUnexpectedEOF, trying to repair Write-Ahead-Log at dir: %s", walDir)
 
 			err = Repair(logger, walDir)
 			if err != nil {
-				return nil, nil, fmt.Errorf("Cannot repair Write-Ahead-Log: %w", err)
+				return nil, nil, closeOnFailure(writeAheadLog, fmt.Errorf("Cannot repair Write-Ahead-Log: %w", err))
 			}
 
 			logger.Infof("Reading Write-Ahead-Log initial state after repair")
 
 			initialState, err = writeAheadLog.ReadAll()
 			if err != nil {
-				return nil, nil, fmt.Errorf("Cannot initial state from Write-Ahead-Log, after repair: %w", err)
+				return nil, nil, closeOnFailure(
+					writeAheadLog,
+					fmt.Errorf("Cannot initial state from Write-Ahead-Log, after repair: %w", err),
+				)
 			}
 		}
 	}
@@ -855,4 +875,14 @@ func InitializeAndReadAll(
 	logger.Infof("Write-Ahead-Log initialized successfully, initial state contains %d entries", len(initialState))
 
 	return writeAheadLog, initialState, err
+}
+
+// closeOnFailure closes a WAL that InitializeAndReadAll opened but fails to return, so that its descriptors aren't
+// left open, and returns err together with any error from closing it.
+func closeOnFailure(writeAheadLog *WriteAheadLogFile, err error) error {
+	if closeErr := writeAheadLog.Close(); closeErr != nil {
+		return errors.Join(err, closeErr)
+	}
+
+	return err
 }
