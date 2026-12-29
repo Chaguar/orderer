@@ -124,7 +124,7 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 	}
 
 	// 2.
-	if sharedConfig.BatchingConfig.BatchSize.AbsoluteMaxBytes > maxBatchingBytes {
+	if sharedConfig.BatchingConfig.GetBatchSize().GetAbsoluteMaxBytes() > maxBatchingBytes {
 		return fmt.Errorf("BatchSize AbsoluteMaxBytes must not exceed %d", maxBatchingBytes)
 	}
 	if sharedConfig.BatchingConfig.GetBatchSize().GetAbsoluteMaxBytes() != ordererConfig.BatchSize().AbsoluteMaxBytes {
