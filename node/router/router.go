@@ -417,7 +417,7 @@ func (r *Router) Broadcast(stream orderer.AtomicBroadcast_BroadcastServer) error
 		r.logger.Infof("Client connected: %s", clientAddr)
 	}
 	if clientCert := utils.ExtractCertificateFromContext(stream.Context()); clientCert != nil {
-		r.logger.Infof("Client's certificate: \n%s", utils.CertificateToString(clientCert))
+		r.logger.Debugf("Client's certificate: \n%s", utils.CertificateToString(clientCert))
 	}
 
 	r.metrics.activeBroadcastStreams.Add(1)
@@ -557,7 +557,7 @@ func (r *Router) initRand() *rand2.Rand {
 func (r *Router) getShardRouterAndReqID(req *protos.Request) ([]byte, *ShardRouter) {
 	shardIndex, reqID := r.mapper.Map(req.Payload)
 	shardId := r.shardIDs[shardIndex]
-	r.logger.Debugf("request %x is mapped to shard %d", req.Payload, shardId)
+	r.logger.Debugf("request %x is mapped to shard %d", reqID, shardId)
 	shardRouter, exists := r.shardRouters[shardId]
 	if !exists {
 		r.logger.Panicf("Mapped request %d to a non existent shard", shardId)
@@ -584,7 +584,7 @@ func (r *Router) Submit(ctx context.Context, request *protos.Request) (*protos.S
 	tr.request.ConfigSeq = r.configSeq
 	shardRouter.Forward(tr)
 
-	r.logger.Debugf("Forwarded request %x", request.Payload)
+	r.logger.Debugf("Forwarded request %x", reqID)
 
 	var response Response
 	select {

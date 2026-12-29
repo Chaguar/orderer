@@ -670,7 +670,7 @@ func (c *Consensus) verifyProposalRequests(requests arma_types.BatchedRequests, 
 	for _, rawReq := range requests {
 		configSeq, isBAF, err := c.getReqConfigSeq(rawReq)
 		if err != nil {
-			return nil, fmt.Errorf("invalid request %s: %w", rawReq, err)
+			return nil, fmt.Errorf("invalid request of %d bytes: %w", len(rawReq), err)
 		}
 		// Only requests that affect the computed state are verified here: those at the current config
 		// sequence, and BAFs any number of configs behind (which consensus surfaces for revival). A
@@ -681,7 +681,7 @@ func (c *Consensus) verifyProposalRequests(requests arma_types.BatchedRequests, 
 		var reqInfo smartbft_types.RequestInfo
 		if configSeq == verificationSeq || (isBAF && configSeq < verificationSeq) {
 			if reqInfo, _, err = c.verifyProposalCE(rawReq, proposalNum); err != nil {
-				return nil, fmt.Errorf("invalid request %s: %w", rawReq, err)
+				return nil, fmt.Errorf("invalid request %s: %w", c.RequestID(rawReq).ID, err)
 			}
 		} else {
 			reqInfo = c.RequestID(rawReq)

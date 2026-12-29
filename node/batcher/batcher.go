@@ -36,6 +36,7 @@ import (
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/hyperledger/fabric-protos-go-apiv2/orderer"
+	"go.uber.org/zap/zapcore"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -522,8 +523,6 @@ func (b *Batcher) Submit(ctx context.Context, req *protos.Request) (*protos.Subm
 		return nil, err
 	}
 
-	b.logger.Debugf("Received request %x", req.Payload)
-
 	fields.role.Metrics.routerTxsTotal.Add(1)
 
 	// Make sure batched requests contain only bytes of Envelope, not Request.
@@ -531,6 +530,11 @@ func (b *Batcher) Submit(ctx context.Context, req *protos.Request) (*protos.Subm
 	rawReq, err := proto.Marshal(&common.Envelope{Payload: req.Payload, Signature: req.Signature})
 	if err != nil {
 		b.logger.Panicf("Failed marshaling request: %v", err)
+	}
+
+	// The request ID is a hash of the request, so it is computed only when it is logged
+	if b.logger.IsEnabledFor(zapcore.DebugLevel) {
+		b.logger.Debugf("Received request %s", fields.verifier.RequestID(rawReq))
 	}
 
 	var resp protos.SubmitResponse
