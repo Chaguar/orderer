@@ -36,6 +36,7 @@ EOF
       SUBMIT_END=early
       break
     fi
+    sample_all_nodes_if_due
     if [ -f "${TEST_DIR}/snapshot_request" ]; then
       print_snapshot "$(cat "${TEST_DIR}/snapshot_request")"
       rm -f "${TEST_DIR}/snapshot_request"

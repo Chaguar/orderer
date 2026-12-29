@@ -12,6 +12,7 @@ run_failure_test() {
   STOP_SIGNAL="${TEST_DIR}/failure_runner_stop_signal"
 
   print_test_configuration
+  build_failure_plan
   remove_leftovers_of_previous_run
   generate_network_config
   start_arma_network
@@ -35,6 +36,8 @@ run_failure_test() {
     echo "Stopping failure runner"
     stop_failure_runner
   fi
+  restore_nodes_left_down
+  collect_final_node_data
   write_test_report
   exit "$TEST_RC"
 }

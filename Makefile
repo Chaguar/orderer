@@ -234,6 +234,9 @@ FAILURE_RUNNER_STOP_DURATION  ?= 30
 FAILURE_RUNNER_RESTART_WAIT   ?= 30
 # How long submit keeps verifying after it finished sending (deadline, not delay)
 SUBMIT_DRAIN_SECONDS          ?= 120
+# How nodes are taken down (term, kill, freeze), and the shorter downtime used with each mode (0 for none)
+FAILURE_MODES                 ?= term kill freeze
+FAILURE_RUNNER_SHORT_STOP_DURATION ?= 10
 # Grace period before the failure runner's first kill
 FAILURE_RUNNER_START_DELAY    ?= 10
 
@@ -249,6 +252,8 @@ deterministic-failure-test: binary
 	FAILURE_RUNNER_STOP_DURATION=$(FAILURE_RUNNER_STOP_DURATION) \
 	FAILURE_RUNNER_RESTART_WAIT=$(FAILURE_RUNNER_RESTART_WAIT) \
 	SUBMIT_DRAIN_SECONDS=$(SUBMIT_DRAIN_SECONDS) \
+	FAILURE_MODES="$(FAILURE_MODES)" \
+	FAILURE_RUNNER_SHORT_STOP_DURATION=$(FAILURE_RUNNER_SHORT_STOP_DURATION) \
 	FAILURE_RUNNER_START_DELAY=$(FAILURE_RUNNER_START_DELAY) \
 	test/failure-tests/deterministic-failure-test/deterministic-failure-test.sh
 
@@ -264,6 +269,8 @@ fully-randomized-failure-test: binary
 	FAILURE_RUNNER_STOP_DURATION=$(FAILURE_RUNNER_STOP_DURATION) \
 	FAILURE_RUNNER_RESTART_WAIT=$(FAILURE_RUNNER_RESTART_WAIT) \
 	SUBMIT_DRAIN_SECONDS=$(SUBMIT_DRAIN_SECONDS) \
+	FAILURE_MODES="$(FAILURE_MODES)" \
+	FAILURE_RUNNER_SHORT_STOP_DURATION=$(FAILURE_RUNNER_SHORT_STOP_DURATION) \
 	FAILURE_RUNNER_START_DELAY=$(FAILURE_RUNNER_START_DELAY) \
 	RANDOM_SEED=$(RANDOM_SEED) \
 	test/failure-tests/fully-randomized-failure-test/fully-randomized-failure-test.sh
@@ -279,6 +286,8 @@ custom-order-failure-test: binary
 	FAILURE_RUNNER_STOP_DURATION=$(FAILURE_RUNNER_STOP_DURATION) \
 	FAILURE_RUNNER_RESTART_WAIT=$(FAILURE_RUNNER_RESTART_WAIT) \
 	SUBMIT_DRAIN_SECONDS=$(SUBMIT_DRAIN_SECONDS) \
+	FAILURE_MODES="$(FAILURE_MODES)" \
+	FAILURE_RUNNER_SHORT_STOP_DURATION=$(FAILURE_RUNNER_SHORT_STOP_DURATION) \
 	FAILURE_RUNNER_START_DELAY=$(FAILURE_RUNNER_START_DELAY) \
 	KILL_ORDER="$(KILL_ORDER)" \
 	test/failure-tests/custom-order-failure-test/custom-order-failure-test.sh
