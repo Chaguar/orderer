@@ -110,7 +110,7 @@ func createConsensusNodesAndGRPCServers(t *testing.T, dir string, parties []type
 		require.NoError(t, err)
 		require.NotNil(t, signer)
 		consenterLogger := testutil.CreateLogger(t, int(i))
-		server := node_utils.CreateGRPCConsensus(consenterConfig)
+		server := node_utils.CreateGRPCConsensus(consenterConfig, consenterLogger)
 		servers = append(servers, server)
 		consensus := consensus_node.CreateConsensus(consenterConfig, configContent, nodeLastConfigBlock, consenterLogger, make(chan struct{}), signer, &policy.DefaultConfigUpdateProposer{})
 		consensus.Net = server

@@ -130,7 +130,7 @@ func (b *Batcher) StartBatcherService() {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 
-	srv := node_utils.CreateGRPCBatcher(b.config)
+	srv := node_utils.CreateGRPCBatcher(b.config, b.logger)
 	b.Net = srv
 
 	protos.RegisterRequestTransmitServer(srv.Server(), b)

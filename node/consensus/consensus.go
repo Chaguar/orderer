@@ -236,7 +236,7 @@ func (c *Consensus) StartConsensusService() {
 
 // startConsensusService creates the consensus gRPC server and starts it. It must be called with c.lock held.
 func (c *Consensus) startConsensusService() {
-	srv := node_utils.CreateGRPCConsensus(c.Config)
+	srv := node_utils.CreateGRPCConsensus(c.Config, c.Logger)
 	c.Net = srv
 
 	protos.RegisterConsensusServer(srv.Server(), c)

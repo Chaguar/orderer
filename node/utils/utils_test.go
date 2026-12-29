@@ -161,7 +161,7 @@ func TestCreateGRPCRouterMaxMsgSizes(t *testing.T) {
 		ListenAddress:  "127.0.0.1:0",
 		MaxRecvMsgSize: 1000,
 		MaxSendMsgSize: 500,
-	})
+	}, flogging.MustGetLogger("test.grpc_server"))
 	requireMaxMsgSizes(t, srv)
 }
 
@@ -170,7 +170,7 @@ func TestCreateGRPCAssemblerMaxMsgSizes(t *testing.T) {
 		ListenAddress:  "127.0.0.1:0",
 		MaxRecvMsgSize: 1000,
 		MaxSendMsgSize: 500,
-	})
+	}, flogging.MustGetLogger("test.grpc_server"))
 	requireMaxMsgSizes(t, srv)
 }
 

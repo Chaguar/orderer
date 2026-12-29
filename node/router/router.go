@@ -266,7 +266,7 @@ func (r *Router) StartRouterService() {
 	r.lock.Lock()
 	defer r.lock.Unlock()
 
-	srv := node_utils.CreateGRPCRouter(r.routerNodeConfig)
+	srv := node_utils.CreateGRPCRouter(r.routerNodeConfig, r.logger)
 	r.net = srv
 
 	protos.RegisterRequestTransmitServer(srv.Server(), r)

@@ -343,13 +343,13 @@ func TestRunNodesAndGetResponseFromOperationEndpoints(t *testing.T) {
 	batcherLogSpecURL := testutil.CaptureArmaNodeLogSpecServiceURL(t, batcherToTest)
 	logSpecRe := regexp.MustCompile(`^\{\s*"spec"\s*:\s*"([^"]*)"\s*\}`)
 
-	// The batcher and the consenter put msp.identity=error in front of General.LogSpec.
+	// Every node puts grpc=error in front of General.LogSpec, and the batcher and the consenter also msp.identity=error.
 	require.Eventually(t, func() bool {
 		logSpec := testutil.FetchLogSpecValue(t, logSpecRe, batcherLogSpecURL)
 		if logSpec == nil {
 			return false
 		}
-		if logSpec.Spec == "msp.identity=error:info" {
+		if logSpec.Spec == "grpc=error:msp.identity=error:info" {
 			return true
 		}
 		return false
@@ -368,7 +368,7 @@ func TestRunNodesAndGetResponseFromOperationEndpoints(t *testing.T) {
 		if logSpec == nil {
 			return false
 		}
-		if logSpec.Spec == "msp.identity=error:info" {
+		if logSpec.Spec == "grpc=error:msp.identity=error:info" {
 			return true
 		}
 		return false
@@ -413,7 +413,7 @@ func TestRunNodesAndGetResponseFromOperationEndpoints(t *testing.T) {
 		if logSpec == nil {
 			return false
 		}
-		if logSpec.Spec == "info" {
+		if logSpec.Spec == "grpc=error:info" {
 			return true
 		}
 		return false
@@ -433,7 +433,7 @@ func TestRunNodesAndGetResponseFromOperationEndpoints(t *testing.T) {
 		if logSpec == nil {
 			return false
 		}
-		if logSpec.Spec == "info" {
+		if logSpec.Spec == "grpc=error:info" {
 			return true
 		}
 		return false
@@ -709,13 +709,13 @@ func TestNodesApplyLocalLogSpecAtStartup(t *testing.T) {
 		"local_config_consenter.yaml": "Consensus1=info:info",
 		"local_config_assembler.yaml": "Assembler1=info:info",
 	}
-	// The batcher and the consenter put msp.identity=error in front of General.LogSpec, and a node reports its spec
-	// with the loggers sorted and the default level last.
+	// Every node puts grpc=error in front of General.LogSpec, the batcher and the consenter also msp.identity=error,
+	// and a node reports its spec with the loggers sorted and the default level last.
 	expectedLogSpecs := map[string]string{
-		"local_config_router.yaml":    "Router1=info:info",
-		"local_config_batcher1.yaml":  "Batcher1Shard1=info:msp.identity=error:info",
-		"local_config_consenter.yaml": "Consensus1=info:msp.identity=error:info",
-		"local_config_assembler.yaml": "Assembler1=info:info",
+		"local_config_router.yaml":    "Router1=info:grpc=error:info",
+		"local_config_batcher1.yaml":  "Batcher1Shard1=info:grpc=error:msp.identity=error:info",
+		"local_config_consenter.yaml": "Consensus1=info:grpc=error:msp.identity=error:info",
+		"local_config_assembler.yaml": "Assembler1=info:grpc=error:info",
 	}
 	require.Len(t, netInfo, len(logSpecs))
 	for file, spec := range logSpecs {
@@ -740,5 +740,8 @@ func TestNodesApplyLocalLogSpecAtStartup(t *testing.T) {
 
 		require.NotNil(t, spec)
 		assert.Equal(t, expectedLogSpecs[file], spec.Spec)
+
+		// With grpc=error, gRPC's info lines (connection setup) and warn lines (failed connection attempts) are not logged.
+		assert.NotRegexp(t, `(INFO|WARN).*\[grpc\]`, string(node.RunInfo.Session.Err.Contents()), file)
 	}
 }

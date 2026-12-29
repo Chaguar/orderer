@@ -59,7 +59,7 @@ func ListenAddressForNode(endpointType ServerEndpointType, listenAddress string)
 	return net.JoinHostPort(listenAddress, fmt.Sprintf("%d", port))
 }
 
-func CreateGRPCRouter(conf *config.RouterNodeConfig) *comm.GRPCServer {
+func CreateGRPCRouter(conf *config.RouterNodeConfig, logger *flogging.FabricLogger) *comm.GRPCServer {
 	srv, err := comm.NewGRPCServer(ListenAddressForNode(RouterListenType, conf.ListenAddress), comm.ServerConfig{
 		KaOpts: serverKeepalive(),
 		SecOpts: comm.SecureOptions{
@@ -73,13 +73,13 @@ func CreateGRPCRouter(conf *config.RouterNodeConfig) *comm.GRPCServer {
 		MaxSendMsgSize: conf.MaxSendMsgSize,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed running gRPC service for Router%d: %v", conf.PartyID, err)
+		logger.Errorf("failed running gRPC service for Router%d: %v", conf.PartyID, err)
 		os.Exit(1)
 	}
 	return srv
 }
 
-func CreateGRPCConsensus(conf *config.ConsenterNodeConfig) *comm.GRPCServer {
+func CreateGRPCConsensus(conf *config.ConsenterNodeConfig, logger *flogging.FabricLogger) *comm.GRPCServer {
 	srv, err := comm.NewGRPCServer(ListenAddressForNode(ConsensusListenType, conf.ListenAddress), comm.ServerConfig{
 		KaOpts: serverKeepalive(),
 		SecOpts: comm.SecureOptions{
@@ -92,13 +92,13 @@ func CreateGRPCConsensus(conf *config.ConsenterNodeConfig) *comm.GRPCServer {
 		},
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed running gRPC service for Consensus%d: %v", conf.PartyId, err)
+		logger.Errorf("failed running gRPC service for Consensus%d: %v", conf.PartyId, err)
 		os.Exit(1)
 	}
 	return srv
 }
 
-func CreateGRPCAssembler(conf *config.AssemblerNodeConfig) *comm.GRPCServer {
+func CreateGRPCAssembler(conf *config.AssemblerNodeConfig, logger *flogging.FabricLogger) *comm.GRPCServer {
 	srv, err := comm.NewGRPCServer(ListenAddressForNode(AssemblerListenType, conf.ListenAddress), comm.ServerConfig{
 		KaOpts: serverKeepalive(),
 		SecOpts: comm.SecureOptions{
@@ -112,7 +112,7 @@ func CreateGRPCAssembler(conf *config.AssemblerNodeConfig) *comm.GRPCServer {
 		MaxSendMsgSize: conf.MaxSendMsgSize,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed running gRPC service for Assembler%d: %v", conf.PartyId, err)
+		logger.Errorf("failed running gRPC service for Assembler%d: %v", conf.PartyId, err)
 		os.Exit(1)
 	}
 	return srv
@@ -148,7 +148,7 @@ func TLSCAcertsFromConsenters(consenters []config.ConsenterInfo) [][]byte {
 	return tlsCAs
 }
 
-func CreateGRPCBatcher(conf *config.BatcherNodeConfig) *comm.GRPCServer {
+func CreateGRPCBatcher(conf *config.BatcherNodeConfig, logger *flogging.FabricLogger) *comm.GRPCServer {
 	srv, err := comm.NewGRPCServer(ListenAddressForNode(BatcherListenType, conf.ListenAddress), comm.ServerConfig{
 		KaOpts: serverKeepalive(),
 		SecOpts: comm.SecureOptions{
@@ -161,7 +161,7 @@ func CreateGRPCBatcher(conf *config.BatcherNodeConfig) *comm.GRPCServer {
 		},
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed running gRPC service for Batcher%d: %v", conf.PartyId, err)
+		logger.Errorf("failed running gRPC service for Batcher%d: %v", conf.PartyId, err)
 		os.Exit(1)
 	}
 	return srv

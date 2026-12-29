@@ -95,7 +95,7 @@ func NewStubBatcherFromConfig(t *testing.T, configStoreDir string, nodeConfigPat
 	batcherConfig := config.ExtractBatcherConfig(lastConfigBlock)
 	require.NotNil(t, batcherConfig)
 
-	server := node_utils.CreateGRPCBatcher(batcherConfig)
+	server := node_utils.CreateGRPCBatcher(batcherConfig, configLogger)
 
 	// return a stub batcher that includes all server setup
 	stubBatcher := StubBatcher{

@@ -95,7 +95,7 @@ func NewStubConsenterFromConfig(t *testing.T, configStoreDir string, nodeConfigP
 	consenterConfig := configContent.ExtractConsenterConfig(lastConfigBlock)
 	require.NotNil(t, consenterConfig)
 
-	server := node_utils.CreateGRPCConsensus(consenterConfig)
+	server := node_utils.CreateGRPCConsensus(consenterConfig, configLogger)
 
 	stubConsenter := &StubConsenter{
 		partyID:     consenterConfig.PartyId,

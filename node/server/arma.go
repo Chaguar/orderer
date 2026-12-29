@@ -9,6 +9,7 @@ package arma
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/Chaguar/orderer/common/controlevent"
@@ -23,13 +24,8 @@ import (
 	"github.com/Chaguar/orderer/node/utils"
 	"github.com/hyperledger/fabric-lib-go/common/flogging"
 	"go.uber.org/zap/zapcore"
-	"google.golang.org/grpc/grpclog"
 	"gopkg.in/alecthomas/kingpin.v2"
 )
-
-func init() {
-	grpclog.SetLoggerV2(&silentLogger{})
-}
 
 var help = map[string]string{
 	"router":    "run a router node",
@@ -69,7 +65,7 @@ func launchAssembler(stop chan struct{}) func(configFile *os.File) {
 			panic(fmt.Sprintf("error launching assembler, err: %s", err))
 		}
 
-		if err := activateLogSpec(configuration.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
+		if err := activateLogSpec(configuration.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec, quietGRPC); err != nil {
 			panic(fmt.Sprintf("error launching assembler, err: %s", err))
 		}
 
@@ -113,7 +109,7 @@ func launchConsensus(stop chan struct{}) func(configFile *os.File) {
 			panic(fmt.Sprintf("error launching consensus, err: %s", err))
 		}
 
-		if err := activateLogSpecQuietingMSPIdentity(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
+		if err := activateLogSpec(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec, quietGRPC, quietMSPIdentity); err != nil {
 			panic(fmt.Sprintf("error launching consensus, err: %s", err))
 		}
 
@@ -158,7 +154,7 @@ func launchBatcher(stop chan struct{}) func(configFile *os.File) {
 			panic(fmt.Sprintf("error launching batcher, err: %s", err))
 		}
 
-		if err := activateLogSpecQuietingMSPIdentity(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
+		if err := activateLogSpec(config.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec, quietGRPC, quietMSPIdentity); err != nil {
 			panic(fmt.Sprintf("error launching batcher, err: %s", err))
 		}
 
@@ -203,7 +199,7 @@ func launchRouter(stop chan struct{}) func(configFile *os.File) {
 			panic(fmt.Sprintf("error launching router, err: %s", err))
 		}
 
-		if err := activateLogSpec(conf.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec); err != nil {
+		if err := activateLogSpec(conf.LocalConfig.NodeLocalConfig.GeneralConfig.LogSpec, quietGRPC); err != nil {
 			panic(fmt.Sprintf("error launching router, err: %s", err))
 		}
 
@@ -239,62 +235,74 @@ func launchRouter(stop chan struct{}) func(configFile *os.File) {
 	}
 }
 
-func activateLogSpec(logSpec string) error {
-	if err := flogging.Global.ActivateSpec(logSpec); err != nil {
+// activateLogSpec activates logSpec, with the term of each of quiet in front of it when withQuietLoggers adds it.
+func activateLogSpec(logSpec string, quiet ...quietLogger) error {
+	spec, err := withQuietLoggers(logSpec, quiet...)
+	if err != nil {
+		return fmt.Errorf("failed to activate General.LogSpec: %w", err)
+	}
+	if err := flogging.Global.ActivateSpec(spec); err != nil {
 		return fmt.Errorf("failed to activate General.LogSpec: %w", err)
 	}
 	return nil
 }
 
-// quietMSPIdentityLogSpec turns the MSP identity logger down to errors. The consenter and the batcher verify the
+// quietLogger is a term that a node puts in front of General.LogSpec to turn a logger down to errors, with the names
+// that flogging looks the level of that logger up by: the exact name with a trailing period, the name, and its parents.
+type quietLogger struct {
+	term  string
+	names []string
+}
+
+// quietGRPC turns the gRPC logger down to errors, on every node. At info level gRPC logs about a dozen lines for the
+// setup of every connection, and at warn level every failed connection attempt, which the node's own connection code
+// already logs.
+var quietGRPC = quietLogger{term: "grpc=error", names: []string{"grpc", "grpc."}}
+
+// quietMSPIdentity turns the MSP identity logger down to errors. The consenter and the batcher verify the
 // signatures of other nodes through the MSP, which logs a warning with the signer's certificate for every invalid
 // signature. When the signature is checked against a node's identity (BAFs, complaints, assembler reports,
 // consensus messages, the cluster auth handshake), the caller also logs the failure and names the node, so a faulty
 // node would otherwise get each failure logged twice. When it is checked through a policy (block signatures during
 // sync, the request signature filter, Deliver access control), the policy logs only the signature's index in its set,
 // so with this term the certificate of a bad signer is no longer logged there.
-const quietMSPIdentityLogSpec = "msp.identity=error"
+var quietMSPIdentity = quietLogger{term: "msp.identity=error", names: []string{"msp", "msp.identity", "msp.identity."}}
 
-// activateLogSpecQuietingMSPIdentity activates logSpec, with quietMSPIdentityLogSpec in front of it when
-// withQuietMSPIdentity adds it.
-func activateLogSpecQuietingMSPIdentity(logSpec string) error {
-	spec, err := withQuietMSPIdentity(logSpec)
-	if err != nil {
-		return fmt.Errorf("failed to activate General.LogSpec: %w", err)
-	}
-	return activateLogSpec(spec)
-}
-
-// withQuietMSPIdentity returns logSpec with quietMSPIdentityLogSpec in front of it when logSpec leaves msp.identity
-// at a default level of info or warn. It returns logSpec unchanged when logSpec sets the level of msp.identity
-// itself, when its default is debug, which must reach msp.identity too, or when its default is error or above,
-// which is already as quiet. It validates logSpec before adding anything, so an error quotes only logSpec.
-func withQuietMSPIdentity(logSpec string) (string, error) {
+// withQuietLoggers returns logSpec with the term of each of quiet in front of it, in the order given, when logSpec
+// leaves the default level at info or warn. It leaves out the term of a logger whose level logSpec sets itself. It
+// returns logSpec unchanged when its default is debug, which must reach those loggers too, or when its default is
+// error or above, which is already as quiet. It validates logSpec before adding anything, so an error quotes only
+// logSpec.
+func withQuietLoggers(logSpec string, quiet ...quietLogger) (string, error) {
 	levels := &flogging.LoggerLevels{}
 	if err := levels.ActivateSpec(logSpec); err != nil {
 		return "", err
 	}
 	defaultLevel := levels.DefaultLevel()
-	if (defaultLevel != zapcore.InfoLevel && defaultLevel != zapcore.WarnLevel) || setsMSPIdentityLevel(logSpec) {
+	if defaultLevel != zapcore.InfoLevel && defaultLevel != zapcore.WarnLevel {
 		return logSpec, nil
 	}
-	if logSpec == "" {
-		return quietMSPIdentityLogSpec, nil
+	var terms []string
+	for _, q := range quiet {
+		if !setsLevelOf(logSpec, q.names) {
+			terms = append(terms, q.term)
+		}
 	}
-	return quietMSPIdentityLogSpec + ":" + logSpec, nil
+	if logSpec != "" {
+		terms = append(terms, logSpec)
+	}
+	return strings.Join(terms, ":"), nil
 }
 
-// setsMSPIdentityLevel reports whether the valid spec logSpec has a term for a name that flogging looks the level of
-// msp.identity up by: "msp.identity." (the exact name), "msp.identity", or its parent "msp".
-func setsMSPIdentityLevel(logSpec string) bool {
+// setsLevelOf reports whether the valid spec logSpec has a term for one of names.
+func setsLevelOf(logSpec string, names []string) bool {
 	for field := range strings.SplitSeq(logSpec, ":") {
 		loggers, _, isLoggerTerm := strings.Cut(field, "=")
 		if !isLoggerTerm {
 			continue
 		}
 		for name := range strings.SplitSeq(loggers, ",") {
-			switch name {
-			case "msp", "msp.identity", "msp.identity.":
+			if slices.Contains(names, name) {
 				return true
 			}
 		}
@@ -328,58 +336,4 @@ func NewCLI() *CLI {
 	}
 	cli.configureNodesCommands()
 	return cli
-}
-
-type silentLogger struct{}
-
-func (s *silentLogger) Info(args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) Infoln(args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) Infof(format string, args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) Warning(args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) Warningln(args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) Warningf(format string, args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) Error(args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) Errorln(args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) Errorf(format string, args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) Fatal(args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) Fatalln(args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) Fatalf(format string, args ...any) {
-	// TODO implement me
-}
-
-func (s *silentLogger) V(l int) bool {
-	return false
 }

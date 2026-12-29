@@ -392,7 +392,7 @@ func (a *Assembler) Address() string {
 func (a *Assembler) StartAssemblerService() {
 	a.lock.Lock()
 	defer a.lock.Unlock()
-	srv := utils.CreateGRPCAssembler(a.assemblerNodeConfig)
+	srv := utils.CreateGRPCAssembler(a.assemblerNodeConfig, a.logger)
 	a.net = srv
 	orderer.RegisterAtomicBroadcastServer(srv.Server(), a)
 	go func() {

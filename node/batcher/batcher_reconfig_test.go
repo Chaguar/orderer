@@ -1297,7 +1297,7 @@ func createStubConsenters(t *testing.T, dir string, parties []types.PartyID) []*
 		require.NoError(t, err)
 		consenterConfig := nodeConfig.ExtractConsenterConfig(lastConfigBlock)
 		require.NotNil(t, consenterConfig)
-		srv := node_utils.CreateGRPCConsensus(consenterConfig)
+		srv := node_utils.CreateGRPCConsensus(consenterConfig, testutil.CreateLogger(t, int(i)))
 		require.NotNil(t, srv)
 		stubConsenter := NewStubConsenter(t, i, &node{
 			GRPCServer: srv,
