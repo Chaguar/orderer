@@ -22,7 +22,7 @@ The `run_dashboard.sh` script performs the following tasks:
 - Starts the Arma network together with Prometheus and Grafana.
 - Submits transactions using `armageddon submit`, which processes 300000 transactions at a rate of 1000 per second.
 - Prints the dashboard link and opens it in a browser.
-- With `PROFILING=true`, enables the Go [pprof](../../docs/architecture.md#profiling) profiling endpoints in every node, on its operations port 8080 inside its container.
+- With `PROFILING=true`, enables the Go [pprof](../../docs/architecture.md#profiling) profiling endpoints in every node, on its operations port 8080 inside its container, together with the block and mutex profiles that show where a node waits.
 
 To change the defaults, set `RATE`, `TX_SIZE`, `DURATION_SECONDS` or `OPEN_BROWSER=false`, for example:
 ```
@@ -34,10 +34,12 @@ To see the router throttling panels, set `THROTTLE_RATE` to throttle party 1's r
 THROTTLE_RATE=500 ./examples/grafana/scripts/run_dashboard.sh
 ```
 
-To see the flame graphs in the dashboard's Profiling row, set `PROFILING=true`. It also starts Grafana Alloy, which collects the pprof profiles of every node every 15 seconds into Pyroscope. This keeps each node under CPU profiling most of the time and lowers its throughput, so it is off by default. For example:
+To see the flame graphs in the dashboard's Profiling row, set `PROFILING=true`. It also starts Grafana Alloy, which collects the pprof profiles of every node every 15 seconds into Pyroscope. This keeps each node under CPU profiling most of the time and lowers its throughput, so it is off by default. Go allows only one CPU profile at a time, so while it is on, a manual CPU profile request such as `go tool pprof .../debug/pprof/profile?seconds=30` usually fails with `Could not enable CPU profiling`. Use the dashboard's CPU flame graph instead, or run without `PROFILING=true`. For example:
 ```
 PROFILING=true ./examples/grafana/scripts/run_dashboard.sh
 ```
+
+The Profiling row starts with graphs of the CPU, heap and goroutines of every node, to show which node to open. The **Node** dropdown picks the node for the flame graphs below them, which include the **Lock contention** and **Blocking** profiles that show where the node waits. The last panels compare one profile across parties: pick the **Role**, the **Party** and the **Compare profile** at the top, for example the blocking profile of the four routers side by side.
 
 ### Clean Up Sample
 To clean up the environment, run the following command from the root directory:

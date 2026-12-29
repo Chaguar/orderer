@@ -243,7 +243,7 @@ curl --cacert <ca.crt> --cert <client.crt> --key <client.key> -o cpu.pb.gz 'http
 go tool pprof -http=:8081 cpu.pb.gz
 ```
 
-The lock and channel wait profiles (`/debug/pprof/mutex`, `/debug/pprof/block`) are off by default because they slow every lock and channel a little; set `MutexProfileFraction` or `BlockProfileRate` above 0 to turn them on.
+The lock and channel wait profiles (`/debug/pprof/mutex`, `/debug/pprof/block`) are off by default because they slow every lock and channel a little; set `MutexProfileFraction` or `BlockProfileRate` above 0 to turn them on. The [Grafana example](../examples/grafana/README.md) does this for every node when you run it with `PROFILING=true`, and shows the waits as flame graphs.
 
 ## 11. Implementation Map
 
