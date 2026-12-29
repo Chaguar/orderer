@@ -653,7 +653,7 @@ func (c *Consensus) VerifyProposal(proposal smartbft_types.Proposal) ([]smartbft
 	}
 
 	if !bytes.Equal(hdr.State.Serialize(), computedState.Serialize()) {
-		return nil, fmt.Errorf("proposed state %x isn't equal to computed state %x", hdr.State, computedState)
+		return nil, fmt.Errorf("proposed state %s isn't equal to computed state %s", hdr.State, computedState)
 	}
 
 	return reqInfos, nil
@@ -670,7 +670,7 @@ func (c *Consensus) verifyProposalRequests(requests arma_types.BatchedRequests, 
 	for _, rawReq := range requests {
 		configSeq, isBAF, err := c.getReqConfigSeq(rawReq)
 		if err != nil {
-			return nil, fmt.Errorf("invalid request %s: %w", rawReq, err)
+			return nil, fmt.Errorf("invalid request %s: %w", c.requestLabel(rawReq), err)
 		}
 		// Only requests that affect the computed state are verified here: those at the current config
 		// sequence, and BAFs any number of configs behind (which consensus surfaces for revival). A
@@ -681,7 +681,7 @@ func (c *Consensus) verifyProposalRequests(requests arma_types.BatchedRequests, 
 		var reqInfo smartbft_types.RequestInfo
 		if configSeq == verificationSeq || (isBAF && configSeq < verificationSeq) {
 			if reqInfo, _, err = c.verifyProposalCE(rawReq, proposalNum); err != nil {
-				return nil, fmt.Errorf("invalid request %s: %w", rawReq, err)
+				return nil, fmt.Errorf("invalid request %s: %w", c.requestLabel(rawReq), err)
 			}
 		} else {
 			reqInfo = c.RequestID(rawReq)
@@ -694,6 +694,16 @@ func (c *Consensus) verifyProposalRequests(requests arma_types.BatchedRequests, 
 	}
 
 	return reqInfos, nil
+}
+
+// requestLabel names a request in an error by its size, and by its ID if it decodes, but never by its content:
+// a config request carries the whole config, and SmartBFT logs the error of every bad proposal.
+func (c *Consensus) requestLabel(rawReq []byte) string {
+	label := fmt.Sprintf("of %d bytes", len(rawReq))
+	if reqInfo := c.RequestID(rawReq); reqInfo.ID != "" {
+		label = reqInfo.String() + " " + label
+	}
+	return label
 }
 
 // VerifyRequest verifies the given request and returns its info

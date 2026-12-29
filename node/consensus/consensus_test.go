@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/asn1"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"math/big"
@@ -1210,19 +1211,30 @@ func TestVerifyProposalRejectsMalformedRequest(t *testing.T) {
 
 	garbage := []byte{0xff, 0xff, 0xff}
 
+	badConfigReq := (&state.ControlEvent{ConfigRequest: &state.ConfigRequest{Envelope: &common.Envelope{Payload: garbage}}}).Bytes()
+	badConfigReqInfo := (&node_consensus.Consensus{}).RequestID(badConfigReq)
+	require.NotEmpty(t, badConfigReqInfo.ID)
+
 	for _, tc := range []struct {
 		name      string
 		reqs      [][]byte
 		timestamp time.Time
 		wantErr   string
 	}{
-		{name: "garbage bytes", reqs: [][]byte{garbage}, wantErr: "invalid request"},
+		// A request that does not decode has no ID, so the error names only its size.
+		{name: "garbage bytes", reqs: [][]byte{garbage}, wantErr: "invalid request of 3 bytes"},
 		// The time is checked against the clock before the requests are verified.
 		{
 			name:      "garbage bytes with a time too far ahead",
 			reqs:      [][]byte{garbage},
 			timestamp: time.Now().Add(2*node_consensus.MaxClockSkew + time.Minute).UTC(),
 			wantErr:   "ahead of this node's clock",
+		},
+		// A request that decodes but does not verify is named by its ID and size.
+		{
+			name:    "config request with a bad envelope",
+			reqs:    [][]byte{badConfigReq},
+			wantErr: fmt.Sprintf("invalid request %s of %d bytes:", badConfigReqInfo.String(), len(badConfigReq)),
 		},
 		{name: "report with zero party", reqs: [][]byte{reportWithParty(0)}, wantErr: "invalid request"},
 		{name: "report with party above uint16", reqs: [][]byte{reportWithParty(math.MaxUint16 + 1)}, wantErr: "invalid request"},
@@ -1260,6 +1272,10 @@ func TestVerifyProposalRejectsMalformedRequest(t *testing.T) {
 			})
 			require.ErrorContains(t, err, tc.wantErr)
 			require.Nil(t, infos)
+			// The error identifies a request without its content, which for a config request is the whole config.
+			for _, req := range tc.reqs {
+				require.NotContains(t, err.Error(), string(req))
+			}
 		})
 	}
 }
@@ -1649,7 +1665,7 @@ func TestVerifyProposal(t *testing.T) {
 	require.NotEmpty(t, infosWithReport[2].ID)
 	// A header whose state omits the recorded height does not match the state validators compute.
 	_, err = c.VerifyProposal(smartbft_types.Proposal{Header: header.Serialize(), Payload: payload, Metadata: mBytes})
-	require.ErrorContains(t, err, "isn't equal to computed state")
+	require.ErrorContains(t, err, "isn't equal to computed state State{")
 
 	// 1c. a proposal carrying a report signed with the party's consenter key (not its assembler key)
 	// is rejected.
