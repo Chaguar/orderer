@@ -292,7 +292,7 @@ A rule marked **no** is not enforced: the TX is accepted, so you must keep the c
 | A party's `CACerts`                            | Each party signing CA must appear in the org MSP `root_certs` or `intermediate_certs`. The MSP may contain additional CAs. The party uses `CACerts` as roots when validating node signing certificates. | yes |
 | MSP `fabric_node_ous` / node `sign_cert`s      | Every node's `sign_cert` must be valid under the org MSP, even when Node OUs are disabled. When Node OUs are enabled, the admin and orderer OU CAs, if configured, must each appear in the party's `CACerts`. | yes |
 | A router `host`/`port` or assembler `host`/`port` | The org `Endpoints` (`broadcast` = router, `deliver` = assembler) under `Orderer.groups.<org>`, unless clients reach the node at a different (external) address; see below | **no** (a mismatch is only logged as a warning) |
-| A node's `host`                                | The node's `server_tls_cert`, unless its SANs already include the new host                                                       | **no** (only logged as a warning) |
+| A node's `host` or `server_tls_cert`           | The node's `server_tls_cert` must include its host in its SANs                                                                   | **no** (only logged as a warning) |
 | `BatchingConfig.BatchSize.AbsoluteMaxBytes`    | `Orderer.values.BatchSize.value.absolute_max_bytes` must be equal. If you lower it, `Orderer.values.BatchSize.value.preferred_max_bytes` must stay `<=` it | yes |
 | `BatchingConfig.RequestMaxBytes`               | `ConsensusConfig.SmartBFTConfig.RequestMaxBytes` must stay `>=` it                                                               | yes       |
 
@@ -494,8 +494,8 @@ The flow is the same for any node. Only the node whose endpoint changes needs ad
 
 **If the host changes:** the node's TLS certificate must list the new host in its SANs. Other
 nodes and clients check the host name they dial against the node's certificate. The config TX
-itself is accepted either way, because the orderer validates the certificate's CA chain and key
-usage, not its SANs. But after the restart, every TLS handshake with the node fails with
+itself is accepted either way, and the orderer only logs a warning that the certificate does not
+cover the new host. But after the restart, every TLS handshake with the node fails with
 `x509: certificate is valid for <old>, not <new>`, and the node is cut off. If the current
 certificate does not cover the new host, rotate the node's TLS certificate
 ([5.4](#54-rotate-a-nodes-tls-or-signing-certificate)) in the same TX. Both changes modify the same

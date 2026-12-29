@@ -966,7 +966,7 @@ func TestValidateTransition_KnownCertsOfRemovedCA(t *testing.T) {
 	}
 }
 
-func TestValidateTransition_HostChange(t *testing.T) {
+func TestValidateTransition_TLSCertHosts(t *testing.T) {
 	dir, env, currBundle, _, _, _, _ := setupOrdererRulesTest(t, 1)
 	rules := verify.DefaultOrdererRules{}
 
@@ -978,29 +978,33 @@ func TestValidateTransition_HostChange(t *testing.T) {
 		party := shared.PartiesConfig[0]
 		party.RouterConfig.NodeConfig.Host = "router.example.com"
 		party.AssemblerConfig.NodeConfig.Host = "assembler.example.com"
-		party.ConsenterConfig.NodeConfig.Host = "consenter.example.com"
-		party.ConsenterConfig.NodeConfig.ServerTlsCert = generateConsenterTLSCert(t, dir, 1)
+		party.ConsenterConfig.NodeConfig.ServerTlsCert = generateConsenterTLSCert(t, dir, 1, "consenter.example.com")
 		party.BatchersConfig[0].NodeConfig.Host = "batcher.example.com"
 	})
 	require.NoError(t, rules.ValidateTransition(currBundle, nextEnv, factory.GetDefault()))
-	for _, node := range []string{
-		"router of party 1: host changed from 127.0.0.1 to router.example.com",
-		"assembler of party 1: host changed from 127.0.0.1 to assembler.example.com",
-		"consenter of party 1: host changed from 127.0.0.1 to consenter.example.com",
-		"batcher of party 1 in shard 1: host changed from 127.0.0.1 to batcher.example.com",
+	for _, warning := range []string{
+		"router of party 1: TLS certificate does not cover host router.example.com",
+		"assembler of party 1: TLS certificate does not cover host assembler.example.com",
+		"consenter of party 1: TLS certificate does not cover host 127.0.0.1",
+		"batcher of party 1 in shard 1: TLS certificate does not cover host batcher.example.com",
 	} {
-		require.Contains(t, logs.String(), node+", but its TLS certificate does not cover the new host")
+		require.Contains(t, logs.String(), warning)
 	}
 
 	logs.Reset()
-	nextEnv = updateSharedConfig(t, env, func(shared *ordererpb.SharedConfig) {
+	cert := generateConsenterTLSCert(t, dir, 1, "127.0.0.1", "consenter.example.com")
+	currEnv := updateSharedConfig(t, env, func(shared *ordererpb.SharedConfig) {
+		shared.PartiesConfig[0].ConsenterConfig.NodeConfig.ServerTlsCert = cert
+	})
+	currBundle, err := channelconfig.NewBundleFromEnvelope(currEnv, factory.GetDefault())
+	require.NoError(t, err)
+	nextEnv = updateSharedConfig(t, currEnv, func(shared *ordererpb.SharedConfig) {
 		party := shared.PartiesConfig[0]
 		party.RouterConfig.NodeConfig.Port++
 		party.ConsenterConfig.NodeConfig.Host = "consenter.example.com"
-		party.ConsenterConfig.NodeConfig.ServerTlsCert = generateConsenterTLSCert(t, dir, 1, "consenter.example.com")
 	})
 	require.NoError(t, rules.ValidateTransition(currBundle, nextEnv, factory.GetDefault()))
-	require.NotContains(t, logs.String(), "host changed")
+	require.NotContains(t, logs.String(), "TLS certificate does not cover")
 }
 
 func setupOrdererRulesTest(t *testing.T, parties int, genArgs ...string) (
