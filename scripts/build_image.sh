@@ -48,8 +48,6 @@ function parse_script_args() {
         -t | --tag)
             if [[ -n "$2" && "$2" != "--"* ]]; then
                 IMAGE_TAG="$2"
-                IMAGE_NAME="${IMAGE_TAG%%:*}"
-                CURRENT_TAG="${IMAGE_TAG##*:}"
                 shift 2
             else
                 echo "Error: $2 option requires a value."
@@ -109,6 +107,18 @@ function parse_script_args() {
             ;;
         esac
     done
+}
+
+# Split IMAGE_TAG into IMAGE_NAME and CURRENT_TAG. A ':' is a tag separator only after the last '/', so a
+# registry port (localhost:5000/orderer:v1) stays in the name; with no tag, the tag defaults to latest.
+function split_image_tag() {
+    if [[ "${IMAGE_TAG##*/}" == *:* ]]; then
+        IMAGE_NAME="${IMAGE_TAG%:*}"
+        CURRENT_TAG="${IMAGE_TAG##*:}"
+    else
+        IMAGE_NAME="${IMAGE_TAG}"
+        CURRENT_TAG="latest"
+    fi
 }
 
 # Create a list of arguments for the image build from a file.
@@ -231,7 +241,6 @@ function build_docker_image() {
             echo "Error: Docker is not installed."
             exit 1
         fi
-        build_image_with_docker
     elif command -v podman &>/dev/null; then
         build_image_with_podman
     elif command -v docker &>/dev/null; then
@@ -252,5 +261,6 @@ if [ -z "${IMAGE_TAG}" ]; then
     display_help
     exit 1
 fi
+split_image_tag
 
 build_docker_image
