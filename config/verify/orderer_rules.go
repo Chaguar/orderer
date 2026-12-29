@@ -94,7 +94,7 @@ type DefaultOrdererRules struct{}
 //     For a later config update, ValidateTransition checks the known certificates it adds or changes, and
 //     those of an MSP it removes a CA certificate from.
 //  16. Party signing CAs and node signing certificates must be consistent with the orderer organization MSP.
-//     Each party signing CA must appear among the MSP's root or intermediate CAs.
+//     Party signing CAs must equal the MSP's root and intermediate CAs.
 //     The MSP must validate each node's signing certificate even when Node OUs are disabled.
 //     When Node OUs are enabled, the admin and orderer OU CAs, if configured, must each appear in party.CACerts.
 func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccsp bccsp.BCCSP, partyID arma_types.PartyID) error {
@@ -964,7 +964,7 @@ func validateSigningCAConsistency(parties []*ordererpb.PartyConfig, partyOrgMap 
 			}
 		}
 
-		// Every party signing CA must appear in the org MSP's root or intermediate CAs.
+		// The party signing CAs must equal the org MSP's root and intermediate CAs.
 		rawMSPCAs := slices.Concat(mspConfig.RootCerts, mspConfig.IntermediateCerts)
 		mspCAs := make([]*x509.Certificate, 0, len(rawMSPCAs))
 		for _, raw := range rawMSPCAs {
@@ -978,6 +978,11 @@ func validateSigningCAConsistency(parties []*ordererpb.PartyConfig, partyOrgMap 
 		for _, ca := range partyCAs {
 			if !slices.ContainsFunc(mspCAs, ca.Equal) {
 				return fmt.Errorf("party %d: signing CA certificate %q is not among the orderer organization MSP root or intermediate certificates", party.PartyID, ca.Subject)
+			}
+		}
+		for _, ca := range mspCAs {
+			if !slices.ContainsFunc(partyCAs, ca.Equal) {
+				return fmt.Errorf("party %d: orderer organization MSP CA certificate %q is not one of the party's signing CA certificates", party.PartyID, ca.Subject)
 			}
 		}
 	}
