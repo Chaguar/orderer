@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 package router
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -44,7 +45,7 @@ func TestSendResponsesEndsTheStreamOnDrainWhileResponsesKeepArriving(t *testing.
 
 	ended := make(chan error, 1)
 	go func() {
-		ended <- r.sendResponses(feedback, make(chan error), func(*Response) error {
+		ended <- r.sendResponses(context.Background(), feedback, make(chan error), func(*Response) error {
 			time.Sleep(time.Millisecond)
 			return nil
 		})
@@ -70,7 +71,7 @@ func TestSendResponsesCountsTheResponsesLeftUnsentAfterASendFails(t *testing.T) 
 	}
 
 	sendErr := errors.New("stream broken")
-	err := r.sendResponses(feedback, make(chan error), func(*Response) error {
+	err := r.sendResponses(context.Background(), feedback, make(chan error), func(*Response) error {
 		return sendErr
 	})
 
