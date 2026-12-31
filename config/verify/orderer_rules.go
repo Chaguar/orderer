@@ -244,7 +244,8 @@ func (or *DefaultOrdererRules) ValidateNewConfig(envelope *common.Envelope, bccs
 	}
 
 	// 16.
-	if err := validateSigningCAConsistency(sharedConfig.PartiesConfig, partyOrgMap, ordererGroup); err != nil {
+	verifier := crypto.NewNodeSigVerifier(bundle.MSPManager(), partyMSPIDs)
+	if err := validateSigningCAConsistency(sharedConfig.PartiesConfig, partyOrgMap, ordererGroup, verifier); err != nil {
 		return err
 	}
 
@@ -907,7 +908,7 @@ func validateTLSCACertsConsistency(parties []*ordererpb.PartyConfig, partyOrgMap
 	return nil
 }
 
-func validateSigningCAConsistency(parties []*ordererpb.PartyConfig, partyOrgMap map[uint32]channelconfig.OrdererOrg, ordererGroup *common.ConfigGroup) error {
+func validateSigningCAConsistency(parties []*ordererpb.PartyConfig, partyOrgMap map[uint32]channelconfig.OrdererOrg, ordererGroup *common.ConfigGroup, verifier *crypto.NodeSigVerifier) error {
 	orgMSPByName := make(map[string]*msppb.FabricMSPConfig)
 
 	for _, party := range parties {
@@ -959,7 +960,7 @@ func validateSigningCAConsistency(parties []*ordererpb.PartyConfig, partyOrgMap 
 
 		// Validate each node's signing certificate against the org MSP, even with Node OUs disabled.
 		for _, sc := range partySignCerts(party) {
-			if _, err := crypto.ValidatedIdentity(org.MSP(), msppb.NewIdentity(org.MSPID(), sc.cert)); err != nil {
+			if err := verifier.AddNode(sc.node, sc.cert); err != nil {
 				return fmt.Errorf("invalid signing certificate of %s for organization %s: %w", sc.node, orgName, err)
 			}
 		}

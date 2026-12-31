@@ -357,16 +357,10 @@ func DefaultRequestID(req []byte) string {
 func buildVerifier(
 	conf *node_config.BatcherNodeConfig, batchers []node_config.BatcherInfo, logger *flogging.FabricLogger,
 ) *crypto.NodeSigVerifier {
-	ordererConfig, exists := conf.Bundle.OrdererConfig()
-	if !exists {
-		logger.Panicf("The config has no orderer section")
-	}
-	partyMSPIDs, err := verify.PartyMSPIDs(ordererConfig.Consenters())
+	verifier, err := verify.NewNodeSigVerifier(conf.Bundle)
 	if err != nil {
-		logger.Panicf("Failed mapping the parties to their MSP IDs: %s", err)
+		logger.Panicf("Failed building the node signature verifier: %v", err)
 	}
-
-	verifier := crypto.NewNodeSigVerifier(conf.Bundle.MSPManager(), partyMSPIDs)
 	for _, bi := range batchers {
 		id := types.NewBatcherIdentity(bi.PartyID, conf.ShardId)
 		if err := verifier.AddNode(id, bi.SignCert); err != nil {

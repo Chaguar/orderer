@@ -116,12 +116,12 @@ func TestBuildVerifierPanicsOnAnInvalidConsenterMapping(t *testing.T) {
 		{
 			name:          "no orderer section",
 			bundle:        &mocks.FakeConfigResources{},
-			panicMsgParts: []string{"Failed mapping the parties to their MSP IDs: no orderer section in the config"},
+			panicMsgParts: []string{"Failed building the node signature verifier: the config has no orderer section"},
 		},
 		{
 			name:          "duplicate consenter ID",
 			bundle:        newVerifierTestBundle(network.configMSPs, 1, 1, 2),
-			panicMsgParts: []string{"Failed mapping the parties to their MSP IDs: duplicate consenter ID 1"},
+			panicMsgParts: []string{"failed mapping the parties to their MSP IDs: duplicate consenter ID 1"},
 		},
 		{
 			name:   "party without an MSP ID",

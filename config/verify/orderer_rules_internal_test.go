@@ -8,8 +8,12 @@ package verify
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"math"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +26,8 @@ import (
 	fabmsp "github.com/Chaguar/common/msp"
 	"github.com/Chaguar/common/protoutil"
 	mspmock "github.com/Chaguar/orderer/common/msputils/mock"
+	arma_types "github.com/Chaguar/orderer/common/types"
+	"github.com/Chaguar/orderer/node/crypto"
 	"github.com/hyperledger/fabric-lib-go/bccsp/factory"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
 	"github.com/hyperledger/fabric-protos-go-apiv2/msp"
@@ -441,6 +447,7 @@ func TestValidateSigningCAConsistency(t *testing.T) {
 		nodeCert       []byte
 		batcherCert    []byte
 		disableNodeOUs bool
+		revoked        bool
 		wantErrors     []string
 	}{
 		{
@@ -530,6 +537,14 @@ func TestValidateSigningCAConsistency(t *testing.T) {
 			wantErrors:     []string{"signing certificate of batcher"},
 		},
 		{
+			name:       "node certificate revoked",
+			trustedCAs: [][]byte{oldCAPEM},
+			pinnedCA:   oldCAPEM,
+			nodeCert:   oldNode,
+			revoked:    true,
+			wantErrors: []string{"invalid signing certificate of", "revoked"},
+		},
+		{
 			// All nodes still use oldCA. Only the new CA is missing from the MSP.
 			name:       "new party CA missing from MSP",
 			trustedCAs: [][]byte{oldCAPEM},
@@ -551,6 +566,18 @@ func TestValidateSigningCAConsistency(t *testing.T) {
 			}
 			if tc.disableNodeOUs {
 				mspConfig.Admins = [][]byte{tc.nodeCert}
+			}
+			if tc.revoked {
+				node, err := parseCertificateFromBytes(tc.nodeCert)
+				require.NoError(t, err)
+				crl, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+					Number:                    big.NewInt(1),
+					RevokedCertificateEntries: []x509.RevocationListEntry{{SerialNumber: node.SerialNumber, RevocationTime: now}},
+					ThisUpdate:                from,
+					NextUpdate:                until,
+				}, oldCA, oldKey)
+				require.NoError(t, err)
+				mspConfig.RevocationList = [][]byte{pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: crl})}
 			}
 			nodeOU := func(role string) *msp.FabricOUIdentifier {
 				pin := tc.pinnedCA
@@ -620,6 +647,7 @@ func TestValidateSigningCAConsistency(t *testing.T) {
 				[]*ordererpb.PartyConfig{party},
 				map[uint32]channelconfig.OrdererOrg{party.PartyID: org},
 				ordererGroup,
+				crypto.NewNodeSigVerifier(fabMSP, map[arma_types.PartyID]string{1: mspConfig.Name}),
 			)
 			if len(tc.wantErrors) == 0 {
 				require.NoError(t, err)
