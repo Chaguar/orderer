@@ -478,13 +478,16 @@ func TestValidateSigningCAConsistency(t *testing.T) {
 			nodeCert:      newNode,
 		},
 		{
-			name:           "node OUs disabled: admin OU pin not checked",
-			trustedCAs:     bothCAs,
-			partyCAs:       [][]byte{newCAPEM},
-			pinnedCA:       newCAPEM,
-			adminPinnedCA:  oldCAPEM,
-			nodeCert:       newNode,
-			disableNodeOUs: true,
+			name:       "MSP CA missing from party CAs",
+			trustedCAs: bothCAs,
+			partyCAs:   [][]byte{newCAPEM},
+			pinnedCA:   newCAPEM,
+			nodeCert:   newNode,
+			wantErrors: []string{
+				"party 1",
+				"orderer organization MSP CA certificate",
+				"is not one of the party's signing CA certificates",
+			},
 		},
 		{
 			name:          "orderer OU pin missing from party CAs",
