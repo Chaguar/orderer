@@ -245,7 +245,10 @@ func createBFT(
 // consenter mapping, or with a node whose identity does not validate. Config validation must not commit such a
 // config, so the consenter does not run with one.
 func buildVerifier(nodeConfig *node_config.ConsenterNodeConfig, logger *flogging.FabricLogger) *crypto.NodeSigVerifier {
-	verifier := crypto.NewNodeSigVerifier(nodeConfig.Bundle.MSPManager(), partyMSPIDsOf(nodeConfig, logger))
+	verifier, err := verify.NewNodeSigVerifier(nodeConfig.Bundle)
+	if err != nil {
+		logger.Panicf("Failed building the node signature verifier: %v", err)
+	}
 
 	addNode := func(id arma_types.NodeIdentity, signCert []byte) {
 		if err := verifier.AddNode(id, signCert); err != nil {

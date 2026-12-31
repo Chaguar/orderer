@@ -51,7 +51,7 @@ func TestBuildVerifier(t *testing.T) {
 	}
 
 	noOrdererSection := &configMocks.FakeConfigResources{}
-	require.PanicsWithValue(t, "The config has no orderer section", func() {
+	require.PanicsWithValue(t, "Failed building the node signature verifier: the config has no orderer section", func() {
 		buildVerifier(&node_config.BatcherNodeConfig{Bundle: noOrdererSection, ShardId: 1}, batchers, logger)
 	})
 

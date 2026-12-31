@@ -47,11 +47,13 @@ import (
 )
 
 func TestValidateNewConfig(t *testing.T) {
-	numOfParties := 1
-	_, env, _, _, _, _, _ := setupOrdererRulesTest(t, numOfParties)
-
-	or := verify.DefaultOrdererRules{}
-	require.NoError(t, or.ValidateNewConfig(env, factory.GetDefault(), types.PartyID(1)))
+	for _, keyAlgorithm := range []string{"ecdsa", "ed25519", "mldsa65"} {
+		t.Run(keyAlgorithm, func(t *testing.T) {
+			_, env, _, _, _, _, _ := setupOrdererRulesTest(t, 1, "--keyAlgorithm", keyAlgorithm)
+			or := verify.DefaultOrdererRules{}
+			require.NoError(t, or.ValidateNewConfig(env, factory.GetDefault(), types.PartyID(1)))
+		})
+	}
 }
 
 // TestProposeConfigUpdate_SetsTxIDOnConfigEnvelope verifies that the outer CONFIG
