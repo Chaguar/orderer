@@ -142,6 +142,9 @@ func (c *Consensus) configureConsensus(nodeConfig *node_config.ConsenterNodeConf
 	c.txCount = txCount
 	c.PrevHash = prevHash
 	c.fullConfig = config
+	if config != nil && config.LocalConfig != nil && config.LocalConfig.ClusterConfig != nil {
+		warnOnExpiringSigningCertificates(nodeConfig, config.LocalConfig.ClusterConfig.CertExpirationWarningThreshold, time.Now(), c.Logger.Warnf)
+	}
 
 	var shards []arma_types.ShardID
 	for _, shardInfo := range c.Config.Shards {
